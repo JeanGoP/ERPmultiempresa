@@ -84,4 +84,5 @@ var testConnection=Environment.GetEnvironmentVariable("NEXO_ACCOUNTING_TEST_CONN
         if(count!=expectedCount||total!=expectedTotal)throw new Exception("La cartera Zeus mezcló períodos, cuotas o saldos de clientes y proveedores.");
     }
     Console.WriteLine("Informes Zeus: histórico contable y cartera vigente por obligación correctos.");
+    await CashReportChecks.RunAsync(connection);
 }

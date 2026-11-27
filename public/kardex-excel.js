@@ -117,7 +117,7 @@
     const unit = report.unit;
     const identifiers = unit ? [['Chasis',unit.chasis],['VIN',unit.vin],['Motor',unit.motor],['Serial',unit.serial],['Placa',unit.placa]]
       .filter(([,value]) => value).map(([label,value]) => `${label} ${value}`).join(' · ') : '';
-    const context = [
+    const context = report.contextRows ? report.contextRows.map((value, index) => [value, index === 0 ? 1 : index === 1 ? 2 : 3]) : [
       [report.demo ? title + ' · Datos de demostración' : title, 1],
       [report.company.name, 2],
       [`NIT ${String(report.company.nit ?? '').replace(/^NIT\s*/i, '')}${report.columns.some(col => col.type === 'money') ? ' · Moneda ' + (report.company.currency || 'COP') : ''}`, 3],
@@ -127,6 +127,7 @@
       [aging ? `Antigüedad ${report.ageBandLabel || 'Todas las edades'}` : view === 'receipt-issues' ? `Novedad ${report.issueTypeLabel || 'Todas'}` : view !== 'kardex' ? `Registros ${report.rows.length}` : unit ? `Unidad ${identifiers || unit.unidadSerializadaId || unit.id || ''}` : 'Unidad Todas las unidades', 3],
       [`Generado ${generatedLabel} · Bogotá, Colombia`, 3]
     ];
+    if (context.length !== 8) throw new Error('El encabezado del informe debe tener ocho líneas.');
     const last = columnName(columns.length - 1);
     const widths = columns.map(columnWidth);
     const availableWidth = widths.reduce((sum, width) => sum + width, 0);

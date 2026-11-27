@@ -196,6 +196,8 @@ function firstAllowedInventoryView() {
 }
 function hideWorkspaces() {
   window.closeZeus?.();
+  document.querySelector('#cashReportModule').hidden = true;
+  document.querySelector('#cashReportNav')?.classList.remove('active');
   document.querySelector('#accountingReportsNav')?.classList.remove('active');
   document.querySelector('#homeDashboardModule').hidden = true;
   document.querySelector('#homeNav')?.classList.remove('active');
@@ -226,6 +228,7 @@ function isCurrentWorkspaceAllowed() {
   if (!elements.savedPurchasesModule.hidden) return canUseSavedPurchases();
   if (!elements.accountsPayableModule.hidden) return canUseAccountsPayable();
   if (!elements.accountingReportsModule.hidden) return hasPermission('CONTABILIDAD.INFORMES.CONSULTAR');
+  if (!document.querySelector('#cashReportModule').hidden) return hasPermission('CONTABILIDAD.INFORMES.CONSULTAR');
   if (!elements.inventoryModule.hidden) return isInventoryViewAllowed(state.inventoryView);
   if (!elements.masterDataModule.hidden) return isMasterViewAllowed(state.masterView);
   if (!elements.advancedControlsModule.hidden) return hasAnyPermission(ACCESS.costs);
@@ -284,6 +287,7 @@ function applyAccessControls() {
   setVisible(elements.accountsPayableNav, canUseAccountsPayable());
   setVisible($('#supplierPaymentReportNav'), canUseAccountsPayable());
   setVisible('#accountingReportsNav',hasPermission('CONTABILIDAD.INFORMES.CONSULTAR'));
+  setVisible('#cashReportNav',hasPermission('CONTABILIDAD.INFORMES.CONSULTAR'));
   setVisible(elements.inventoryNav, canInventory);
   if (elements.inventoryNav && !elements.inventoryNav.dataset.inventoryView) elements.inventoryNav.textContent = canReceiving && !canUseInventoryReports() && !canUseInventoryOperations() ? 'Recepción física' : 'Operación diaria';
 
@@ -543,6 +547,7 @@ async function loadApiCompanyContext() {
   if(state.runtimeMode!=='api'||!state.erpSession?.company?.id||!apiToken()) return;
   clientPageRequestVersion++;
   window.resetAccountingReports?.();
+  window.resetCashReport?.();
   const companyId=state.erpSession.company.id; const base=`/api/v1/companies/${companyId}`;
   const clientQuery=state.masterView==='clients'?elements.masterSearch.value.trim():'';
   try {

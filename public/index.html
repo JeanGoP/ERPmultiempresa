@@ -14,6 +14,7 @@
   <link rel="stylesheet" href="transfer-documents.css">
   <link rel="stylesheet" href="purchase-entry-reversal.css">
   <link rel="stylesheet" href="accounting-reports.css">
+  <link rel="stylesheet" href="cash-report.css">
   <link rel="stylesheet" href="navigation.css">
   <link rel="stylesheet" href="home-dashboard.css">
   <link rel="stylesheet" href="kardex-documents.css">
@@ -143,6 +144,7 @@
             <button class="nav-subitem muted" type="button" disabled aria-disabled="true">Ventas y cartera</button>
             <button id="supplierPaymentReportNav" class="nav-subitem" type="button">Relación de facturas y pagos</button>
             <button class="nav-subitem muted" type="button" disabled aria-disabled="true">Tesorería</button>
+            <button id="cashReportNav" class="nav-subitem" type="button">Reporte de Caja</button>
             <button class="nav-subitem muted" type="button" disabled aria-disabled="true">Inventarios</button>
             <button id="accountingReportsNav" class="nav-subitem" type="button">Informes contables</button>
           </div>
@@ -293,6 +295,25 @@
           </form>
           <p class="accounting-reports-disclosure">Libros, balance, auxiliares y cartera leen Zeus, incluidos movimientos anteriores a Nexo. La cartera muestra el saldo vigente del último período disponible de cada obligación; la fecha no representa un corte histórico. El inventario valorizado sigue leyendo Nexo. Los estados requieren revisión de cierres y clasificación antes de certificarse. Efectivo y bancos muestra cuentas 11, no un estado de flujos. El Excel tributario no es información exógena DIAN.</p>
           <section class="accounting-reports-results"><div class="accounting-reports-result-head"><div><h2 id="accountingReportTitle">Selecciona un informe</h2><p id="accountingReportStatus" role="status">Escoge fechas y consulta.</p></div><strong id="accountingReportCount"></strong></div><div id="accountingReportSummary" class="accounting-report-summary"></div><div id="accountingReportTable" class="accounting-reports-table"></div><div id="accountingReportSubtotals" class="accounting-report-subtotals"></div></section>
+        </section>
+
+        <section id="cashReportModule" class="cash-report" hidden aria-labelledby="cashReportTitle">
+          <header class="cash-report-heading"><div><p class="eyebrow">INFORMES · TESORERÍA</p><h1 id="cashReportTitle">Reporte de Caja</h1><p>Consulta saldos, ingresos y egresos de las cajas de tu empresa.</p></div><span class="cash-report-source">Contabilidad de Zeus · Moneda local</span></header>
+          <form id="cashReportForm" class="cash-report-filters">
+            <label>Desde<input name="desde" type="date" required></label><label>Hasta<input name="hasta" type="date" required></label>
+            <label>Caja<select name="cuenta"><option value="">Todas las cajas</option></select></label>
+            <label>Centro de costo<select name="centro"><option value="">Todos los centros</option><option value="__SIN_CENTRO__">Sin centro de costo</option></select></label>
+            <button type="submit" class="button secondary">Actualizar</button>
+          </form>
+          <p id="cashReportStatus" class="cash-report-status" role="status" aria-live="polite">Selecciona un período para consultar.</p>
+          <div class="cash-report-cards" aria-label="Resumen de caja">
+            <div class="cash-report-card"><span>Saldo inicial</span><strong data-cash-total="saldoInicial">—</strong></div><div class="cash-report-card"><span>Ingresos</span><strong data-cash-total="ingresos">—</strong></div><div class="cash-report-card"><span>Egresos</span><strong data-cash-total="egresos">—</strong></div><div class="cash-report-card"><span>Saldo final</span><strong data-cash-total="saldoFinal">—</strong></div>
+          </div>
+          <section class="cash-report-panel"><h2>Saldos por caja</h2><p>Selecciona una cuenta para consultar sus movimientos.</p><div class="cash-report-table"><table><thead><tr><th>Cuenta de caja</th><th class="number">Saldo inicial</th><th class="number">Ingresos</th><th class="number">Egresos</th><th class="number">Saldo final</th></tr></thead><tbody id="cashReportAccounts"><tr><td colspan="5" class="cash-report-empty">Los saldos aparecerán al consultar.</td></tr></tbody></table></div></section>
+          <section id="cashReportDetail" class="cash-report-panel"><div class="cash-report-detail-heading"><div><h2>Movimientos de caja</h2><p id="cashReportCount">Detalle contable de las cuentas de caja (1105).</p></div><div class="cash-report-actions"><button id="cashReportPrint" class="button secondary" type="button" disabled>Imprimir</button><button id="cashReportExcel" class="button secondary" type="button" disabled>Descargar Excel</button></div></div>
+            <div class="cash-report-table"><table><thead><tr><th>Fecha</th><th>Documento Zeus</th><th>Cuenta</th><th>Tercero / concepto</th><th>Centro / unidad</th><th class="number">Ingreso</th><th class="number">Egreso</th><th class="number">Saldo de caja</th></tr></thead><tbody id="cashReportRows"><tr><td colspan="8" class="cash-report-empty">Los movimientos aparecerán al consultar.</td></tr></tbody></table></div>
+            <div class="cash-report-pager"><span id="cashReportPage">Sin consulta</span><div><button id="cashReportPrevious" type="button" class="button secondary" disabled>Anterior</button><button id="cashReportNext" type="button" class="button secondary" disabled>Siguiente</button></div></div>
+          </section>
         </section>
 
         <section id="inventoryModule" class="inventory-module" hidden>
@@ -583,6 +604,7 @@
   <script src="inventory-report-formats.js"></script>
   <script src="kardex-reports.js"></script>
   <script src="accounting-reports.js"></script>
+  <script src="cash-report.js"></script>
   <script src="inventory-origin.js"></script>
   <script src="advanced-controls.js"></script>
   <script src="zeus-general-accounts.js"></script>
