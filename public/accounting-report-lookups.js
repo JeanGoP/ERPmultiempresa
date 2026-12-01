@@ -1,7 +1,7 @@
 /* Autocompletado de los catálogos contables de la empresa activa en Zeus. */
 (() => {
-  const form=document.querySelector('#accountingReportsForm');
-  if(!form)return;
+  function create(form){
+  if(!form)return null;
   const pickers=[];
   const company=()=>String(state.erpSession?.company?.id||'');
   function close(picker){
@@ -26,7 +26,7 @@
     showMessage(picker,'Buscando en Zeus…');
     const current=()=>sequence===picker.sequence&&company()===id&&document.activeElement===picker.input&&!picker.field.hidden;
     try{
-      const data=await apiRequest(`/api/v1/companies/${id}/accounting-reports/lookups/${picker.kind}?q=${encodeURIComponent(query)}`,{cache:'no-store',signal:picker.controller.signal});
+      const data=await apiRequest(`/api/v1/companies/${id}/accounting-reports/lookups/${picker.catalog}?q=${encodeURIComponent(query)}`,{cache:'no-store',signal:picker.controller.signal});
       if(!current())return;
       picker.items=(data.items||[]).slice(0,12);picker.active=-1;picker.results.replaceChildren();
       if(!picker.items.length){showMessage(picker,'No se encontraron coincidencias.');return;}
@@ -45,7 +45,7 @@
   }
   form.querySelectorAll('[data-accounting-lookup]').forEach(field=>{
     const input=field.querySelector('input'),results=field.querySelector('[role="listbox"]');
-    const picker={field,input,results,kind:field.dataset.accountingLookup,items:[],sequence:0,active:-1,controller:null,timer:null,code:null,label:null,company:null};pickers.push(picker);
+    const picker={field,input,results,kind:field.dataset.accountingLookup,catalog:field.dataset.lookupCatalog||field.dataset.accountingLookup,items:[],sequence:0,active:-1,controller:null,timer:null,code:null,label:null,company:null};pickers.push(picker);
     input.addEventListener('input',()=>schedule(picker));
     input.addEventListener('focus',()=>{pickers.filter(other=>other!==picker).forEach(close);if(input.value.trim()&&input.value!==picker.label)schedule(picker);});
     input.addEventListener('blur',()=>close(picker));
@@ -58,10 +58,13 @@
       const active=results.children[picker.active];input.setAttribute('aria-activedescendant',active.id);active.scrollIntoView({block:'nearest'});
     });
   });
-  window.accountingReportLookups={
+  return {
     closeAll,
     selected(key){const picker=pickers.find(item=>item.kind===key);return Boolean(picker?.code&&picker.company===company()&&picker.input.value===picker.label);},
     value(key){const picker=pickers.find(item=>item.kind===key);return picker&&picker.company===company()&&picker.input.value===picker.label?picker.code:form.elements[key]?.value||'';},
     reset(){closeAll();for(const picker of pickers){picker.code=null;picker.label=null;picker.company=null;picker.input.value='';picker.input.removeAttribute('title');}}
   };
+  }
+  window.createAccountingReportLookups=create;
+  window.accountingReportLookups=create(document.querySelector('#accountingReportsForm'));
 })();

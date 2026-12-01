@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="purchase-entry-reversal.css">
   <link rel="stylesheet" href="accounting-reports.css">
   <link rel="stylesheet" href="cash-report.css">
+  <link rel="stylesheet" href="portfolio-collection-report.css">
   <link rel="stylesheet" href="navigation.css">
   <link rel="stylesheet" href="home-dashboard.css">
   <link rel="stylesheet" href="kardex-documents.css">
@@ -145,6 +146,7 @@
             <button id="supplierPaymentReportNav" class="nav-subitem" type="button">Relación de facturas y pagos</button>
             <button class="nav-subitem muted" type="button" disabled aria-disabled="true">Tesorería</button>
             <button id="cashReportNav" class="nav-subitem" type="button">Reporte de Caja</button>
+            <button id="collectionsReportNav" class="nav-subitem" type="button">Recaudo de cartera</button>
             <button class="nav-subitem muted" type="button" disabled aria-disabled="true">Inventarios</button>
             <button id="accountingReportsNav" class="nav-subitem" type="button">Informes contables</button>
           </div>
@@ -314,6 +316,24 @@
             <div class="cash-report-table"><table><thead><tr><th>Fecha</th><th>Documento Zeus</th><th>Cuenta</th><th>Tercero / concepto</th><th>Centro / unidad</th><th class="number">Ingreso</th><th class="number">Egreso</th><th class="number">Saldo de caja</th></tr></thead><tbody id="cashReportRows"><tr><td colspan="8" class="cash-report-empty">Los movimientos aparecerán al consultar.</td></tr></tbody></table></div>
             <div class="cash-report-pager"><span id="cashReportPage">Sin consulta</span><div><button id="cashReportPrevious" type="button" class="button secondary" disabled>Anterior</button><button id="cashReportNext" type="button" class="button secondary" disabled>Siguiente</button></div></div>
           </section>
+        </section>
+
+        <section id="collectionsReportModule" class="cash-report collection-report" hidden aria-labelledby="collectionsReportTitle">
+          <header class="cash-report-heading"><div><p class="eyebrow">INFORMES · CARTERA</p><h1 id="collectionsReportTitle">Recaudo de cartera</h1><p>Consulta lo aplicado a las facturas y cuotas de tus clientes.</p></div><span class="cash-report-source">Contabilidad de Zeus · Moneda local</span></header>
+          <form id="collectionsReportForm" class="cash-report-filters collection-report-filters">
+            <label>Desde<input name="desde" type="date" required></label><label>Hasta<input name="hasta" type="date" required></label>
+            <div class="accounting-lookup-field collection-client" data-accounting-lookup="tercero"><label for="collectionsClientSearch">Cliente</label><div class="accounting-lookup-control"><input id="collectionsClientSearch" name="tercero" type="search" placeholder="Buscar por NIT o nombre…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="collectionsClientResults"><div id="collectionsClientResults" class="accounting-lookup-results" role="listbox" aria-label="Terceros de Zeus" hidden></div></div></div>
+            <div class="accounting-lookup-field" data-accounting-lookup="cuenta" data-lookup-catalog="cartera"><label for="collectionsAccountSearch">Cuenta de cartera</label><div class="accounting-lookup-control"><input id="collectionsAccountSearch" name="cuenta" type="search" placeholder="Todas · Buscar código o nombre…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="collectionsAccountResults"><div id="collectionsAccountResults" class="accounting-lookup-results" role="listbox" aria-label="Cuentas de cartera de Zeus" hidden></div></div></div>
+            <div class="accounting-lookup-field" data-accounting-lookup="centro"><label for="collectionsCenterSearch">Centro de costo</label><div class="accounting-lookup-control"><input id="collectionsCenterSearch" name="centro" type="search" placeholder="Todos · Buscar código o nombre…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="collectionsCenterResults"><div id="collectionsCenterResults" class="accounting-lookup-results" role="listbox" aria-label="Centros de costo de Zeus" hidden></div></div></div>
+            <div class="accounting-lookup-field" data-accounting-lookup="fuente" data-lookup-catalog="fuenteRecibo"><label for="collectionsSourceSearch">Fuente del comprobante</label><div class="accounting-lookup-control"><input id="collectionsSourceSearch" name="fuente" type="search" placeholder="Todas · Buscar código o nombre…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="collectionsSourceResults"><div id="collectionsSourceResults" class="accounting-lookup-results" role="listbox" aria-label="Fuentes de recibos de Zeus" hidden></div></div></div>
+            <label>Movimientos<select name="movimiento"><option value="">Todos</option><option value="ABONO">Abonos a cartera</option><option value="DEBITO">Débitos / reversos</option></select></label>
+            <div class="collection-actions"><label>Factura o comprobante<input name="q" type="search" maxlength="50" placeholder="Buscar por número…" autocomplete="off"></label><button type="submit" class="button secondary">Actualizar</button></div>
+          </form>
+          <p id="collectionsReportStatus" class="cash-report-status" role="status" aria-live="polite">Selecciona un período para consultar.</p>
+          <div class="cash-report-cards" aria-label="Resumen de recaudo"><div class="cash-report-card"><span>Abonos a cartera</span><strong data-collection-total="abonos">—</strong></div><div class="cash-report-card"><span>Débitos / reversos</span><strong data-collection-total="debitos">—</strong></div><div class="cash-report-card"><span>Comprobantes</span><strong data-collection-total="comprobantes">—</strong></div><div class="cash-report-card"><span>Neto aplicado</span><strong data-collection-total="neto">—</strong></div></div>
+          <p class="collection-report-note">Importes aplicados a cartera en comprobantes de ingreso de Zeus. El neto descuenta los débitos del período; no representa únicamente el efectivo recibido.</p>
+          <section class="cash-report-panel"><h2>Recaudo por fuente</h2><p>Selecciona una fuente para ver su detalle.</p><div class="cash-report-table"><table><thead><tr><th>Fuente</th><th class="number">Comprobantes</th><th class="number">Abonos</th><th class="number">Débitos</th><th class="number">Neto aplicado</th></tr></thead><tbody id="collectionsReportSources"><tr><td colspan="5" class="cash-report-empty">El resumen aparecerá al consultar.</td></tr></tbody></table></div></section>
+          <section id="collectionsReportDetail" class="cash-report-panel"><div class="cash-report-detail-heading"><div><h2>Detalle de aplicaciones</h2><p id="collectionsReportCount">Por cliente, factura y vencimiento.</p></div><div class="cash-report-actions"><button id="collectionsReportPrint" class="button secondary" type="button" disabled>Imprimir</button><button id="collectionsReportExcel" class="button secondary" type="button" disabled>Descargar Excel</button></div></div><div class="cash-report-table"><table><thead><tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th>Factura / vencimiento</th><th>Cuenta / centro</th><th class="number">Abono</th><th class="number">Débito</th><th class="number">Neto aplicado</th></tr></thead><tbody id="collectionsReportRows"><tr><td colspan="8" class="cash-report-empty">Las aplicaciones aparecerán al consultar.</td></tr></tbody></table></div><div class="cash-report-pager"><span id="collectionsReportPage">Sin consulta</span><div><button id="collectionsReportPrevious" type="button" class="button secondary" disabled>Anterior</button><button id="collectionsReportNext" type="button" class="button secondary" disabled>Siguiente</button></div></div></section>
         </section>
 
         <section id="inventoryModule" class="inventory-module" hidden>
@@ -606,6 +626,7 @@
   <script src="accounting-report-lookups.js"></script>
   <script src="accounting-reports.js"></script>
   <script src="cash-report.js"></script>
+  <script src="portfolio-collection-report.js"></script>
   <script src="inventory-origin.js"></script>
   <script src="advanced-controls.js"></script>
   <script src="zeus-general-accounts.js"></script>

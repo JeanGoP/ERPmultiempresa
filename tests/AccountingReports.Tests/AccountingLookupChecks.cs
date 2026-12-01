@@ -9,14 +9,17 @@ internal static class AccountingLookupChecks
     {
         await using var command=connection.CreateCommand();
         command.CommandText="""
-            CREATE TABLE #LookupMAECONT(CODICTA varchar(16),DESCCTA nvarchar(100));
+            CREATE TABLE #LookupMAECONT(CODICTA varchar(16),DESCCTA nvarchar(100),INDCPICTA int NOT NULL DEFAULT 1,TIPOCTA char(1) NOT NULL DEFAULT 'D');
             CREATE TABLE #LookupTERCEROS(IDTERCERO varchar(25),NOMBRETER nvarchar(250));
             CREATE TABLE #LookupMAECCO(IDCENCO varchar(16),DESCENCO nvarchar(100),TIPOCENCO char(1));
-            INSERT #LookupMAECONT VALUES('110505001',N'CAJA PRINCIPAL'),('110505',N'CAJAS'),('130505',N'CLIENTES'),
+            CREATE TABLE #LookupFUENTES(IDFUENTE char(2),DESFUENTE nvarchar(100),IDTIPDOC char(3));
+            INSERT #LookupMAECONT(CODICTA,DESCCTA) VALUES('110505001',N'CAJA PRINCIPAL'),('110505',N'CAJAS'),('130505',N'CLIENTES'),('135515',N'RETENCIONES'),
               ('A_1',N'CUENTA_ESPECIAL'),('AA1',N'CUENTA ALTERNA'),('P%1',N'100% DESCUENTO'),('P12',N'100X DESCUENTO');
+            UPDATE #LookupMAECONT SET INDCPICTA=2 WHERE CODICTA='130505';
+            INSERT #LookupFUENTES VALUES('36',N'RECIBO CAJA','001'),('09',N'RECIBO EN NOMBRE PERO NOTA','002');
             INSERT #LookupTERCEROS VALUES('001234',N'FÁBRICA MOTO S.A.'),('9001',N'MOTOS NÉCHI'),('9002',N'FÁBRICA DE ELECTRO');
             INSERT #LookupMAECCO VALUES('0101',N'MONTELÍBANO PRINCIPAL','D'),('01',N'MONTELÍBANO','G');
-            INSERT #LookupMAECONT SELECT CONVERT(varchar(16),ROW_NUMBER() OVER(ORDER BY a.object_id)+20000),N'PRUEBA LÍMITE'
+            INSERT #LookupMAECONT(CODICTA,DESCCTA) SELECT CONVERT(varchar(16),ROW_NUMBER() OVER(ORDER BY a.object_id)+20000),N'PRUEBA LÍMITE'
               FROM (SELECT TOP(20) object_id FROM sys.all_objects) a;
             """;
         await command.ExecuteNonQueryAsync();
@@ -27,11 +30,12 @@ internal static class AccountingLookupChecks
             ("cuenta","A_",new[]{"A_1"}),("cuenta","100%",new[]{"P%1"}),
             ("tercero","fabrica moto",new[]{"001234"}),("tercero","0012",new[]{"001234"}),
             ("tercero","nechi",new[]{"9001"}),("centro","montelibano",new[]{"0101"}),
+            ("cartera","13",new[]{"130505"}),("fuenteRecibo","recibo",new[]{"36"}),
             ("tercero","% OR 1=1",Array.Empty<string>())})
         {
             var terms=query.Split(' ');command.Parameters.Clear();
             command.CommandText=((string)sql.Invoke(null,[kind,terms.Length])!).Replace("dbo.MAECONT","#LookupMAECONT",StringComparison.Ordinal)
-                .Replace("dbo.TERCEROS","#LookupTERCEROS",StringComparison.Ordinal).Replace("dbo.MAECCO","#LookupMAECCO",StringComparison.Ordinal);
+                .Replace("dbo.TERCEROS","#LookupTERCEROS",StringComparison.Ordinal).Replace("dbo.MAECCO","#LookupMAECCO",StringComparison.Ordinal).Replace("dbo.FUENTES","#LookupFUENTES",StringComparison.Ordinal);
             for(var i=0;i<terms.Length;i++)command.Parameters.Add($"@Term{i}",SqlDbType.NVarChar,210).Value="%"+escape.Invoke(null,[terms[i]])+"%";
             command.Parameters.Add("@Exact",SqlDbType.NVarChar,100).Value=query;
             command.Parameters.Add("@Prefix",SqlDbType.NVarChar,210).Value=escape.Invoke(null,[query])+"%";

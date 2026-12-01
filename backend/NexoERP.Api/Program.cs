@@ -51,6 +51,7 @@ builder.Services.AddScoped<PurchaseEntryReversalRepository>();
 builder.Services.AddHostedService<ZeusPurchaseEntryReversalWorker>();
 builder.Services.AddScoped<AccountingReports>();
 builder.Services.AddScoped<CashReport>();
+builder.Services.AddScoped<PortfolioCollectionReport>();
 builder.Services.AddScoped<ZeusHistoricalPortfolio>();
 builder.Services.AddScoped<DisbursementRepository>();
 builder.Services.AddScoped<DisbursementPosting>();
@@ -822,6 +823,7 @@ app.MapBranches();
 app.MapCompanyMaster();
 app.MapAccountingReports();
 app.MapCashReport();
+app.MapPortfolioCollectionReport();
 app.Run();
 
 static async Task<bool> IsAuthorizedCrmIntegrationAsync(HttpContext context, CancellationToken ct)

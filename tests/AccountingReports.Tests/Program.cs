@@ -87,4 +87,5 @@ var testConnection=Environment.GetEnvironmentVariable("NEXO_ACCOUNTING_TEST_CONN
     Console.WriteLine("Informes Zeus: histórico contable y cartera vigente por obligación correctos.");
     await CashReportChecks.RunAsync(connection);
     await AccountingLookupChecks.RunAsync(connection);
+    await PortfolioCollectionChecks.RunAsync(connection);
 }
