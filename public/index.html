@@ -288,9 +288,9 @@
             </select></label>
             <label><span>Desde</span><input name="desde" type="date" required></label>
             <label><span>Hasta</span><input name="hasta" type="date" required></label>
-            <label><span>Cuenta</span><input name="cuenta" placeholder="Código o prefijo" maxlength="30"></label>
-            <label><span>Tercero</span><input name="tercero" placeholder="NIT o nombre" maxlength="100"></label>
-            <label><span>Centro de costo</span><input name="centro" placeholder="Código" maxlength="50"></label>
+            <div class="accounting-lookup-field" data-accounting-lookup="cuenta"><label for="accountingAccountSearch">Cuenta</label><div class="accounting-lookup-control"><input id="accountingAccountSearch" name="cuenta" type="search" placeholder="Buscar por código o nombre…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="accountingAccountResults"><div id="accountingAccountResults" class="accounting-lookup-results" role="listbox" aria-label="Cuentas de Zeus" hidden></div></div></div>
+            <div class="accounting-lookup-field" data-accounting-lookup="tercero"><label for="accountingThirdPartySearch">Tercero</label><div class="accounting-lookup-control"><input id="accountingThirdPartySearch" name="tercero" type="search" placeholder="Buscar por NIT o nombre…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="accountingThirdPartyResults"><div id="accountingThirdPartyResults" class="accounting-lookup-results" role="listbox" aria-label="Terceros de Zeus" hidden></div></div></div>
+            <div class="accounting-lookup-field" data-accounting-lookup="centro"><label for="accountingCostCenterSearch">Centro de costo</label><div class="accounting-lookup-control"><input id="accountingCostCenterSearch" name="centro" type="search" placeholder="Buscar por código o nombre…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="accountingCostCenterResults"><div id="accountingCostCenterResults" class="accounting-lookup-results" role="listbox" aria-label="Centros de costo de Zeus" hidden></div></div></div>
             <div class="accounting-report-buttons"><button class="button primary" type="submit">Consultar</button><button id="accountingReportExcel" class="button secondary" type="button" disabled>Descargar Excel</button></div>
           </form>
           <p class="accounting-reports-disclosure">Libros, balance, auxiliares y cartera leen Zeus, incluidos movimientos anteriores a Nexo. La cartera muestra el saldo vigente del último período disponible de cada obligación; la fecha no representa un corte histórico. El inventario valorizado sigue leyendo Nexo. Los estados requieren revisión de cierres y clasificación antes de certificarse. Efectivo y bancos muestra cuentas 11, no un estado de flujos. El Excel tributario no es información exógena DIAN.</p>
@@ -603,6 +603,7 @@
   <script src="kardex-excel.js"></script>
   <script src="inventory-report-formats.js"></script>
   <script src="kardex-reports.js"></script>
+  <script src="accounting-report-lookups.js"></script>
   <script src="accounting-reports.js"></script>
   <script src="cash-report.js"></script>
   <script src="inventory-origin.js"></script>

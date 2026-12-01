@@ -8,6 +8,7 @@ namespace NexoERP.Api.Accounting;
 
 public sealed record AccountingReportResult(string Tipo,string Titulo,DateOnly Desde,DateOnly Hasta,
     string[] Columnas,List<object?[]> Filas,bool Truncado,DateTime GeneradoEnUtc);
+public sealed record AccountingLookupItem(string Codigo,string Nombre);
 
 public sealed class AccountingReports(TenantConnectionFactory connections,ZeusConnectionStore zeusConnections,ZeusRepository zeusRepository)
 {
@@ -30,12 +31,13 @@ public sealed class AccountingReports(TenantConnectionFactory connections,ZeusCo
           WHERE m.STATUSTRA IN('AC','XA') AND m.FECHATRA<DATEADD(day,1,@Hasta)
             AND (@Cuenta='' OR m.CODICTA LIKE @Cuenta+'%')
             AND (@Centro='' OR m.IDCENCO=@Centro)
-            AND (@Tercero='' OR m.NITTRA LIKE @Tercero+'%' OR t.NOMBRETER LIKE '%'+@Tercero+'%')
+            AND (@Tercero='' OR (@TerceroExacto=1 AND m.NITTRA=@Tercero)
+                 OR (@TerceroExacto=0 AND (m.NITTRA LIKE @Tercero+'%' OR t.NOMBRETER LIKE '%'+@Tercero+'%')))
         )
         """;
 
     public async Task<AccountingReportResult> GetAsync(long company,string kind,DateOnly from,DateOnly to,
-        string? account,string? thirdParty,string? costCenter,CancellationToken ct)
+        string? account,string? thirdParty,string? costCenter,CancellationToken ct,bool thirdPartyExact=false)
     {
         if(from>to||from.Year<2000||to.Year>2100||to.DayNumber-from.DayNumber>3660)
             throw new ArgumentException("Selecciona fechas válidas dentro de un período máximo de diez años.");
@@ -65,18 +67,7 @@ public sealed class AccountingReports(TenantConnectionFactory connections,ZeusCo
         var operational=kind=="inventario";
         SqlConnection connection;
         if(operational)connection=await connections.OpenAsync(company,false,ct);
-        else
-        {
-            var secret=await zeusConnections.ResolveAsync(company,ct);
-            if(string.IsNullOrWhiteSpace(secret))throw new ArgumentException("Configura la conexión Zeus de esta empresa para consultar informes contables.");
-            var builder=new SqlConnectionStringBuilder(secret){ApplicationName="NexoERP.Informes.Zeus",ConnectTimeout=15,Enlist=false};
-            var settings=(await zeusRepository.SettingsAsync(company,ct))?.Configuracion;
-            if(settings is null||!string.Equals(builder.DataSource,settings.ServidorEsperado,StringComparison.OrdinalIgnoreCase)
-                ||!string.Equals(builder.InitialCatalog,settings.BaseEsperada,StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("La conexión Zeus no coincide con el destino configurado para esta empresa.");
-            connection=new SqlConnection(builder.ConnectionString);
-            try{await connection.OpenAsync(ct);}catch{await connection.DisposeAsync();throw;}
-        }
+        else connection=await OpenZeusAsync(company,ct);
         await using var ownedConnection=connection;
         await using var command=connection.CreateCommand();command.CommandTimeout=90;
         if(kind=="inventario")
@@ -95,6 +86,7 @@ public sealed class AccountingReports(TenantConnectionFactory connections,ZeusCo
         command.Parameters.Add("@Hasta",SqlDbType.Date).Value=to.ToDateTime(TimeOnly.MinValue);
         command.Parameters.Add("@Cuenta",SqlDbType.VarChar,30).Value=account;
         command.Parameters.Add("@Tercero",SqlDbType.NVarChar,100).Value=thirdParty;
+        command.Parameters.Add("@TerceroExacto",SqlDbType.Bit).Value=thirdPartyExact;
         command.Parameters.Add("@Centro",SqlDbType.VarChar,50).Value=costCenter;
         }
         await using var reader=await command.ExecuteReaderAsync(ct);
@@ -108,6 +100,59 @@ public sealed class AccountingReports(TenantConnectionFactory connections,ZeusCo
         }
         var truncated=rows.Count>MaxRows;if(truncated)rows.RemoveAt(rows.Count-1);
         return new(kind,title,from,to,columns,rows,truncated,DateTime.UtcNow);
+    }
+
+    private async Task<SqlConnection> OpenZeusAsync(long company,CancellationToken ct)
+    {
+        var secret=await zeusConnections.ResolveAsync(company,ct);
+        if(string.IsNullOrWhiteSpace(secret))throw new ArgumentException("Configura la conexión Zeus de esta empresa para consultar informes contables.");
+        var builder=new SqlConnectionStringBuilder(secret){ApplicationName="NexoERP.Informes.Zeus",ConnectTimeout=15,Enlist=false};
+        var settings=(await zeusRepository.SettingsAsync(company,ct))?.Configuracion;
+        if(settings is null||!string.Equals(builder.DataSource,settings.ServidorEsperado,StringComparison.OrdinalIgnoreCase)
+            ||!string.Equals(builder.InitialCatalog,settings.BaseEsperada,StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("La conexión Zeus no coincide con el destino configurado para esta empresa.");
+        var connection=new SqlConnection(builder.ConnectionString);
+        try{await connection.OpenAsync(ct);return connection;}catch{await connection.DisposeAsync();throw;}
+    }
+
+    internal static string EscapeLookupTerm(string value)=>value.Replace("~","~~",StringComparison.Ordinal)
+        .Replace("%","~%",StringComparison.Ordinal).Replace("_","~_",StringComparison.Ordinal).Replace("[","~[",StringComparison.Ordinal);
+
+    internal static string LookupSql(string kind,int terms)
+    {
+        var catalog=kind switch
+        {
+            "cuenta"=>"SELECT RTRIM(CODICTA) Codigo,RTRIM(DESCCTA) Nombre FROM dbo.MAECONT",
+            "tercero"=>"SELECT RTRIM(IDTERCERO) Codigo,RTRIM(NOMBRETER) Nombre FROM dbo.TERCEROS",
+            "centro"=>"SELECT RTRIM(IDCENCO) Codigo,RTRIM(DESCENCO) Nombre FROM dbo.MAECCO WHERE TIPOCENCO='D'",
+            _=>throw new ArgumentException("Selecciona cuenta, tercero o centro de costo para buscar.")
+        };
+        if(terms is <1 or >100)throw new ArgumentException("Escribe un código, NIT o nombre válido para buscar.");
+        var predicates=Enumerable.Range(0,terms).Select(i=>$"(Codigo COLLATE Latin1_General_100_CI_AI LIKE @Term{i} ESCAPE '~' OR Nombre COLLATE Latin1_General_100_CI_AI LIKE @Term{i} ESCAPE '~')");
+        return $"""
+            WITH Catalogo AS ({catalog})
+            SELECT TOP (12) Codigo,Nombre FROM Catalogo WHERE {string.Join(" AND ",predicates)}
+            ORDER BY CASE WHEN Codigo COLLATE Latin1_General_100_CI_AI=@Exact THEN 0
+              WHEN Codigo COLLATE Latin1_General_100_CI_AI LIKE @Prefix ESCAPE '~' THEN 1
+              WHEN Nombre COLLATE Latin1_General_100_CI_AI LIKE @Prefix ESCAPE '~' THEN 2 ELSE 3 END,Nombre,Codigo;
+            """;
+    }
+
+    public async Task<List<AccountingLookupItem>> SearchAsync(long company,string kind,string? search,CancellationToken ct)
+    {
+        search=(search??"").Trim();
+        if(search.Length>100||search.Any(char.IsControl))throw new ArgumentException("La búsqueda admite hasta 100 caracteres.");
+        if(kind is not("cuenta" or "tercero" or "centro"))throw new ArgumentException("Selecciona cuenta, tercero o centro de costo para buscar.");
+        if(search.Length==0)return [];
+        var terms=search.Split(' ',StringSplitOptions.RemoveEmptyEntries);
+        await using var connection=await OpenZeusAsync(company,ct);
+        await using var command=connection.CreateCommand();command.CommandTimeout=30;command.CommandText=LookupSql(kind,terms.Length);
+        for(var i=0;i<terms.Length;i++)command.Parameters.Add($"@Term{i}",SqlDbType.NVarChar,210).Value="%"+EscapeLookupTerm(terms[i])+"%";
+        command.Parameters.Add("@Exact",SqlDbType.NVarChar,100).Value=search;
+        command.Parameters.Add("@Prefix",SqlDbType.NVarChar,210).Value=EscapeLookupTerm(search)+"%";
+        var items=new List<AccountingLookupItem>();await using var reader=await command.ExecuteReaderAsync(ct);
+        while(await reader.ReadAsync(ct))items.Add(new(reader.GetString(0),reader.IsDBNull(1)?"":reader.GetString(1)));
+        return items;
     }
 
     private static string BalanceSql(string classes)
@@ -196,8 +241,9 @@ public sealed class AccountingReports(TenantConnectionFactory connections,ZeusCo
             LEFT JOIN dbo.TERCEROS t ON t.IDTERCERO=p.IDTERCERO
             JOIN dbo.MAECONT a ON a.CODICTA=f.CODICTA
             WHERE f.Fila=1 AND {sign}f.SACTFAC>0
-              AND (@Tercero='' OR p.IDTERCERO LIKE @Tercero+'%' OR p.RAZONCIAL LIKE '%'+@Tercero+'%'
-                   OR t.NOMBRETER LIKE '%'+@Tercero+'%')
+              AND (@Tercero='' OR (@TerceroExacto=1 AND (p.IDTERCERO=@Tercero OR t.IDTERCERO=@Tercero))
+                   OR (@TerceroExacto=0 AND (p.IDTERCERO LIKE @Tercero+'%' OR p.RAZONCIAL LIKE '%'+@Tercero+'%'
+                   OR t.NOMBRETER LIKE '%'+@Tercero+'%')))
             ORDER BY {name},Factura,Vencimiento,Cuenta,Unidad,Referencia;
             """;
     }
@@ -207,15 +253,22 @@ public static class AccountingReportsModule
 {
     public static void MapAccountingReports(this WebApplication app)
     {
+        app.MapGet("/api/v1/companies/{empresaId:long}/accounting-reports/lookups/{tipo}",async(
+            long empresaId,string tipo,string? q,AccountingReports reports,CancellationToken ct)=>
+        {
+            try{return Results.Ok(new{items=await reports.SearchAsync(empresaId,tipo,q,ct)});}
+            catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
+            catch(SqlException){return Results.Json(new{error="No se pudo buscar en Zeus. Revisa la conexión de esta empresa y vuelve a intentar."},statusCode:502);}
+        }).RequireErpPermission(AccountingReports.Permission);
         app.MapGet("/api/v1/companies/{empresaId:long}/accounting-reports/{tipo}",async(
-            long empresaId,string tipo,DateOnly? desde,DateOnly? hasta,string? cuenta,string? tercero,string? centro,
+            long empresaId,string tipo,DateOnly? desde,DateOnly? hasta,string? cuenta,string? tercero,string? centro,bool? terceroExacto,
             AccountingReports reports,CancellationToken ct)=>
         {
             try
             {
                 var end=hasta??DateOnly.FromDateTime(DateTime.Today);
                 var start=desde??new DateOnly(end.Year,end.Month,1);
-                return Results.Ok(await reports.GetAsync(empresaId,tipo,start,end,cuenta,tercero,centro,ct));
+                return Results.Ok(await reports.GetAsync(empresaId,tipo,start,end,cuenta,tercero,centro,ct,terceroExacto??false));
             }
             catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
             catch(SqlException){return Results.Json(new{error="No se pudo consultar el libro contable de Zeus. Revisa la conexión de la empresa y vuelve a intentar."},statusCode:502);}

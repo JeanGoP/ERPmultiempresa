@@ -42,6 +42,7 @@ var testConnection=Environment.GetEnvironmentVariable("NEXO_ACCOUNTING_TEST_CONN
     command.Parameters.Add("@Cuenta",SqlDbType.VarChar,30).Value="";
     command.Parameters.Add("@Centro",SqlDbType.VarChar,50).Value="";
     command.Parameters.Add("@Tercero",SqlDbType.NVarChar,100).Value="";
+    command.Parameters.Add("@TerceroExacto",SqlDbType.Bit).Value=false;
     var result=new Dictionary<string,(decimal initial,decimal debits,decimal credits,decimal final)>();
     await using(var reader=await command.ExecuteReaderAsync())
         while(await reader.ReadAsync())result.Add(reader.GetString(0).Trim(),(reader.GetDecimal(2),reader.GetDecimal(3),reader.GetDecimal(4),reader.GetDecimal(5)));
@@ -85,4 +86,5 @@ var testConnection=Environment.GetEnvironmentVariable("NEXO_ACCOUNTING_TEST_CONN
     }
     Console.WriteLine("Informes Zeus: histórico contable y cartera vigente por obligación correctos.");
     await CashReportChecks.RunAsync(connection);
+    await AccountingLookupChecks.RunAsync(connection);
 }

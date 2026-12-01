@@ -195,6 +195,7 @@ function firstAllowedInventoryView() {
   return ['receiving', 'receipt-issues', 'receipt-history', 'stock', 'kardex', 'serials', 'expiry', 'operations'].find(isInventoryViewAllowed) || null;
 }
 function hideWorkspaces() {
+  window.accountingReportLookups?.closeAll();
   window.closeZeus?.();
   document.querySelector('#cashReportModule').hidden = true;
   document.querySelector('#cashReportNav')?.classList.remove('active');

@@ -1,4 +1,4 @@
-/* Informes leídos del libro de Nexo. El Excel conserva importes como números. */
+/* Contabilidad de Zeus e inventario de Nexo. El Excel conserva importes como números. */
 (function(){
   const module=document.querySelector('#accountingReportsModule');
   const nav=document.querySelector('#accountingReportsNav');
@@ -16,13 +16,14 @@
   const money=new Intl.NumberFormat('es-CO',{minimumFractionDigits:2,maximumFractionDigits:2});
   const escapeXml=value=>String(value??'').replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g,'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;').replace(/'/g,'&apos;');
   function updateFields(){
+    window.accountingReportLookups?.closeAll();
     const kind=form.elements.tipo.value,inventory=kind==='inventario',portfolio=kind==='cxc'||kind==='cxp';
     form.elements.desde.closest('label').hidden=inventory||portfolio;
     form.elements.hasta.closest('label').hidden=portfolio;
-    form.elements.cuenta.closest('label').hidden=inventory||portfolio;
+    form.elements.cuenta.closest('[data-accounting-lookup]').hidden=inventory||portfolio;
     form.elements.cuenta.required=kind==='mayor';
-    form.elements.tercero.closest('label').hidden=inventory;
-    form.elements.centro.closest('label').hidden=inventory||portfolio;
+    form.elements.tercero.closest('[data-accounting-lookup]').hidden=inventory;
+    form.elements.centro.closest('[data-accounting-lookup]').hidden=inventory||portfolio;
   }
   form.elements.tipo.addEventListener('change',updateFields);updateFields();
   function defaultDates(){if(form.elements.desde.value)return;const end=today();form.elements.hasta.value=end;form.elements.desde.value=end.slice(0,8)+'01';}
@@ -33,7 +34,7 @@
     document.querySelectorAll('.nav-subitem.active').forEach(x=>x.classList.remove('active'));nav.classList.add('active');
     document.querySelector('.breadcrumb span').textContent='Informes';elements.breadcrumbCurrent.textContent='Contabilidad';
     const company=String(state.erpSession?.company?.id||'');
-    if(reportCompany!==company){reportCompany=company;clearResults('Escoge un informe y consulta.');}
+    if(reportCompany!==company){window.accountingReportLookups?.reset();reportCompany=company;clearResults('Escoge un informe y consulta.');}
     window.scrollTo({top:0,behavior:'smooth'});
   }
   nav.addEventListener('click',show);
@@ -101,7 +102,9 @@
   form.addEventListener('submit',async event=>{
     event.preventDefault();const company=state.erpSession?.company?.id;
     if(!company)return;const current=++request;
-    const params=new URLSearchParams();for(const key of ['desde','hasta','cuenta','tercero','centro']){const value=String(form.elements[key].value||'').trim();if(value)params.set(key,value);}
+    window.accountingReportLookups?.closeAll();
+    const params=new URLSearchParams();for(const key of ['desde','hasta','cuenta','tercero','centro']){const value=String(window.accountingReportLookups?.value(key)??form.elements[key].value??'').trim();if(value)params.set(key,value);}
+    if(window.accountingReportLookups?.selected('tercero'))params.set('terceroExacto','true');
     const kind=form.elements.tipo.value;
     clearResults(kind==='inventario'?'Consultando Nexo…':'Consultando movimientos en Zeus…');
     form.querySelector('[type="submit"]').disabled=true;
@@ -149,5 +152,5 @@
       link.href=url;link.download=`contabilidad-${report.tipo}-${report.desde}-${report.hasta}.xlsx`;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),60000);
     }catch(error){status.textContent=error.message;}
   });
-  window.resetAccountingReports=()=>{request++;reportCompany=null;clearResults('Escoge un informe y consulta.');};
+  window.resetAccountingReports=()=>{request++;reportCompany=null;window.accountingReportLookups?.reset();clearResults('Escoge un informe y consulta.');};
 })();
