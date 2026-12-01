@@ -15,6 +15,7 @@
   <link rel="stylesheet" href="purchase-entry-reversal.css">
   <link rel="stylesheet" href="accounting-reports.css">
   <link rel="stylesheet" href="cash-report.css">
+  <link rel="stylesheet" href="bank-report.css">
   <link rel="stylesheet" href="portfolio-collection-report.css">
   <link rel="stylesheet" href="navigation.css">
   <link rel="stylesheet" href="home-dashboard.css">
@@ -146,6 +147,7 @@
             <button id="supplierPaymentReportNav" class="nav-subitem" type="button">Relación de facturas y pagos</button>
             <button class="nav-subitem muted" type="button" disabled aria-disabled="true">Tesorería</button>
             <button id="cashReportNav" class="nav-subitem" type="button">Reporte de Caja</button>
+            <button id="bankReportNav" class="nav-subitem" type="button">Reporte de Bancos</button>
             <button id="collectionsReportNav" class="nav-subitem" type="button">Recaudo de cartera</button>
             <button class="nav-subitem muted" type="button" disabled aria-disabled="true">Inventarios</button>
             <button id="accountingReportsNav" class="nav-subitem" type="button">Informes contables</button>
@@ -316,6 +318,22 @@
             <div class="cash-report-table"><table><thead><tr><th>Fecha</th><th>Documento Zeus</th><th>Cuenta</th><th>Tercero / concepto</th><th>Centro / unidad</th><th class="number">Ingreso</th><th class="number">Egreso</th><th class="number">Saldo de caja</th></tr></thead><tbody id="cashReportRows"><tr><td colspan="8" class="cash-report-empty">Los movimientos aparecerán al consultar.</td></tr></tbody></table></div>
             <div class="cash-report-pager"><span id="cashReportPage">Sin consulta</span><div><button id="cashReportPrevious" type="button" class="button secondary" disabled>Anterior</button><button id="cashReportNext" type="button" class="button secondary" disabled>Siguiente</button></div></div>
           </section>
+        </section>
+
+        <section id="bankReportModule" class="cash-report bank-report" hidden aria-labelledby="bankReportTitle">
+          <header class="cash-report-heading"><div><p class="eyebrow">INFORMES · TESORERÍA</p><h1 id="bankReportTitle">Reporte de Bancos</h1><p>Consulta los saldos y movimientos contables de tus cuentas bancarias.</p></div><span class="cash-report-source">Contabilidad de Zeus · Moneda local</span></header>
+          <form id="bankReportForm" class="cash-report-filters bank-report-filters">
+            <label>Desde<input name="desde" type="date" required></label><label>Hasta<input name="hasta" type="date" required></label>
+            <div class="accounting-lookup-field bank-picker" data-accounting-lookup="banco"><label for="bankReportBankSearch">Banco</label><div class="accounting-lookup-control"><input id="bankReportBankSearch" name="banco" type="search" placeholder="Todos · Buscar por código o nombre…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bankReportBankResults"><div id="bankReportBankResults" class="accounting-lookup-results" role="listbox" aria-label="Bancos de Zeus" hidden></div></div></div>
+            <div class="accounting-lookup-field bank-account-picker" data-accounting-lookup="cuenta" data-lookup-catalog="cuentaBanco"><label for="bankReportAccountSearch">Cuenta bancaria</label><div class="accounting-lookup-control"><input id="bankReportAccountSearch" name="cuenta" type="search" placeholder="Todas · Buscar por código, nombre o número de cuenta…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bankReportAccountResults"><div id="bankReportAccountResults" class="accounting-lookup-results" role="listbox" aria-label="Cuentas bancarias de Zeus" hidden></div></div></div>
+            <div class="accounting-lookup-field" data-accounting-lookup="centro"><label for="bankReportCenterSearch">Centro de costo</label><div class="accounting-lookup-control"><input id="bankReportCenterSearch" name="centro" type="search" placeholder="Todos · Buscar código o nombre…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="bankReportCenterResults"><div id="bankReportCenterResults" class="accounting-lookup-results" role="listbox" aria-label="Centros de costo de Zeus" hidden></div></div></div>
+            <div class="bank-actions"><button type="submit" class="button secondary">Actualizar</button></div>
+          </form>
+          <p id="bankReportStatus" class="cash-report-status" role="status" aria-live="polite">Selecciona un período para consultar.</p>
+          <div class="cash-report-cards" aria-label="Resumen de bancos"><div class="cash-report-card"><span>Saldo inicial</span><strong data-bank-total="saldoInicial">—</strong></div><div class="cash-report-card"><span>Entradas</span><strong data-bank-total="ingresos">—</strong></div><div class="cash-report-card"><span>Salidas</span><strong data-bank-total="egresos">—</strong></div><div class="cash-report-card"><span>Saldo final</span><strong data-bank-total="saldoFinal">—</strong></div></div>
+          <p class="bank-report-note">Saldos contables en moneda local de Zeus. Las entradas y salidas incluyen los traslados registrados entre cuentas bancarias.</p>
+          <section class="cash-report-panel"><h2>Saldos por cuenta bancaria</h2><p>Selecciona una cuenta para consultar sus movimientos.</p><div id="bankReportAccountsTable" class="cash-report-table"><table><thead><tr><th>Banco / cuenta bancaria</th><th>Cuenta contable</th><th class="number">Saldo inicial</th><th class="number">Entradas</th><th class="number">Salidas</th><th class="number">Saldo final</th></tr></thead><tbody id="bankReportAccounts"><tr><td colspan="6" class="cash-report-empty">Los saldos aparecerán al consultar.</td></tr></tbody></table></div></section>
+          <section id="bankReportDetail" class="cash-report-panel"><div class="cash-report-detail-heading"><div><h2>Movimientos bancarios</h2><p id="bankReportCount">Saldo por cuenta para los filtros seleccionados.</p></div><div class="cash-report-actions"><button id="bankReportPrint" class="button secondary" type="button" disabled>Imprimir</button><button id="bankReportExcel" class="button secondary" type="button" disabled>Descargar Excel</button></div></div><div class="cash-report-table"><table><thead><tr><th>Fecha</th><th>Documento Zeus</th><th>Banco / cuenta</th><th>Tercero / concepto / referencia</th><th class="number">Entrada</th><th class="number">Salida</th><th class="number">Saldo de cuenta</th></tr></thead><tbody id="bankReportRows"><tr><td colspan="7" class="cash-report-empty">Los movimientos aparecerán al consultar.</td></tr></tbody></table></div><div class="cash-report-pager"><span id="bankReportPage">Sin consulta</span><div><button id="bankReportPrevious" type="button" class="button secondary" disabled>Anterior</button><button id="bankReportNext" type="button" class="button secondary" disabled>Siguiente</button></div></div></section>
         </section>
 
         <section id="collectionsReportModule" class="cash-report collection-report" hidden aria-labelledby="collectionsReportTitle">
@@ -626,6 +644,7 @@
   <script src="accounting-report-lookups.js"></script>
   <script src="accounting-reports.js"></script>
   <script src="cash-report.js"></script>
+  <script src="bank-report.js"></script>
   <script src="portfolio-collection-report.js"></script>
   <script src="inventory-origin.js"></script>
   <script src="advanced-controls.js"></script>

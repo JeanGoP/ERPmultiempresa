@@ -127,6 +127,8 @@ public sealed class AccountingReports(TenantConnectionFactory connections,ZeusCo
             "centro"=>"SELECT RTRIM(IDCENCO) Codigo,RTRIM(DESCENCO) Nombre FROM dbo.MAECCO WHERE TIPOCENCO='D'",
             "cartera"=>"SELECT RTRIM(CODICTA) Codigo,RTRIM(DESCCTA) Nombre FROM dbo.MAECONT WHERE TIPOCTA='D' AND INDCPICTA=2 AND CODICTA LIKE '13%'",
             "fuenteRecibo"=>"SELECT RTRIM(IDFUENTE) Codigo,RTRIM(DESFUENTE) Nombre FROM dbo.FUENTES WHERE IDTIPDOC='001'",
+            "banco"=>"SELECT RTRIM(IDBANCO) Codigo,RTRIM(NOMBANCO) Nombre FROM dbo.BANCOS",
+            "cuentaBanco"=>$"SELECT RTRIM(a.CODICTA) Codigo,RTRIM(ISNULL(a.DESCCTA,''))+' · '+RTRIM(ISNULL(b.NOMBANCO,''))+' · '+RTRIM(ISNULL(a.CTACORRIENTE,'')) Nombre FROM dbo.MAECONT a LEFT JOIN dbo.BANCOS b ON b.IDBANCO=a.IDBANCO WHERE {BankReport.AccountPredicate}",
             _=>throw new ArgumentException("Selecciona cuenta, tercero o centro de costo para buscar.")
         };
         if(terms is <1 or >100)throw new ArgumentException("Escribe un código, NIT o nombre válido para buscar.");
@@ -144,7 +146,7 @@ public sealed class AccountingReports(TenantConnectionFactory connections,ZeusCo
     {
         search=(search??"").Trim();
         if(search.Length>100||search.Any(char.IsControl))throw new ArgumentException("La búsqueda admite hasta 100 caracteres.");
-        if(kind is not("cuenta" or "tercero" or "centro" or "cartera" or "fuenteRecibo"))throw new ArgumentException("Selecciona un catálogo contable válido para buscar.");
+        if(kind is not("cuenta" or "tercero" or "centro" or "cartera" or "fuenteRecibo" or "banco" or "cuentaBanco"))throw new ArgumentException("Selecciona un catálogo contable válido para buscar.");
         if(search.Length==0)return [];
         var terms=search.Split(' ',StringSplitOptions.RemoveEmptyEntries);
         await using var connection=await OpenZeusAsync(company,ct);
