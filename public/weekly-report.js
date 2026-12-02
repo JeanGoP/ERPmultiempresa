@@ -178,24 +178,98 @@
     <div id="weeklyReportContent" aria-busy="false">${[['Providers','Proveedores','Pagos del mes y obligaciones al corte'],['Treasury','Caja y bancos','Saldos al cierre, sin sumarlos entre semanas'],['Portfolio','Cartera y recaudo','Cartera al iniciar el mes, recuperación y participación'],['Motos','Motos','Compras, ventas e inventario'],['Electro','Electrodomésticos','Compras, ventas e inventario'],['Adjustments','Devoluciones y reversos','Movimientos separados de las ventas y compras'],['External','Posventa y garantías (SIGA)','Información declarada para el corte'],['Declared','Cargueros, Tuk Tuk y financieras','Unidades declaradas, separadas de los movimientos automáticos'],['Goals','Metas y cumplimiento','Avance del mes y de cada semana registrada'],['Others','Otros inventarios','Repuestos, otros y artículos sin clasificación confirmada']].map(([id,title,note])=>`<section class="weekly-section" id="weeklyReport${id}"><header class="weekly-section-heading"><div><h2>${title}</h2><p>${note}</p></div>${['Motos','Electro'].includes(id)?`<label class="weekly-view-label">Detalle semanal<select data-sales-weekly="${id==='Motos'?'MOTO':'ELECTRO'}"><option value="VENTAS_UNIDADES"${id==='Motos'?' selected':''}>Unidades vendidas</option><option value="VENTAS_CON_IVA"${id==='Electro'?' selected':''}>Ventas con IVA</option><option value="VENTAS_SIN_IVA">Ventas sin IVA</option><option value="COMPRAS_UNIDADES">Unidades compradas</option><option value="COMPRAS_SIN_IVA">Compras sin IVA</option></select></label>`:''}</header>${['Motos','Electro'].includes(id)?`<div data-weekly-sales="${id==='Motos'?'MOTO':'ELECTRO'}"></div><h3 class="weekly-overview-title">Resumen por punto de venta</h3>`:''}<div data-weekly-section="${id}" class="weekly-section-results"><p class="weekly-placeholder">Los resultados aparecerán al consultar.</p></div></section>`).join('')}</div>`;
   const get=id=>document.querySelector('#weeklyReport'+id),form=get('Form'),editor=get('Editor'),config=get('Configuration');
   const companyId=()=>String(state.erpSession?.company?.id||'');
-  let report=null,company=null,version=0,controller=null,timer=null,busy=false,stale=true,saving=false,exporting=false,dirty=false,editorScope=null,loadedFilters=null;
+  const accountingSources=['ZEUS_PROVEEDORES','ZEUS_TESORERIA','ZEUS_CARTERA'];
+  const mappingFields=['centros','cuentasCartera','gruposProveedor'];
+  let report=null,nexoReport=null,company=null,version=0,controller=null,timer=null,busy=false,stale=true,saving=false,exporting=false,dirty=false,editorScope=null,loadedFilters=null;
   const params=()=>new URLSearchParams({mes:form.elements.mes.value,corte:form.elements.corte.value,domingos:String(form.elements.domingos.checked)});
   function message(text,error=false){get('Status').textContent=text;get('Status').dataset.error=String(error);}
   function saveMessage(text,error=false){get('SaveStatus').textContent=text;get('SaveStatus').dataset.error=String(error);}
-  function buttons(){const off=busy||stale||!report||company!==companyId()||saving||exporting;get('Excel').disabled=off||dirty;get('Print').disabled=off||dirty;get('Edit').disabled=off;get('Edit').hidden=!hasPermission('INFORMES.SEMANAL.EDITAR');get('Save').disabled=saving||!dirty||stale||company!==companyId();get('Content').setAttribute('aria-busy',String(busy));form.querySelectorAll('input,button').forEach(node=>node.disabled=saving||dirty);config.querySelectorAll('input,select,button').forEach(node=>{if(node!==get('Save'))node.disabled=saving;});}
+  function buttons(){const off=busy||stale||!report||company!==companyId()||saving||exporting;get('Excel').disabled=off||dirty;get('Print').disabled=off||dirty;get('Edit').disabled=off;get('Edit').hidden=!hasPermission('INFORMES.SEMANAL.EDITAR');get('Save').disabled=off||!dirty;get('Content').setAttribute('aria-busy',String(busy));form.querySelectorAll('input,button').forEach(node=>node.disabled=saving||dirty);config.querySelectorAll('input,select,button').forEach(node=>{if(node!==get('Save'))node.disabled=saving||busy||stale;});}
   function invalidate(){clearTimeout(timer);controller?.abort();version++;busy=false;stale=true;buttons();}
   function dates(changedMonth=false){const month=form.elements.mes.value;if(!/^\d{4}-\d{2}$/.test(month))return;const [year,m]=month.split('-').map(Number),last=new Date(Date.UTC(year,m,0)).toISOString().slice(0,10),first=month+'-01',today=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Bogota'}),maximum=last<today?last:today;form.elements.mes.max=today.slice(0,7);form.elements.corte.min=first;form.elements.corte.max=maximum;if(changedMonth||form.elements.corte.value<first||form.elements.corte.value>maximum)form.elements.corte.value=first>maximum?'':maximum;}
   function changed(event){if(dirty||saving)return;if(event?.target.name==='mes')dates(true);invalidate();timer=setTimeout(()=>load(false),250);}
   function showModel(id,model){get(id).querySelector('[data-weekly-section]').innerHTML=table(model.columns,model.rows,{total:model.total});}
-  function render(data){
-    const cards={sales:value(data,'VENTAS_CON_IVA',null,null),collection:value(data,'RECAUDO',null,null),payments:value(data,'PAGOS_PROVEEDOR',null,null),treasury:(()=>{const values=['CAJA','BANCOS'].map(k=>value(data,k,null,0));return values.every(numeric)?sum(values):null;})()};root.querySelectorAll('[data-weekly-card]').forEach(node=>node.textContent=amount(cards[node.dataset.weeklyCard]));get('Currency').textContent=`${data.moneda||'Moneda local'} · Importes completos, sin división por miles`;
-    get('Sources').innerHTML=(data.fuentes||[]).map(source=>{const hasCapture=(source.origen==='POSVENTA'||source.origen==='SIGA')&&(data.capturas||[]).some(row=>(source.origen==='SIGA'?row.indicador==='GARANTIAS':['REPUESTOS_SIN_IVA','ACEITES_SIN_IVA','MANO_OBRA'].includes(row.indicador))&&numeric(row.valor));return `<span class="weekly-source ${source.disponible||hasCapture?'is-ready':'is-pending'}" title="${esc(source.mensaje||'')}"><i aria-hidden="true"></i>${esc(sourceNames[source.origen]||source.origen)}<strong>${hasCapture?'Declarado':source.disponible?'Disponible':'Pendiente'}</strong></span>`;}).join('');
+  function render(data,{waitingZeus=false,financeOnly=false}={}){
+    const cards={sales:value(data,'VENTAS_CON_IVA',null,null),collection:value(data,'RECAUDO',null,null),payments:value(data,'PAGOS_PROVEEDOR',null,null),treasury:(()=>{const values=['CAJA','BANCOS'].map(k=>value(data,k,null,0));return values.every(numeric)?sum(values):null;})()};root.querySelectorAll('[data-weekly-card]').forEach(node=>node.textContent=waitingZeus&&node.dataset.weeklyCard!=='sales'?'Consultando…':amount(cards[node.dataset.weeklyCard]));get('Currency').textContent=`${data.moneda||'Moneda local'} · Importes completos, sin división por miles`;
+    get('Sources').innerHTML=(data.fuentes||[]).map(source=>{const hasCapture=(source.origen==='POSVENTA'||source.origen==='SIGA')&&(data.capturas||[]).some(row=>(source.origen==='SIGA'?row.indicador==='GARANTIAS':['REPUESTOS_SIN_IVA','ACEITES_SIN_IVA','MANO_OBRA'].includes(row.indicador))&&numeric(row.valor));const label=waitingZeus&&accountingSources.includes(source.origen)?'Consultando…':hasCapture?'Declarado':source.disponible?'Disponible':'Pendiente';return `<span class="weekly-source ${source.disponible||hasCapture?'is-ready':'is-pending'}" title="${esc(source.mensaje||'')}"><i aria-hidden="true"></i>${esc(sourceNames[source.origen]||source.origen)}<strong>${label}</strong></span>`;}).join('');
     const pendingCenters=[...new Set((data.filas||[]).filter(r=>['RECAUDO','CARTERA_INICIAL'].includes(r.indicador)&&r.puntoId==null&&r.dimension).map(r=>r.dimension))];
     const warnings=[...(data.advertencias||[]),...(data.fuentes||[]).filter(s=>!s.disponible&&s.mensaje).map(s=>s.mensaje),...(pendingCenters.length?[`Centros de Zeus sin correspondencia con un punto de venta: ${pendingCenters.join(', ')}. Revisa Correspondencias Zeus en Metas y datos complementarios.`]:[])];get('Notices').hidden=!warnings.length;get('Notices').innerHTML=warnings.length?`<details><summary>${warnings.length===1?'Una observación sobre los datos':`${warnings.length} observaciones sobre los datos`}</summary><ul>${[...new Set(warnings)].map(note=>`<li>${esc(note)}</li>`).join('')}</ul></details>`:'';
-    const ids=['Providers','Treasury','Portfolio','Motos','Electro','Adjustments','External','Declared','Goals','Others'];models(data).forEach((model,index)=>showModel(ids[index],model));root.querySelectorAll('[data-sales-weekly]').forEach(select=>{const model=salesWeekly(data,select.dataset.salesWeekly,select.value);root.querySelector(`[data-weekly-sales="${select.dataset.salesWeekly}"]`).innerHTML=table(model.columns,model.rows,{total:model.total});});
-    const monthName=new Date(data.mes+'-01T12:00:00Z').toLocaleDateString('es-CO',{month:'long',year:'numeric'});message(`${monthName} · Corte ${date(data.corte)} · ${(data.semanas||[]).length} semanas · Actualizado ${new Date().toLocaleTimeString('es-CO',{timeZone:'America/Bogota',hour:'2-digit',minute:'2-digit'})}`);
+    const financeSections=[['Providers',providerModel],['Treasury',treasuryModel],['Portfolio',portfolioModel]];
+    for(const [id,build] of financeSections){
+      if(waitingZeus)get(id).querySelector('[data-weekly-section]').innerHTML='<p class="weekly-placeholder">Consultando datos contables en Zeus…</p>';
+      else showModel(id,build(data));
+    }
+    showModel('Goals',goalsModel(data));
+    if(!financeOnly){
+      showModel('Motos',salesModel(data,'MOTO'));
+      showModel('Electro',salesModel(data,'ELECTRO'));
+      showModel('Adjustments',adjustmentsModel(data));
+      showModel('External',declaredModel(data));
+      showModel('Declared',declaredModel(data,'quantity'));
+      showModel('Others',otherInventoryModel(data));
+      root.querySelectorAll('[data-sales-weekly]').forEach(select=>{const model=salesWeekly(data,select.dataset.salesWeekly,select.value);root.querySelector(`[data-weekly-sales="${select.dataset.salesWeekly}"]`).innerHTML=table(model.columns,model.rows,{total:model.total});});
+    }
+    const monthName=new Date(data.mes+'-01T12:00:00Z').toLocaleDateString('es-CO',{month:'long',year:'numeric'});
+    const hasAccounting=(data.fuentes||[]).some(source=>accountingSources.includes(source.origen)&&source.disponible);
+    const status=waitingZeus?'Datos de Nexo disponibles. Consultando Zeus…':hasAccounting?`Actualizado ${new Date().toLocaleTimeString('es-CO',{timeZone:'America/Bogota',hour:'2-digit',minute:'2-digit'})}`:'Datos de Nexo disponibles. Revisa las observaciones sobre Zeus.';
+    message(`${monthName} · Corte ${date(data.corte)} · ${(data.semanas||[]).length} semanas · ${status}`);
   }
-  async function load(manual=false){if(dirty||saving)return;invalidate();const id=companyId(),current=version;if(!id||!(manual?form.reportValidity():form.checkValidity()))return;company=id;busy=true;controller=new AbortController();buttons();message('Consultando las fuentes del reporte semanal…');const filters=params().toString();try{const data=await apiRequest(`/api/v1/companies/${id}/weekly-report?${filters}`,{cache:'no-store',signal:controller.signal});if(current!==version||companyId()!==id||params().toString()!==filters)return;report=data;loadedFilters=filters;stale=false;render(data);if(!editor.hidden)openEditor();}catch(error){if(current===version&&error.name!=='AbortError')message(error.message,true);}finally{if(current===version){busy=false;buttons();}}}
+
+  function combineReport(base,finance,financeError=''){
+    const isAccounting=row=>accountingSources.includes(row.origen);
+    const sources=finance?.fuentes?.filter(isAccounting)||accountingSources.map(origen=>({origen,disponible:false,mensaje:financeError}));
+    return {
+      ...base,...finance,
+      filas:[...(base.filas||[]).filter(row=>!isAccounting(row)),...(finance?.filas||[]).filter(isAccounting)],
+      fuentes:[...(base.fuentes||[]).filter(source=>!isAccounting(source)),...sources],
+      proveedores:finance?.proveedores||[],
+      advertencias:[...new Set([...(base.advertencias||[]),...(finance?.advertencias||[])])]
+    };
+  }
+
+  function requestPart(id,filters,source,signal){
+    return apiRequest(`/api/v1/companies/${id}/weekly-report?${filters}&fuente=${source}`,{cache:'no-store',signal});
+  }
+
+  async function load(manual=false,operationSnapshot=null){
+    if(dirty||saving)return;
+    invalidate();
+    const id=companyId(),current=version;
+    if(!id||!(manual?form.reportValidity():form.checkValidity()))return;
+    company=id;
+    busy=true;
+    controller=new AbortController();
+    const signal=controller.signal,filters=params().toString();
+    const currentRequest=()=>current===version&&companyId()===id&&params().toString()===filters;
+    buttons();
+    message('Consultando las fuentes del reporte semanal…');
+
+    const financeRequest=requestPart(id,filters,'zeus',signal).then(data=>({data}),error=>({error}));
+    try{
+      const operations=operationSnapshot||await requestPart(id,filters,'nexo',signal);
+      if(!currentRequest())return;
+      nexoReport=operations;
+      report=combineReport(operations,null);
+      loadedFilters=filters;
+      stale=false;
+      render(report,{waitingZeus:true});
+      const finance=await financeRequest;
+      if(!currentRequest())return;
+      report=combineReport(operations,finance.data,finance.error?'No se pudo consultar Zeus. Puedes volver a intentar con Consultar.':'');
+      loadedFilters=filters;
+      stale=false;
+      render(report,{financeOnly:report.version===operations.version});
+      if(!editor.hidden)openEditor();
+    }catch(error){
+      if(currentRequest()&&error.name!=='AbortError'){
+        controller.abort();
+        stale=true;
+        message(error.message,true);
+      }
+    }finally{
+      if(current===version){busy=false;buttons();}
+    }
+  }
   const options=(items,selected)=>items.map(([value,label])=>`<option value="${esc(value)}"${String(value)===String(selected??'')?' selected':''}>${esc(label)}</option>`).join('');
   const pointOptions=selected=>options([['','Empresa consolidada'],...(report?.puntos||[]).map(p=>[p.id,[p.codigo,p.nombre].filter(Boolean).join(' · ')])],selected);
   function configRow(kind,row={}){
@@ -213,12 +287,47 @@
     for(const row of config.querySelectorAll('[data-mapping-kind]')){const kind=row.dataset.mappingKind,fields=[...row.querySelectorAll('[data-field]')],entry=Object.fromEntries(fields.map(field=>[field.dataset.field,field.value.trim()]));if(Object.values(entry).every(v=>!v))continue;if(Object.values(entry).some(v=>!v))throw new Error('Completa las correspondencias de Zeus o quita las filas incompletas.');if(kind==='centros')entry.puntoId=Number(entry.puntoId);result[kind].push(entry);}
     return result;
   }
-  async function save(event){event.preventDefault();if(!dirty||saving||!report||company!==companyId()||stale||!hasPermission('INFORMES.SEMANAL.EDITAR'))return;if(params().toString()!==loadedFilters||editorScope?.company!==companyId()||editorScope?.version!==report.version||editorScope?.mes!==report.mes||editorScope?.corte!==report.corte||editorScope?.domingos!==report.domingos){saveMessage('El reporte cambió. Descarta estos cambios y consulta el corte de nuevo antes de guardar.',true);return;}let body;try{body=configuration();}catch(error){saveMessage(error.message,true);return;}const id=companyId(),current=version;saving=true;buttons();saveMessage('Guardando metas y datos complementarios…');try{await apiRequest(`/api/v1/companies/${id}/weekly-report/configuration`,{method:'PUT',body:JSON.stringify(body)});if(companyId()!==id||current!==version)return;dirty=false;saveMessage('Datos guardados.');saving=false;await load(false);}catch(error){if(companyId()===id&&current===version)saveMessage(error.message,true);}finally{if(current===version){saving=false;buttons();}else if(companyId()===id){saving=false;buttons();}}}
+  async function save(event){
+    event.preventDefault();
+    if(!dirty||busy||saving||!report||company!==companyId()||stale||!hasPermission('INFORMES.SEMANAL.EDITAR'))return;
+    if(params().toString()!==loadedFilters||editorScope?.company!==companyId()||editorScope?.version!==report.version||editorScope?.mes!==report.mes||editorScope?.corte!==report.corte||editorScope?.domingos!==report.domingos){
+      saveMessage('El reporte cambió. Descarta estos cambios y consulta el corte de nuevo antes de guardar.',true);
+      return;
+    }
+    let body;
+    try{body=configuration();}catch(error){saveMessage(error.message,true);return;}
+    const id=companyId(),current=version,filters=loadedFilters;
+    const mappingsChanged=mappingFields.some(field=>JSON.stringify(body[field])!==JSON.stringify(report[field]||[]));
+    saving=true;
+    buttons();
+    saveMessage('Guardando metas y datos complementarios…');
+    try{
+      const result=await apiRequest(`/api/v1/companies/${id}/weekly-report/configuration`,{method:'PUT',body:JSON.stringify(body)});
+      if(companyId()!==id||current!==version)return;
+      const saved={...body,version:result.version};
+      dirty=false;
+      saving=false;
+      nexoReport={...nexoReport,...saved};
+      if(mappingsChanged){
+        await load(false,nexoReport);
+      }else{
+        report={...report,...saved};
+        render(report);
+        if(!editor.hidden)openEditor();
+        buttons();
+      }
+      if(companyId()===id&&params().toString()===filters&&!dirty)saveMessage('Datos guardados.');
+    }catch(error){
+      if(companyId()===id&&current===version)saveMessage(error.message,true);
+    }finally{
+      if(current===version){saving=false;buttons();}
+    }
+  }
   form.addEventListener('change',changed);form.addEventListener('submit',event=>{event.preventDefault();void load(true);});config.addEventListener('submit',save);config.addEventListener('input',event=>{if(event.target.matches('[data-weekly-money]'))window.customerMoneyInput?.apply(event.target);markDirty();});config.addEventListener('change',markDirty);config.addEventListener('keydown',event=>{if(event.target.matches('[data-weekly-money]'))window.customerMoneyInput?.erase(event.target,event);});
   root.addEventListener('change',event=>{if(event.target.matches('[data-sales-weekly]')&&report&&!stale){const group=event.target.dataset.salesWeekly,model=salesWeekly(report,group,event.target.value);root.querySelector(`[data-weekly-sales="${group}"]`).innerHTML=table(model.columns,model.rows,{total:model.total});}});
   config.addEventListener('click',event=>{const add=event.target.closest('[data-add-config]'),mapping=event.target.closest('[data-add-mapping]'),remove=event.target.closest('[data-remove-config]'),tab=event.target.closest('[data-editor-tab]');if(add){const row=configRow(add.dataset.addConfig);row.querySelector('select').focus();markDirty();}if(mapping){const row=mappingRow(mapping.dataset.addMapping);row.querySelector('input').focus();markDirty();}if(remove){remove.closest('tr').remove();markDirty();}if(tab){config.querySelectorAll('[data-editor-tab]').forEach(node=>node.setAttribute('aria-selected',String(node===tab)));for(const [key,id] of [['goals','GoalsEditor'],['captures','CapturesEditor'],['mappings','MappingsEditor']])get(id).hidden=key!==tab.dataset.editorTab;}});
   get('Edit').addEventListener('click',()=>{openEditor();editor.scrollIntoView({block:'start',behavior:'smooth'});});get('CloseEditor').addEventListener('click',()=>{editor.hidden=true;if(dirty)message('Hay datos sin guardar. Abre “Metas y datos complementarios” para guardar o descartar.');});get('Discard').addEventListener('click',()=>{dirty=false;openEditor();buttons();});
-  function reset(){invalidate();report=null;company=null;saving=false;exporting=false;dirty=false;editorScope=null;loadedFilters=null;editor.hidden=true;form.reset();const today=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Bogota'});form.elements.mes.value=today.slice(0,7);form.elements.corte.value=today;dates();root.querySelectorAll('[data-weekly-card]').forEach(node=>node.textContent='—');root.querySelectorAll('[data-weekly-section]').forEach(node=>node.innerHTML='<p class="weekly-placeholder">Los resultados aparecerán al consultar.</p>');root.querySelectorAll('[data-weekly-sales]').forEach(node=>node.replaceChildren());get('Sources').replaceChildren();get('Notices').hidden=true;get('Currency').textContent='Importes completos · Sin división por miles';message('Selecciona un mes para consultar.');buttons();}
+  function reset(){invalidate();report=null;nexoReport=null;company=null;saving=false;exporting=false;dirty=false;editorScope=null;loadedFilters=null;editor.hidden=true;form.reset();const today=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Bogota'});form.elements.mes.value=today.slice(0,7);form.elements.corte.value=today;dates();root.querySelectorAll('[data-weekly-card]').forEach(node=>node.textContent='—');root.querySelectorAll('[data-weekly-section]').forEach(node=>node.innerHTML='<p class="weekly-placeholder">Los resultados aparecerán al consultar.</p>');root.querySelectorAll('[data-weekly-sales]').forEach(node=>node.replaceChildren());get('Sources').replaceChildren();get('Notices').hidden=true;get('Currency').textContent='Importes completos · Sin división por miles';message('Selecciona un mes para consultar.');buttons();}
   function show(){if(!hasPermission('INFORMES.SEMANAL.CONSULTAR'))return;hideWorkspaces();root.hidden=false;nav.classList.add('active');document.querySelector('.breadcrumb span').textContent='Informes';elements.breadcrumbCurrent.textContent='Reporte semanal';if(company!==companyId())reset();if(!report||stale)void load(false);else buttons();}
   nav.addEventListener('click',show);window.resetWeeklyReport=()=>{if(company!==companyId())reset();else if(!dirty){invalidate();if(!root.hidden)void load(false);}};window.closeWeeklyReportLookups=()=>{};
   function context(){return {name:state.erpSession?.company?.name||document.querySelector('#companyName')?.textContent||'',nit:state.erpSession?.company?.nit||document.querySelector('#companyNit')?.textContent||'',generatedAt:new Date().toISOString()};}

@@ -12,6 +12,7 @@ public sealed record WeeklyReportResult(string Mes, DateOnly Corte, bool Domingo
     WeeklyReportPoint[] Puntos, WeeklyReportSource[] Fuentes, WeeklyReportRow[] Filas, WeeklyReportSupplier[] Proveedores,
     WeeklyReportValue[] Metas, WeeklyReportValue[] Capturas, long Version, WeeklyReportCenter[] Centros,
     WeeklyReportAccount[] CuentasCartera, WeeklyReportSupplierGroup[] GruposProveedor, string[] Advertencias, DateTime GeneradoEnUtc);
+public enum WeeklyReportPart { Complete, Nexo, Zeus }
 
 public sealed class WeeklyManagementReport(WeeklyReportConfiguration configuration, WeeklyNexoReport nexo, WeeklyZeusReport zeus,
     ILogger<WeeklyManagementReport> logger)
@@ -25,12 +26,19 @@ public sealed class WeeklyManagementReport(WeeklyReportConfiguration configurati
     private const string PortfolioSource = "ZEUS_CARTERA";
     private const string Unclassified = "SIN_CLASIFICAR";
 
-    public async Task<WeeklyReportResult> GetAsync(long company, WeeklyReportPeriod period, CancellationToken ct)
+    public Task<WeeklyReportResult> GetAsync(long company, WeeklyReportPeriod period, CancellationToken ct) =>
+        GetAsync(company, period, WeeklyReportPart.Complete, ct);
+
+    public async Task<WeeklyReportResult> GetAsync(long company, WeeklyReportPeriod period, WeeklyReportPart part, CancellationToken ct)
     {
         var weeks = period.Semanas;
         var settingsTask = configuration.GetAsync(company, period, ct);
-        var nexoTask = nexo.GetAsync(company, period.Inicio, period.Corte, [period.Corte], ct);
-        var zeusTask = ReadZeusAsync(company, period, ct);
+        var nexoTask = part == WeeklyReportPart.Zeus
+            ? Task.FromResult<WeeklyNexoResult?>(null)
+            : ReadNexoAsync(company, period, ct);
+        var zeusTask = part == WeeklyReportPart.Nexo
+            ? Task.FromResult<(WeeklyZeusResult? Result, string Message)>((null, ""))
+            : ReadZeusAsync(company, period, ct);
         await Task.WhenAll(settingsTask, nexoTask, zeusTask);
 
         var settings = await settingsTask;
@@ -39,27 +47,29 @@ public sealed class WeeklyManagementReport(WeeklyReportConfiguration configurati
         var points = settings.Puntos.Select(point => point.Id).ToHashSet();
         var weekByDate = weeks.SelectMany(week => Enumerable.Range(week.Desde.DayNumber, week.Hasta.DayNumber - week.Desde.DayNumber + 1)
             .Select(day => (Date: DateOnly.FromDayNumber(day), Week: week.Numero))).ToDictionary(day => day.Date, day => day.Week);
-        var rows = ReadOperations(operations, points, weekByDate);
+        var rows = operations is null ? new List<WeeklyReportRow>() : ReadOperations(operations, points, weekByDate);
         var suppliers = new List<WeeklyReportSupplier>();
-        var sources = new List<WeeklyReportSource>
+        var sources = new List<WeeklyReportSource>();
+        var notes = new List<string>();
+        if (operations is not null)
         {
-            new(NexoSource, true, "Compras, ventas de artículos e inventario a partir de los movimientos registrados en Nexo."),
-            new("POSVENTA", false, "Los datos de repuestos, aceites y mano de obra se completan con el consolidado de Posventa."),
-            new("SIGA", false, "La cifra de Garantías (SIGA) se registra cuando esté disponible para el corte.")
-        };
-        var notes = new List<string>(operations.Advertencias);
+            sources.Add(new(NexoSource, true, "Compras, ventas de artículos e inventario a partir de los movimientos registrados en Nexo."));
+            sources.Add(new("POSVENTA", false, "Los datos de repuestos, aceites y mano de obra se completan con el consolidado de Posventa."));
+            sources.Add(new("SIGA", false, "La cifra de Garantías (SIGA) se registra cuando esté disponible para el corte."));
+            notes.AddRange(operations.Advertencias);
+        }
         if (!period.Domingos)
             notes.Add("Las columnas semanales cubren lunes a sábado. Los saldos al corte incluyen todos los movimientos contabilizados hasta esa fecha.");
 
-        if (accounting is null)
+        if (accounting is not null)
+        {
+            AddAccounting(accounting, settings.Mapeos, points, weeks, weekByDate, rows, suppliers, sources, notes);
+        }
+        else if (part != WeeklyReportPart.Nexo)
         {
             sources.Add(new(SupplierSource, false, connectionMessage));
             sources.Add(new(TreasurySource, false, connectionMessage));
             sources.Add(new(PortfolioSource, false, connectionMessage));
-        }
-        else
-        {
-            AddAccounting(accounting, settings.Mapeos, points, weeks, weekByDate, rows, suppliers, sources, notes);
         }
 
         var groupedRows = rows.GroupBy(row => (row.Indicador, row.Grupo, row.Dimension, row.PuntoId, row.Semana, row.Origen))
@@ -71,6 +81,9 @@ public sealed class WeeklyManagementReport(WeeklyReportConfiguration configurati
             [.. suppliers], settings.Metas, settings.Capturas, settings.Version, settings.Mapeos.Centros, settings.Mapeos.CuentasCartera,
             settings.Mapeos.GruposProveedor, [.. notes.Distinct()], DateTime.UtcNow);
     }
+
+    private async Task<WeeklyNexoResult?> ReadNexoAsync(long company, WeeklyReportPeriod period, CancellationToken ct) =>
+        await nexo.GetAsync(company, period.Inicio, period.Corte, [period.Corte], ct);
 
     private async Task<(WeeklyZeusResult? Result, string Message)> ReadZeusAsync(long company, WeeklyReportPeriod period, CancellationToken ct)
     {
@@ -205,13 +218,20 @@ public static class WeeklyManagementReportModule
     public static void MapWeeklyManagementReport(this WebApplication app)
     {
         const string path = "/api/v1/companies/{empresaId:long}/weekly-report";
-        app.MapGet(path, async (long empresaId, string? mes, DateOnly? corte, bool? domingos,
+        app.MapGet(path, async (long empresaId, string? mes, DateOnly? corte, bool? domingos, string? fuente,
             WeeklyManagementReport reports, CancellationToken ct) =>
         {
             try
             {
                 var period = WeeklyReportPeriod.Parse(mes, corte, domingos ?? false, Today());
-                return Results.Ok(await reports.GetAsync(empresaId, period, ct));
+                var part = fuente switch
+                {
+                    null => WeeklyReportPart.Complete,
+                    "nexo" => WeeklyReportPart.Nexo,
+                    "zeus" => WeeklyReportPart.Zeus,
+                    _ => throw new ArgumentException("Selecciona una fuente válida para el reporte semanal.")
+                };
+                return Results.Ok(await reports.GetAsync(empresaId, period, part, ct));
             }
             catch (ArgumentException error) { return Results.BadRequest(new { error = error.Message }); }
             catch (SqlException) { return Results.Json(new { error = "No se pudo consultar el reporte semanal en Nexo." }, statusCode: 502); }
