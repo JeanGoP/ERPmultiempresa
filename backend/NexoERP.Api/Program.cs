@@ -56,6 +56,10 @@ builder.Services.AddScoped<BankReport>();
 builder.Services.AddScoped<ConsolidatedInventoryReport>();
 builder.Services.AddScoped<CommercialStatisticsReport>();
 builder.Services.AddScoped<SalesProfitabilityReport>();
+builder.Services.AddScoped<WeeklyReportConfiguration>();
+builder.Services.AddScoped<WeeklyNexoReport>();
+builder.Services.AddScoped<WeeklyZeusReport>();
+builder.Services.AddScoped<WeeklyManagementReport>();
 builder.Services.AddScoped<ZeusHistoricalPortfolio>();
 builder.Services.AddScoped<DisbursementRepository>();
 builder.Services.AddScoped<DisbursementPosting>();
@@ -835,6 +839,7 @@ app.MapBankReport();
 app.MapConsolidatedInventory();
 app.MapCommercialStatistics();
 app.MapSalesProfitability();
+app.MapWeeklyManagementReport();
 app.Run();
 
 static async Task<bool> IsAuthorizedCrmIntegrationAsync(HttpContext context, CancellationToken ct)

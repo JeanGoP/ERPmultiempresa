@@ -1,0 +1,50 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const {DOMParser}=require('@xmldom/xmldom'),fixture=require('./weekly-report-fixture');
+const context={window:{},document:{querySelector:()=>null},Date,Intl,Blob,TextEncoder,TextDecoder,Uint8Array,DataView,Number};
+vm.runInNewContext(fs.readFileSync('public/payment-report-excel.js','utf8'),context);
+vm.runInNewContext(fs.readFileSync('public/kardex-excel.js','utf8'),context);
+vm.runInNewContext(fs.readFileSync('public/weekly-report.js','utf8'),context);
+const f=context.window.weeklyReportFormats,data=fixture(),scope={name:'EMPRESA & PRUEBA',nit:'001234-5',generatedAt:'2026-12-01T17:00:00Z'};
+const incomplete=fixture({filas:[...data.filas,{indicador:'COMPRAS_SIN_IVA',grupo:'MOTO',puntoId:11,semana:1,valor:null,origen:'NEXO'}]});
+assert.equal(f.value(incomplete,'COMPRAS_SIN_IVA','MOTO',1),null,'No presentar subtotal como importe completo cuando existe una línea sin dato');
+assert.equal(f.value(incomplete,'COMPRAS_SIN_IVA','MOTO',null),null);
+const unavailable=fixture({fuentes:data.fuentes.map(row=>row.origen==='ZEUS_CARTERA'?{...row,disponible:false}:row),filas:data.filas.filter(row=>row.origen!=='ZEUS_CARTERA')});
+assert.equal(f.value(unavailable,'RECAUDO','MOTO',1),null,'Un fallo de Zeus no equivale a recaudo cero');
+assert.equal(f.value(data,'VENTAS_UNIDADES','MOTO',1,11),1);
+assert.equal(f.value(data,'VENTAS_UNIDADES','MOTO',1,12),1);
+assert.equal(f.value(data,'VENTAS_UNIDADES','MOTO',1,null),0,'Sin punto y consolidado son ámbitos distintos');
+assert.equal(f.declared(data,'capturas','GARANTIAS',0),0,'Una captura cero se conserva');
+assert.equal(f.declared(data,'capturas','TUK_TUK',0),null,'Una captura ausente no se inventa');
+assert.equal(f.metricActual(data,'POSVENTA_TOTAL',0),1500,'El corte no se suma con las capturas semanales');
+const weeklyOnly=fixture({capturas:[1,2].flatMap(semana=>['REPUESTOS_SIN_IVA','ACEITES_SIN_IVA','MANO_OBRA','GARANTIAS'].map(indicador=>({indicador,puntoId:null,semana,valor:100})))});
+assert.equal(f.metricActual(weeklyOnly,'POSVENTA_TOTAL',0),800,'El total semanal completo es alternativa al corte');
+assert.equal(f.metricActual(fixture({capturas:weeklyOnly.capturas.slice(1)}),'POSVENTA_TOTAL',0),null,'No asumir un total completo con capturas faltantes');
+assert.equal(f.totalGoal(data,'VENTAS_ELECTRO_CON_IVA'),null,'Una meta de una sola sede no es comparable con ventas de todas las sedes');
+assert.equal(f.salesWeekly(data,'ELECTRO','VENTAS_CON_IVA').total.at(-1),null,'El total no muestra cumplimiento con cobertura incompleta de metas');
+const fullGoals=fixture({metas:[{indicador:'VENTAS_ELECTRO_CON_IVA',puntoId:11,semana:0,valor:10000},{indicador:'VENTAS_ELECTRO_CON_IVA',puntoId:12,semana:0,valor:20000}]});
+assert.equal(f.totalGoal(fullGoals,'VENTAS_ELECTRO_CON_IVA'),30000,'Las metas por sede se pueden sumar si cubren todos los puntos');
+const unassigned=fixture({metas:fullGoals.metas,filas:[...data.filas,{indicador:'VENTAS_CON_IVA',grupo:'ELECTRO',puntoId:null,semana:1,valor:700,origen:'NEXO'}]});
+assert.equal(f.totalGoal(unassigned,'VENTAS_ELECTRO_CON_IVA'),null,'No comparar una meta de sedes con ventas sin sede atribuida');
+assert.equal(f.totalGoal({...unassigned,metas:[{indicador:'VENTAS_ELECTRO_CON_IVA',puntoId:null,semana:0,valor:40000}]},'VENTAS_ELECTRO_CON_IVA'),40000,'Una meta explícita de empresa cubre el consolidado');
+const unclassified=fixture({cuentasCartera:[],filas:[{indicador:'RECAUDO',grupo:'SIN_CLASIFICAR',semana:1,puntoId:null,dimension:'0501',valor:900,origen:'ZEUS_CARTERA'}]});
+assert.equal(f.value(unclassified,'RECAUDO','MOTO',1),null,'Cartera sin clasificación pendiente no implica cero por familia');
+assert.equal(f.value(unclassified,'RECAUDO','SIN_CLASIFICAR',1),900);
+const models=f.exportModels(data,scope);assert.equal(models.length,12);
+for(const model of models){assert.equal(model.contextRows.length,8);assert.ok(model.sheetName.length<=31);for(const row of model.rows)assert.equal(row.length,model.columns.length,model.sheetName);}
+const providers=models.find(m=>m.sheetName==='Proveedores');assert.equal(providers.rows[0][0],'000123');assert.equal(providers.rows[0][3],234.56);assert.equal(providers.rows[0][5],334.56,'Los pagos usan la clave estable aunque falte NIT');
+const treasury=models.find(m=>m.sheetName==='Tesorería');assert.equal(treasury.rows[0].at(-1),9000,'El saldo final no suma los cierres semanales');
+const goals=models.find(m=>m.sheetName==='Metas');assert.equal(goals.rows.at(-1)[5],null,'La meta futura se conserva sin avance inventado');
+assert.ok(models.find(m=>m.sheetName==='Otros inventarios').rows.some(row=>row[0]==='Sin clasificar'&&row.at(-2)===7),'Mostrar inventario sin clasificación');
+const weekly=models.find(m=>m.sheetName==='Semanal motos');assert.ok(weekly.rows.some(row=>row[1]==='Ventas crédito sin IVA'&&row[0]==='02 · PUNTO SUR'&&row[3]===2000&&row[4]===4000&&row[5]===6000));
+const html=f.printHtml(data,scope);assert.match(html,/Detalle semanal de motos/);assert.match(html,/01\/09\/2026–05\/09\/2026/);assert.match(html,/Pendiente/);assert.match(html,/Garantías \(SIGA\)/);assert.doesNotMatch(html,/<img |<script>/);
+function zipFiles(buffer){const files={},bytes=Buffer.from(buffer);let at=0;while(at+30<bytes.length&&bytes.readUInt32LE(at)===0x04034b50){const length=bytes.readUInt32LE(at+18),nameSize=bytes.readUInt16LE(at+26),extra=bytes.readUInt16LE(at+28),start=at+30+nameSize+extra;files[bytes.subarray(at+30,at+30+nameSize).toString()]=bytes.subarray(start,start+length).toString();at=start+length;}return files;}
+(async()=>{
+  const blob=await f.workbook(data,scope),bytes=Buffer.from(await blob.arrayBuffer()),files=zipFiles(bytes),parse=xml=>new DOMParser().parseFromString(xml,'application/xml');
+  const book=parse(files['xl/workbook.xml']);assert.equal(book.getElementsByTagName('sheet').length,12);assert.equal(book.getElementsByTagName('definedName').length,24);
+  const areas=Array.from(book.getElementsByTagName('definedName')).filter(n=>n.getAttribute('name')==='_xlnm.Print_Area');assert.match(areas[0].textContent,/!\$A\$1:\$[A-Z]+\$\d+$/);
+  const links=parse(files['xl/_rels/workbook.xml.rels']);assert.equal(links.getElementsByTagName('Relationship').length,13);
+  const expectedSheets=Array.from(book.getElementsByTagName('sheet'));for(let i=0;i<12;i++){assert.ok(files[`xl/worksheets/sheet${i+1}.xml`]);assert.match(files['[Content_Types].xml'],new RegExp(`/xl/worksheets/sheet${i+1}\\.xml`));const xml=parse(files[`xl/worksheets/sheet${i+1}.xml`]);assert.equal(xml.getElementsByTagName('parsererror').length,0);assert.equal(expectedSheets[i].getAttribute('r:id'),`rId${i+1}`);}
+  const supplier=parse(files['xl/worksheets/sheet1.xml']),cell=id=>Array.from(supplier.getElementsByTagName('c')).find(n=>n.getAttribute('r')===id);assert.equal(cell('A10').textContent,'000123');assert.equal(cell('A10').getAttribute('t'),'inlineStr');assert.equal(cell('D10').getElementsByTagName('v')[0].textContent,'234.56');assert.equal(cell('B10').getElementsByTagName('f').length,0);assert.match(files['xl/worksheets/sheet1.xml'],/&lt;img src=x&gt;/);
+  const out=path.resolve('tmp/weekly-report-qa');fs.mkdirSync(out,{recursive:true});fs.writeFileSync(path.join(out,'weekly-report.xlsx'),bytes);fs.writeFileSync(path.join(out,'weekly-report.html'),html);
+  console.log('Reporte semanal: fuentes incompletas, ámbitos, capturas cero, metas futuras, semanas y saldos correctos; XLSX de 12 hojas e impresión segura verificados.');
+})().catch(error=>{console.error(error);process.exitCode=1;});

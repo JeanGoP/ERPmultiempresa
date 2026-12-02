@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="inventory-consolidated.css">
   <link rel="stylesheet" href="commercial-statistics.css">
   <link rel="stylesheet" href="portfolio-collection-report.css">
+  <link rel="stylesheet" href="weekly-report.css">
   <link rel="stylesheet" href="navigation.css">
   <link rel="stylesheet" href="home-dashboard.css">
   <link rel="stylesheet" href="kardex-documents.css">
@@ -155,6 +156,7 @@
             <button id="inventoryConsolidatedNav" class="nav-subitem" type="button">Inventario consolidado</button>
             <button id="commercialStatisticsNav" class="nav-subitem" type="button">Estadístico de compras y ventas</button>
             <button id="salesProfitabilityNav" class="nav-subitem" type="button">Ventas y baja utilidad</button>
+            <button id="weeklyReportNav" class="nav-subitem" type="button">Reporte semanal</button>
             <button id="accountingReportsNav" class="nav-subitem" type="button">Informes contables</button>
           </div>
         </details>
@@ -325,6 +327,7 @@
           </section>
         </section>
 
+        <section id="weeklyReportModule" class="weekly-report cash-report" hidden aria-labelledby="weeklyReportTitle"></section>
         <section id="salesProfitabilityModule" class="cash-report commercial-statistics sales-profitability" hidden aria-labelledby="salesProfitabilityTitle">
           <header class="cash-report-heading"><div><p class="eyebrow">INFORMES · VENTAS</p><h1 id="salesProfitabilityTitle">Ventas y baja utilidad</h1><p>Consulta las ventas de artículos y detecta las facturas con menor margen.</p></div><span id="salesProfitabilitySource" class="cash-report-source">Ventas de Nexo</span></header>
           <form id="salesProfitabilityForm" class="cash-report-filters commercial-statistics-filters" data-lookup-base="/sales-profitability/lookups">
@@ -706,6 +709,7 @@
   <script src="inventory-consolidated.js"></script>
   <script src="commercial-statistics.js"></script>
   <script src="sales-profitability-report.js"></script>
+  <script src="weekly-report.js"></script>
   <script src="portfolio-collection-report.js"></script>
   <script src="inventory-origin.js"></script>
   <script src="advanced-controls.js"></script>

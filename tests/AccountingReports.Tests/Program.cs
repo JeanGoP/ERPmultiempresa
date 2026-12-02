@@ -3,6 +3,7 @@ using System.Reflection;
 using Microsoft.Data.SqlClient;
 using NexoERP.Api.Accounting;
 
+WeeklyManagementPeriodChecks.Run();
 var testConnection=Environment.GetEnvironmentVariable("NEXO_ACCOUNTING_TEST_CONNECTION")
     ?? "Server=(localdb)\\MSSQLLocalDB;Database=master;Integrated Security=True;TrustServerCertificate=True";
 {
@@ -92,4 +93,5 @@ var testConnection=Environment.GetEnvironmentVariable("NEXO_ACCOUNTING_TEST_CONN
     await ConsolidatedInventoryChecks.RunAsync(connection);
     await CommercialStatisticsChecks.RunAsync(connection);
     await SalesProfitabilityChecks.RunAsync(connection);
+    await WeeklyZeusChecks.RunAsync(connection);
 }
