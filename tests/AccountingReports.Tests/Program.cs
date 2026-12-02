@@ -91,4 +91,5 @@ var testConnection=Environment.GetEnvironmentVariable("NEXO_ACCOUNTING_TEST_CONN
     await BankReportChecks.RunAsync(connection);
     await ConsolidatedInventoryChecks.RunAsync(connection);
     await CommercialStatisticsChecks.RunAsync(connection);
+    await SalesProfitabilityChecks.RunAsync(connection);
 }

@@ -1,0 +1,17 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const {DOMParser}=require('@xmldom/xmldom'),node={addEventListener(){}};
+const c={window:{createAccountingReportLookups:()=>({closeAll(){}})},document:{querySelector:()=>node},Date,Intl,paymentReportZip:files=>files};
+vm.runInNewContext(fs.readFileSync('public/sales-profitability-report.js','utf8'),c);vm.runInNewContext(fs.readFileSync('public/kardex-excel.js','utf8'),c);
+const known={unidades:1,ventaSinIva:100,iva:19,ventaConIva:119,costo:95,brutoConIva:148.75,descuentoConIva:29.75,descuentoConocido:29.75,lineasSinDescuento:0,utilidad:5,margen:5};
+const unknown={unidades:1,ventaSinIva:200,iva:38,ventaConIva:238,costo:100,brutoConIva:null,descuentoConIva:null,descuentoConocido:0,lineasSinDescuento:1,utilidad:100,margen:50};
+const row={facturaId:1,factura:'FV-0000123',fecha:'2026-11-10',sucursalId:11,sucursalCodigo:'01',sucursal:'MONTELÍBANO',nit:'001234',cliente:'=Cliente <img src=x>',modalidad:'CREDITO',productos:'00023 · MOTO & COMPAÑÍA',bajaUtilidad:true,valores:known};
+const data={desde:'2026-11-01',hasta:'2026-11-30',moneda:'COP',vista:'TODAS',margenMinimo:10,generadoEnUtc:'2026-12-01T17:00:00Z',resumen:{...unknown,unidades:2,ventaSinIva:300,iva:57,ventaConIva:357,costo:195,utilidad:105,margen:35,descuentoConocido:29.75},facturas:2,facturasBase:2,facturasBajaUtilidad:1,facturasSinBase:0,facturasCostoCero:0,filas:[row,{...row,facturaId:2,factura:'FV-0000124',bajaUtilidad:false,valores:unknown}]};
+const scope={name:'MOTOCENTRO & ASOCIADOS',nit:'900060537-4',filters:'Punto: 01 · Modalidad: Crédito'};
+const {exportModel,printHtml}=c.window.salesProfitabilityFormats,model=exportModel(data,scope),files=c.window.kardexExcel.workbook(model),xml=files['xl/worksheets/sheet1.xml'];
+const doc=new DOMParser().parseFromString(xml,'application/xml'),cell=id=>Array.from(doc.getElementsByTagName('c')).find(n=>n.getAttribute('r')===id);
+assert.equal(cell('E10').getAttribute('t'),'inlineStr');assert.equal(cell('E10').textContent,'001234');assert.equal(cell('F10').getElementsByTagName('f').length,0);
+assert.equal(cell('N10').getElementsByTagName('v')[0].textContent,'119','No descontar otra vez');assert.equal(cell('K10').getElementsByTagName('v')[0].textContent,'29.75');assert.equal(cell('K11').getElementsByTagName('v').length,0,'Histórico sin dato queda vacío');assert.equal(cell('K12').getElementsByTagName('f').length,0,'No fingir total de descuento completo');assert.equal(cell('N12').getElementsByTagName('v')[0].textContent,'357');assert.equal(cell('Q12').getElementsByTagName('f').length,0,'No sumar márgenes');assert.equal(cell('R10').textContent,'Sí');
+const html=printHtml(data,scope);assert.match(html,/Sin dato/);assert.match(html,/29,75/);assert.match(html,/35 %/);assert.match(html,/estrictamente menor/);assert.match(html,/factura completa/);assert.doesNotMatch(html,/<img |<script>/);
+const complete={...data,resumen:known,filas:[row],facturas:1};const cfiles=c.window.kardexExcel.workbook(exportModel(complete,scope));assert.match(cfiles['xl/worksheets/sheet1.xml'],/SUM\(K10:K10\)/,'Sumar descuento sólo cuando el total es completo');
+const full={...data,filas:Array.from({length:61},()=>row),facturas:61};assert.equal(exportModel(full,scope).rows.length,61);assert.equal((printHtml(full,scope).match(/FV-0000123/g)||[]).length,61);
+console.log('Ventas: descuento sin duplicar, legado sin dato, totales completos/incompletos, margen sin sumar, Excel numérico e impresión segura de todas las facturas.');
