@@ -53,6 +53,7 @@ builder.Services.AddScoped<AccountingReports>();
 builder.Services.AddScoped<CashReport>();
 builder.Services.AddScoped<PortfolioCollectionReport>();
 builder.Services.AddScoped<BankReport>();
+builder.Services.AddScoped<ConsolidatedInventoryReport>();
 builder.Services.AddScoped<ZeusHistoricalPortfolio>();
 builder.Services.AddScoped<DisbursementRepository>();
 builder.Services.AddScoped<DisbursementPosting>();
@@ -362,13 +363,16 @@ app.MapPost("/api/v1/companies/{empresaId:long}/master-data/units", async (long 
 app.MapPost("/api/v1/companies/{empresaId:long}/master-data/articles", async (long empresaId,SaveArticleRequest input,HttpContext context,MasterDataRepository masters,CancellationToken ct) =>
 {
     if(string.IsNullOrWhiteSpace(input.Codigo)||string.IsNullOrWhiteSpace(input.Descripcion)||input.UnidadBaseId<=0) return Results.ValidationProblem(new Dictionary<string,string[]> { ["articulo"]=["Código, descripción y unidad base son obligatorios."] });
-    return Results.Ok(await masters.SaveArticleAsync(empresaId,input with { UsuarioId=Convert.ToInt64(context.Items["UsuarioId"]) },ct));
+    try{return Results.Ok(await masters.SaveArticleAsync(empresaId,input with { UsuarioId=Convert.ToInt64(context.Items["UsuarioId"]) },ct));}
+    catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
+    catch(SqlException error) when(error.Number is 52470 or 52471){return Results.BadRequest(new{error=error.Message});}
 }).RequireErpPermission("MAESTROS.ARTICULO.ADMINISTRAR");
 
 app.MapPut("/api/v1/companies/{empresaId:long}/master-data/articles/{articuloId:long}",async(long empresaId,long articuloId,SaveArticleRequest input,HttpContext context,MasterDataRepository masters,CancellationToken ct)=>
 {
     if(string.IsNullOrWhiteSpace(input.Codigo)||string.IsNullOrWhiteSpace(input.Descripcion)||input.UnidadBaseId<=0||input.Tipo is not ("INVENTARIO" or "SERVICIO" or "ACTIVO_FIJO" or "CONCEPTO")) return Results.ValidationProblem(new Dictionary<string,string[]> { ["articulo"]=["Código, descripción, tipo válido y unidad base son obligatorios."] });
     try{return Results.Ok(await masters.UpdateArticleAsync(empresaId,articuloId,input,Convert.ToInt64(context.Items["UsuarioId"]),ct));}
+    catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
     catch(InvalidOperationException error){return Results.Conflict(new { error=error.Message });}
     catch(SqlException error) when(error.Number is 2601 or 2627){return Results.Conflict(new { error="Ya existe otro artículo con el mismo código." });}
 }).RequireErpPermission("MAESTROS.ARTICULO.ADMINISTRAR");
@@ -826,6 +830,7 @@ app.MapAccountingReports();
 app.MapCashReport();
 app.MapPortfolioCollectionReport();
 app.MapBankReport();
+app.MapConsolidatedInventory();
 app.Run();
 
 static async Task<bool> IsAuthorizedCrmIntegrationAsync(HttpContext context, CancellationToken ct)

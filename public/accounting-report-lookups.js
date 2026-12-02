@@ -16,24 +16,24 @@
     picker.results.hidden=false;picker.input.setAttribute('aria-expanded','true');
   }
   function choose(picker,item){
-    picker.code=item.codigo;picker.label=`${item.codigo} · ${item.nombre}`;picker.company=company();picker.input.value=picker.label;
+    picker.code=String(item.valor??item.codigo);picker.label=[item.codigo,item.nombre].filter(Boolean).join(' · ');picker.company=company();picker.input.value=picker.label;
     picker.input.title=picker.label;close(picker);picker.input.focus();picker.input.dispatchEvent(new Event('change',{bubbles:true}));
   }
   async function search(picker){
     const query=picker.input.value.trim(),id=company();
     if(!id||!query||document.activeElement!==picker.input||picker.field.hidden)return;
     picker.controller=new AbortController();const sequence=++picker.sequence;
-    showMessage(picker,'Buscando en Zeus…');
+    showMessage(picker,form.dataset.lookupBase?'Buscando en Nexo…':'Buscando en Zeus…');
     const current=()=>sequence===picker.sequence&&company()===id&&document.activeElement===picker.input&&!picker.field.hidden;
     try{
-      const data=await apiRequest(`/api/v1/companies/${id}/accounting-reports/lookups/${picker.catalog}?q=${encodeURIComponent(query)}`,{cache:'no-store',signal:picker.controller.signal});
+      const data=await apiRequest(`/api/v1/companies/${id}${form.dataset.lookupBase||'/accounting-reports/lookups'}/${picker.catalog}?q=${encodeURIComponent(query)}`,{cache:'no-store',signal:picker.controller.signal});
       if(!current())return;
       picker.items=(data.items||[]).slice(0,12);picker.active=-1;picker.results.replaceChildren();
       if(!picker.items.length){showMessage(picker,'No se encontraron coincidencias.');return;}
       picker.items.forEach((item,index)=>{
         const option=document.createElement('button');option.type='button';option.className='accounting-lookup-option';option.id=`${picker.results.id}-${index}`;
         option.setAttribute('role','option');option.setAttribute('aria-selected','false');option.tabIndex=-1;
-        const code=document.createElement('strong'),name=document.createElement('span');code.textContent=item.codigo;name.textContent=item.nombre;option.append(code,name);
+        const code=document.createElement('strong'),name=document.createElement('span');code.textContent=item.codigo;name.textContent=item.nombre;if(item.codigo)option.append(code);option.append(name);
         option.addEventListener('pointerdown',event=>event.preventDefault());option.addEventListener('click',()=>choose(picker,item));picker.results.append(option);
       });
       picker.results.hidden=false;picker.input.setAttribute('aria-expanded','true');

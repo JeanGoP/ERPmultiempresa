@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="accounting-reports.css">
   <link rel="stylesheet" href="cash-report.css">
   <link rel="stylesheet" href="bank-report.css">
+  <link rel="stylesheet" href="inventory-consolidated.css">
   <link rel="stylesheet" href="portfolio-collection-report.css">
   <link rel="stylesheet" href="navigation.css">
   <link rel="stylesheet" href="home-dashboard.css">
@@ -150,6 +151,7 @@
             <button id="bankReportNav" class="nav-subitem" type="button">Reporte de Bancos</button>
             <button id="collectionsReportNav" class="nav-subitem" type="button">Recaudo de cartera</button>
             <button class="nav-subitem muted" type="button" disabled aria-disabled="true">Inventarios</button>
+            <button id="inventoryConsolidatedNav" class="nav-subitem" type="button">Inventario consolidado</button>
             <button id="accountingReportsNav" class="nav-subitem" type="button">Informes contables</button>
           </div>
         </details>
@@ -318,6 +320,23 @@
             <div class="cash-report-table"><table><thead><tr><th>Fecha</th><th>Documento Zeus</th><th>Cuenta</th><th>Tercero / concepto</th><th>Centro / unidad</th><th class="number">Ingreso</th><th class="number">Egreso</th><th class="number">Saldo de caja</th></tr></thead><tbody id="cashReportRows"><tr><td colspan="8" class="cash-report-empty">Los movimientos aparecerán al consultar.</td></tr></tbody></table></div>
             <div class="cash-report-pager"><span id="cashReportPage">Sin consulta</span><div><button id="cashReportPrevious" type="button" class="button secondary" disabled>Anterior</button><button id="cashReportNext" type="button" class="button secondary" disabled>Siguiente</button></div></div>
           </section>
+        </section>
+
+        <section id="inventoryConsolidatedModule" class="cash-report inventory-consolidated" hidden aria-labelledby="inventoryConsolidatedTitle">
+          <header class="cash-report-heading"><div><p class="eyebrow">INFORMES · INVENTARIO</p><h1 id="inventoryConsolidatedTitle">Inventario consolidado</h1><p>Existencias por bodega, producto y proveedor de origen.</p></div><span class="cash-report-source">Inventario de Nexo · COP</span></header>
+          <form id="inventoryConsolidatedForm" class="cash-report-filters inventory-consolidated-filters" data-lookup-base="/inventory/consolidated/lookups">
+            <div class="accounting-lookup-field" data-accounting-lookup="bodega"><label for="inventoryConsolidatedWarehouseSearch">Bodega</label><div class="accounting-lookup-control"><input id="inventoryConsolidatedWarehouseSearch" name="bodega" type="search" placeholder="Todas · Código o nombre…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="inventoryConsolidatedWarehouseResults"><div id="inventoryConsolidatedWarehouseResults" class="accounting-lookup-results" role="listbox" aria-label="Bodegas de Nexo" hidden></div></div></div>
+            <label>Tipo de inventario<select name="tipo"><option value="">Todos los tipos</option><option value="MOTO_ELECTRO">Motos y electrodomésticos</option><option value="MOTO">Motos</option><option value="ELECTRO">Electrodomésticos</option><option value="REPUESTO">Repuestos</option><option value="OTRO">Otros</option><option value="SIN_CLASIFICAR">Sin clasificar</option></select></label>
+            <div class="accounting-lookup-field" data-accounting-lookup="marca"><label for="inventoryConsolidatedBrandSearch">Marca</label><div class="accounting-lookup-control"><input id="inventoryConsolidatedBrandSearch" name="marca" type="search" placeholder="Todas · Buscar marca…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="inventoryConsolidatedBrandResults"><div id="inventoryConsolidatedBrandResults" class="accounting-lookup-results" role="listbox" aria-label="Marcas de Nexo" hidden></div></div></div>
+            <div class="accounting-lookup-field" data-accounting-lookup="proveedor"><label for="inventoryConsolidatedSupplierSearch">Proveedor de origen</label><div class="accounting-lookup-control"><input id="inventoryConsolidatedSupplierSearch" name="proveedor" type="search" placeholder="Todos · NIT o nombre…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="inventoryConsolidatedSupplierResults"><div id="inventoryConsolidatedSupplierResults" class="accounting-lookup-results" role="listbox" aria-label="Proveedores de Nexo" hidden></div></div></div>
+            <label class="inventory-consolidated-search">Buscar producto<input name="q" type="search" placeholder="Referencia, producto, marca o proveedor…" maxlength="100"></label>
+            <div class="inventory-consolidated-filter-actions"><button class="button secondary" type="reset">Limpiar</button><button class="button primary" type="submit">Consultar</button></div>
+          </form>
+          <p id="inventoryConsolidatedStatus" class="cash-report-status" role="status" aria-live="polite">Consulta las existencias actuales de Nexo.</p>
+          <div class="cash-report-cards"><article class="cash-report-card"><span>Referencias</span><strong data-consolidated-total="referencias">—</strong></article><article class="cash-report-card"><span>Bodegas</span><strong data-consolidated-total="bodegas">—</strong></article><article class="cash-report-card"><span>Unidades en existencia</span><strong data-consolidated-total="existencia">—</strong></article><article class="cash-report-card"><span>Valor del inventario</span><strong data-consolidated-total="valor">—</strong></article></div>
+          <aside id="inventoryConsolidatedQuality" class="inventory-consolidated-quality" hidden><p></p><button id="inventoryConsolidatedClassify" type="button" class="button secondary">Clasificar artículos</button></aside>
+          <section class="cash-report-panel"><h2>Resumen por bodega</h2><div class="cash-report-table inventory-consolidated-summary"><table><thead><tr><th>Bodega</th><th class="number">Referencias</th><th class="number">Existencia</th><th class="number">Valor inventario</th></tr></thead><tbody id="inventoryConsolidatedWarehouses"><tr><td colspan="4" class="cash-report-empty">Los saldos aparecerán al consultar.</td></tr></tbody></table></div></section>
+          <section id="inventoryConsolidatedDetail" class="cash-report-panel"><div class="cash-report-detail-heading"><div><h2>Detalle de existencias</h2><p id="inventoryConsolidatedCount">Un registro por bodega, artículo y proveedor.</p></div><div class="cash-report-actions"><button id="inventoryConsolidatedPrint" type="button" class="button secondary" disabled>Imprimir</button><button id="inventoryConsolidatedExcel" type="button" class="button secondary" disabled>Descargar Excel</button></div></div><div class="cash-report-table"><table><thead><tr><th>Bodega</th><th>Referencia</th><th>Marca / tipo</th><th>Producto</th><th>Proveedor de origen</th><th class="number">Existencia</th><th class="number">Valor inventario</th></tr></thead><tbody id="inventoryConsolidatedRows"><tr><td colspan="7" class="cash-report-empty">Las existencias aparecerán al consultar.</td></tr></tbody></table></div><div class="cash-report-pager"><span id="inventoryConsolidatedPage">Sin consulta</span><div><button id="inventoryConsolidatedPrevious" type="button" class="button secondary" disabled>Anterior</button><button id="inventoryConsolidatedNext" type="button" class="button secondary" disabled>Siguiente</button></div></div><p class="inventory-consolidated-note">Valoración actual de Nexo. El valor por proveedor se distribuye según las unidades que quedan de cada origen.</p></section>
         </section>
 
         <section id="bankReportModule" class="cash-report bank-report" hidden aria-labelledby="bankReportTitle">
@@ -645,6 +664,7 @@
   <script src="accounting-reports.js"></script>
   <script src="cash-report.js"></script>
   <script src="bank-report.js"></script>
+  <script src="inventory-consolidated.js"></script>
   <script src="portfolio-collection-report.js"></script>
   <script src="inventory-origin.js"></script>
   <script src="advanced-controls.js"></script>

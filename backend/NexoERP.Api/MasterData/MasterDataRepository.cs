@@ -43,13 +43,14 @@ public sealed class MasterDataRepository(TenantConnectionFactory connections)
     {
         await using var connection=await connections.OpenAsync(empresaId,false,ct); await using var command=connection.CreateCommand();
         command.CommandText="""
-            SELECT a.ArticuloId,a.Codigo,a.Descripcion,a.Tipo,a.ManejaInventario,a.UnidadBaseId,u.Codigo,a.ManejaLote,a.ManejaSerial,a.RequiereVencimiento,a.PesoBaseKg,a.VolumenBaseM3,a.Activo,m.Marca,a.PorcentajeIvaVenta,a.PrecioListaConIva
+            SELECT a.ArticuloId,a.Codigo,a.Descripcion,a.Tipo,a.ManejaInventario,a.UnidadBaseId,u.Codigo,a.ManejaLote,a.ManejaSerial,a.RequiereVencimiento,a.PesoBaseKg,a.VolumenBaseM3,a.Activo,COALESCE(manual.Nombre,m.Marca),a.PorcentajeIvaVenta,a.PrecioListaConIva,a.TipoInventario,a.MarcaId
             FROM inv.Articulo a JOIN inv.UnidadMedida u ON u.EmpresaId=a.EmpresaId AND u.UnidadMedidaId=a.UnidadBaseId
             OUTER APPLY inv.fn_MarcaPorReferenciaDescripcion(a.EmpresaId,a.Codigo,a.Descripcion) m
+            LEFT JOIN inv.Marca manual ON manual.EmpresaId=a.EmpresaId AND manual.MarcaId=a.MarcaId
             WHERE a.EmpresaId=@EmpresaId ORDER BY a.Codigo;
             """; Add(command,"@EmpresaId",SqlDbType.BigInt,empresaId);
         await using var reader=await command.ExecuteReaderAsync(ct); var result=new List<ArticleResponse>();
-        while(await reader.ReadAsync(ct)) result.Add(new(reader.GetInt64(0),reader.GetString(1),reader.GetString(2),reader.GetString(3),reader.GetBoolean(4),reader.GetInt64(5),reader.GetString(6),reader.GetBoolean(7),reader.GetBoolean(8),reader.GetBoolean(9),reader.IsDBNull(10)?null:reader.GetDecimal(10),reader.IsDBNull(11)?null:reader.GetDecimal(11),reader.GetBoolean(12),reader.IsDBNull(13)?null:reader.GetString(13),reader.IsDBNull(14)?null:reader.GetDecimal(14),reader.IsDBNull(15)?null:reader.GetDecimal(15))); return result;
+        while(await reader.ReadAsync(ct)) result.Add(new(reader.GetInt64(0),reader.GetString(1),reader.GetString(2),reader.GetString(3),reader.GetBoolean(4),reader.GetInt64(5),reader.GetString(6),reader.GetBoolean(7),reader.GetBoolean(8),reader.GetBoolean(9),reader.IsDBNull(10)?null:reader.GetDecimal(10),reader.IsDBNull(11)?null:reader.GetDecimal(11),reader.GetBoolean(12),reader.IsDBNull(13)?null:reader.GetString(13),reader.IsDBNull(14)?null:reader.GetDecimal(14),reader.IsDBNull(15)?null:reader.GetDecimal(15),reader.GetString(16),reader.IsDBNull(17)?null:reader.GetInt64(17))); return result;
     }
 
     public async Task<IReadOnlyList<ItemMappingResponse>> GetMappingsAsync(long empresaId,long? terceroId,CancellationToken ct)
@@ -111,16 +112,24 @@ public sealed class MasterDataRepository(TenantConnectionFactory connections)
 
     public Task<MasterSaveResponse> SaveUnitAsync(long e,SaveUnitRequest r,CancellationToken ct)=>ExecuteSaveAsync(e,"inv.usp_GuardarUnidadMedida",r.UsuarioId,ct,c=>{Add(c,"@Codigo",SqlDbType.NVarChar,r.Codigo,20);Add(c,"@Nombre",SqlDbType.NVarChar,r.Nombre,80);Add(c,"@Simbolo",SqlDbType.NVarChar,r.Simbolo,15);});
     public Task<MasterSaveResponse> SaveWarehouseAsync(long e,SaveWarehouseRequest r,CancellationToken ct)=>ExecuteSaveAsync(e,"inv.usp_GuardarBodega",r.UsuarioId,ct,c=>{Add(c,"@Codigo",SqlDbType.NVarChar,r.Codigo,30);Add(c,"@Nombre",SqlDbType.NVarChar,r.Nombre,120);Add(c,"@UsaUbicaciones",SqlDbType.Bit,r.UsaUbicaciones);Add(c,"@EsTransito",SqlDbType.Bit,r.EsTransito);Add(c,"@SucursalId",SqlDbType.BigInt,r.SucursalId);});
-    public Task<MasterSaveResponse> SaveArticleAsync(long e,SaveArticleRequest r,CancellationToken ct)=>ExecuteSaveAsync(e,"inv.usp_GuardarArticulo",r.UsuarioId,ct,c=>{Add(c,"@Codigo",SqlDbType.NVarChar,r.Codigo,50);Add(c,"@Descripcion",SqlDbType.NVarChar,r.Descripcion,300);Add(c,"@Tipo",SqlDbType.VarChar,r.Tipo,20);Add(c,"@UnidadBaseId",SqlDbType.BigInt,r.UnidadBaseId);Add(c,"@ManejaInventario",SqlDbType.Bit,r.ManejaInventario);Add(c,"@ManejaLote",SqlDbType.Bit,r.ManejaLote);Add(c,"@ManejaSerial",SqlDbType.Bit,r.ManejaSerial);Add(c,"@RequiereVencimiento",SqlDbType.Bit,r.RequiereVencimiento);AddDecimal(c,"@PesoBaseKg",r.PesoBaseKg,20,8);AddDecimal(c,"@VolumenBaseM3",r.VolumenBaseM3,20,10);AddDecimal(c,"@PorcentajeIvaVenta",r.PorcentajeIvaVenta,9,4);AddDecimal(c,"@PrecioListaConIva",r.PrecioListaConIva,18,2);});
+    public Task<MasterSaveResponse> SaveArticleAsync(long e,SaveArticleRequest r,CancellationToken ct)=>ExecuteSaveAsync(e,"inv.usp_GuardarArticulo",r.UsuarioId,ct,c=>{ValidateArticleClassification(r);Add(c,"@Codigo",SqlDbType.NVarChar,r.Codigo,50);Add(c,"@Descripcion",SqlDbType.NVarChar,r.Descripcion,300);Add(c,"@Tipo",SqlDbType.VarChar,r.Tipo,20);Add(c,"@UnidadBaseId",SqlDbType.BigInt,r.UnidadBaseId);Add(c,"@ManejaInventario",SqlDbType.Bit,r.ManejaInventario);Add(c,"@ManejaLote",SqlDbType.Bit,r.ManejaLote);Add(c,"@ManejaSerial",SqlDbType.Bit,r.ManejaSerial);Add(c,"@RequiereVencimiento",SqlDbType.Bit,r.RequiereVencimiento);AddDecimal(c,"@PesoBaseKg",r.PesoBaseKg,20,8);AddDecimal(c,"@VolumenBaseM3",r.VolumenBaseM3,20,10);AddDecimal(c,"@PorcentajeIvaVenta",r.PorcentajeIvaVenta,9,4);AddDecimal(c,"@PrecioListaConIva",r.PrecioListaConIva,18,2);Add(c,"@TipoInventario",SqlDbType.VarChar,r.TipoInventario,20);Add(c,"@MarcaId",SqlDbType.BigInt,r.MarcaId);});
     public Task<MasterSaveResponse> SaveArticleUnitAsync(long e,long articleId,SaveArticleUnitRequest r,CancellationToken ct)=>ExecuteSaveAsync(e,"inv.usp_GuardarArticuloUnidad",r.UsuarioId,ct,c=>{Add(c,"@ArticuloId",SqlDbType.BigInt,articleId);Add(c,"@UnidadMedidaId",SqlDbType.BigInt,r.UnidadMedidaId);AddDecimal(c,"@FactorAUnidadBase",r.FactorAUnidadBase,20,10);Add(c,"@EsUnidadCompra",SqlDbType.Bit,r.EsUnidadCompra);Add(c,"@EsUnidadVenta",SqlDbType.Bit,r.EsUnidadVenta);});
     public Task<MasterSaveResponse> SaveMappingAsync(long e,SaveItemMappingRequest r,CancellationToken ct)=>ExecuteSaveAsync(e,"comp.usp_GuardarHomologacionArticulo",r.UsuarioId,ct,c=>{Add(c,"@TerceroId",SqlDbType.BigInt,r.TerceroId);Add(c,"@CodigoExterno",SqlDbType.NVarChar,r.CodigoExterno,80);Add(c,"@DescripcionExterna",SqlDbType.NVarChar,r.DescripcionExterna,300);Add(c,"@ArticuloId",SqlDbType.BigInt,r.ArticuloId);Add(c,"@UnidadMedidaId",SqlDbType.BigInt,r.UnidadMedidaId);AddDecimal(c,"@FactorAUnidadBase",r.FactorAUnidadBase,20,10);});
 
     public async Task<MasterSaveResponse> UpdateArticleAsync(long empresaId,long articleId,SaveArticleRequest input,long actorId,CancellationToken ct)
     {
+        ValidateArticleClassification(input);
         if(input.PorcentajeIvaVenta is <0 or >100)throw new ArgumentException("El IVA de venta debe estar entre 0 y 100 %.");
         if(input.PrecioListaConIva is <=0)throw new ArgumentException("El precio de lista con IVA debe ser positivo.");
         await using var connection=await connections.OpenAsync(empresaId,false,ct);
         await using var transaction=(SqlTransaction)await connection.BeginTransactionAsync(ct);
+        if(input.MarcaId is not null)
+        {
+            await using var check=connection.CreateCommand();check.Transaction=transaction;
+            check.CommandText="SELECT COUNT(*) FROM inv.Marca WHERE EmpresaId=@E AND MarcaId=@M";
+            check.Parameters.AddWithValue("@E",empresaId);check.Parameters.AddWithValue("@M",input.MarcaId.Value);
+            if(Convert.ToInt32(await check.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("La marca no pertenece a esta empresa.");
+        }
         string oldType; long oldUnit; bool oldInventory; bool oldLot; bool oldSerial; bool oldExpiry;
         await using(var current=connection.CreateCommand())
         {
@@ -137,13 +146,20 @@ public sealed class MasterDataRepository(TenantConnectionFactory connections)
         await using(var command=connection.CreateCommand())
         {
             command.Transaction=transaction;
-            command.CommandText="UPDATE inv.Articulo SET Codigo=@Codigo,Descripcion=@Descripcion,Tipo=@Tipo,UnidadBaseId=@UnidadBaseId,ManejaInventario=@ManejaInventario,ManejaLote=@ManejaLote,ManejaSerial=@ManejaSerial,RequiereVencimiento=@RequiereVencimiento,PesoBaseKg=COALESCE(@PesoBaseKg,PesoBaseKg),VolumenBaseM3=COALESCE(@VolumenBaseM3,VolumenBaseM3),PorcentajeIvaVenta=@PorcentajeIvaVenta,PrecioListaConIva=@PrecioListaConIva WHERE EmpresaId=@EmpresaId AND ArticuloId=@ArticuloId;";
+            command.CommandText="UPDATE inv.Articulo SET Codigo=@Codigo,Descripcion=@Descripcion,Tipo=@Tipo,UnidadBaseId=@UnidadBaseId,ManejaInventario=@ManejaInventario,ManejaLote=@ManejaLote,ManejaSerial=@ManejaSerial,RequiereVencimiento=@RequiereVencimiento,PesoBaseKg=COALESCE(@PesoBaseKg,PesoBaseKg),VolumenBaseM3=COALESCE(@VolumenBaseM3,VolumenBaseM3),PorcentajeIvaVenta=@PorcentajeIvaVenta,PrecioListaConIva=@PrecioListaConIva,TipoInventario=COALESCE(@TipoInventario,TipoInventario),MarcaId=CASE WHEN @ActualizarMarca=1 THEN @MarcaId ELSE COALESCE(@MarcaId,MarcaId) END WHERE EmpresaId=@EmpresaId AND ArticuloId=@ArticuloId;";
+            Add(command,"@TipoInventario",SqlDbType.VarChar,input.TipoInventario,20);Add(command,"@MarcaId",SqlDbType.BigInt,input.MarcaId);Add(command,"@ActualizarMarca",SqlDbType.Bit,input.ActualizarMarca);
             Add(command,"@Codigo",SqlDbType.NVarChar,input.Codigo.Trim().ToUpperInvariant(),50);Add(command,"@Descripcion",SqlDbType.NVarChar,input.Descripcion.Trim(),300);Add(command,"@Tipo",SqlDbType.VarChar,input.Tipo,20);Add(command,"@UnidadBaseId",SqlDbType.BigInt,input.UnidadBaseId);Add(command,"@ManejaInventario",SqlDbType.Bit,input.ManejaInventario);Add(command,"@ManejaLote",SqlDbType.Bit,input.ManejaLote);Add(command,"@ManejaSerial",SqlDbType.Bit,input.ManejaSerial);Add(command,"@RequiereVencimiento",SqlDbType.Bit,input.RequiereVencimiento);AddDecimal(command,"@PesoBaseKg",input.PesoBaseKg,20,8);AddDecimal(command,"@VolumenBaseM3",input.VolumenBaseM3,20,10);AddDecimal(command,"@PorcentajeIvaVenta",input.PorcentajeIvaVenta,9,4);AddDecimal(command,"@PrecioListaConIva",input.PrecioListaConIva,18,2);Add(command,"@EmpresaId",SqlDbType.BigInt,empresaId);Add(command,"@ArticuloId",SqlDbType.BigInt,articleId);
             await command.ExecuteNonQueryAsync(ct);
         }
-        await AuditArticleAsync(connection,transaction,empresaId,actorId,"ARTICULO_ACTUALIZADO",articleId,new { input.Codigo,input.Descripcion,input.Tipo,input.UnidadBaseId,input.ManejaInventario,input.ManejaLote,input.ManejaSerial,input.RequiereVencimiento,input.PorcentajeIvaVenta,input.PrecioListaConIva },ct);
+        await AuditArticleAsync(connection,transaction,empresaId,actorId,"ARTICULO_ACTUALIZADO",articleId,new { input.Codigo,input.Descripcion,input.Tipo,input.UnidadBaseId,input.ManejaInventario,input.ManejaLote,input.ManejaSerial,input.RequiereVencimiento,input.PorcentajeIvaVenta,input.PrecioListaConIva,input.TipoInventario,input.MarcaId,input.ActualizarMarca },ct);
         await transaction.CommitAsync(ct);
         return new(articleId,false);
+    }
+
+    private static void ValidateArticleClassification(SaveArticleRequest input)
+    {
+        if(input.TipoInventario is not(null or "SIN_CLASIFICAR" or "MOTO" or "ELECTRO" or "REPUESTO" or "OTRO"))throw new ArgumentException("Selecciona un tipo de inventario válido.");
+        if(input.MarcaId is <=0)throw new ArgumentException("Selecciona una marca válida.");
     }
 
     public async Task DeleteArticleAsync(long empresaId,long articleId,long actorId,CancellationToken ct)

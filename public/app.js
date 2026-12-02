@@ -198,6 +198,9 @@ function hideWorkspaces() {
   window.accountingReportLookups?.closeAll();
   window.closeCollectionsReportLookups?.();
   window.closeBankReportLookups?.();
+  window.closeInventoryConsolidatedLookups?.();
+  document.querySelector('#inventoryConsolidatedModule').hidden = true;
+  document.querySelector('#inventoryConsolidatedNav')?.classList.remove('active');
   window.closeZeus?.();
   document.querySelector('#cashReportModule').hidden = true;
   document.querySelector('#cashReportNav')?.classList.remove('active');
@@ -237,6 +240,7 @@ function isCurrentWorkspaceAllowed() {
   if (!elements.accountingReportsModule.hidden) return hasPermission('CONTABILIDAD.INFORMES.CONSULTAR');
   if (!document.querySelector('#cashReportModule').hidden) return hasPermission('CONTABILIDAD.INFORMES.CONSULTAR');
   if (!document.querySelector('#bankReportModule').hidden) return hasPermission('CONTABILIDAD.INFORMES.CONSULTAR');
+  if (!document.querySelector('#inventoryConsolidatedModule').hidden) return hasPermission('INVENTARIO.CONSOLIDADO.CONSULTAR');
   if (!document.querySelector('#collectionsReportModule').hidden) return hasPermission('CONTABILIDAD.INFORMES.CONSULTAR');
   if (!elements.inventoryModule.hidden) return isInventoryViewAllowed(state.inventoryView);
   if (!elements.masterDataModule.hidden) return isMasterViewAllowed(state.masterView);
@@ -298,6 +302,7 @@ function applyAccessControls() {
   setVisible('#accountingReportsNav',hasPermission('CONTABILIDAD.INFORMES.CONSULTAR'));
   setVisible('#cashReportNav',hasPermission('CONTABILIDAD.INFORMES.CONSULTAR'));
   setVisible('#bankReportNav',hasPermission('CONTABILIDAD.INFORMES.CONSULTAR'));
+  setVisible('#inventoryConsolidatedNav',hasPermission('INVENTARIO.CONSOLIDADO.CONSULTAR'));
   setVisible('#collectionsReportNav',hasPermission('CONTABILIDAD.INFORMES.CONSULTAR'));
   setVisible(elements.inventoryNav, canInventory);
   if (elements.inventoryNav && !elements.inventoryNav.dataset.inventoryView) elements.inventoryNav.textContent = canReceiving && !canUseInventoryReports() && !canUseInventoryOperations() ? 'Recepción física' : 'Operación diaria';
@@ -530,7 +535,7 @@ function apiArticleToMaster(article) {
     id: article.articuloId, code: article.codigo, description: article.descripcion, brand: article.marca,
     type: article.tipo, unitId: article.unidadBaseId, inventory: article.manejaInventario,
     lot: article.manejaLote, serial: article.manejaSerial, expiry: article.requiereVencimiento,
-    ivaVenta: article.porcentajeIvaVenta, precioListaConIva: article.precioListaConIva, active: article.activo
+    ivaVenta: article.porcentajeIvaVenta, precioListaConIva: article.precioListaConIva, active: article.activo, inventoryFamily:article.tipoInventario||'SIN_CLASIFICAR', brandId:article.marcaId||''
   };
 }
 
@@ -560,6 +565,7 @@ async function loadApiCompanyContext() {
   window.resetAccountingReports?.();
   window.resetCashReport?.();
   window.resetBankReport?.();
+  window.resetInventoryConsolidated?.();
   window.resetCollectionsReport?.();
   const companyId=state.erpSession.company.id; const base=`/api/v1/companies/${companyId}`;
   const clientQuery=state.masterView==='clients'?elements.masterSearch.value.trim():'';
@@ -675,7 +681,7 @@ function renderArticleMasterTable(data,query) {
   const pagination=paginateArticles(articles,articlePageState.page,articlePageState.size);
   articlePageState.page=pagination.page;
   const table=document.createElement('table'); table.className='article-master-grid'; const head=document.createElement('thead');
-  head.innerHTML='<tr><th>Código</th><th>Descripción</th><th>Marca reconocida</th><th>Tipo</th><th>Unidad base</th><th>Controles</th><th>Estado</th><th>Acciones</th></tr>';
+  head.innerHTML='<tr><th>Código</th><th>Descripción</th><th>Marca</th><th>Tipo</th><th>Unidad base</th><th>Controles</th><th>Estado</th><th>Acciones</th></tr>';
   const body=document.createElement('tbody');
   pagination.items.forEach((article)=>{
     const row=document.createElement('tr');
@@ -852,6 +858,7 @@ function renderMasterView() {
 
 function showMasterView(view) {
   if (!isMasterViewAllowed(view)) { routeToDefaultWorkspace(true); return; }
+  hideWorkspaces();
   state.masterView=view; state.masterEditingArticleId=null; state.masterEditingSupplierId=null; showMasterNotice(''); elements.purchaseModule.hidden=true; elements.masterDataModule.hidden=false;elements.savedPurchasesModule.hidden=true;elements.accountsPayableModule.hidden=true;elements.inventoryModule.hidden=true;elements.advancedControlsModule.hidden=true;elements.securityModule.hidden=true;elements.savedPurchasesNav.classList.remove('active');elements.accountsPayableNav.classList.remove('active');elements.inventoryNav.classList.remove('active');elements.controlsNav.classList.remove('active');elements.securityAdminNav.classList.remove('active');
   document.querySelector('.breadcrumb span').textContent='Maestros'; elements.breadcrumbCurrent.textContent=masterViewConfig[view][0];
   document.querySelectorAll('[data-registration-mode],[data-inventory-view]').forEach(x=>x.classList.remove('active'));
@@ -1944,6 +1951,10 @@ function openMasterForm(record=null) {
   else if(state.masterView==='articles') { addMasterField('Código interno *','code'); addMasterField('Tipo *','type','text',[['INVENTARIO','Artículo inventariable'],['SERVICIO','Servicio'],['ACTIVO_FIJO','Activo fijo'],['CONCEPTO','Concepto de costo']]); addMasterField('Descripción *','description','text',null,true); addMasterField('Unidad base *','unitId','text',data.units.map(x=>[x.id,`${x.code} · ${x.name}`])); addMasterField('Unidad de compra','purchaseUnitId','text',[['','Igual a la unidad base'],...data.units.map(x=>[x.id,`${x.code} · ${x.name}`])],false,false); const purchaseFactor=addMasterField('Factor a unidad base','purchaseFactor','number',null,false,false); purchaseFactor.min='0.0000000001'; purchaseFactor.step='0.0000000001'; purchaseFactor.value='1'; const iva=addMasterField('IVA de venta % (0 = no grava)','ivaVenta','number',null,false,false);iva.min='0';iva.max='100';iva.step='0.0001';iva.placeholder='Pendiente de clasificar'; const listPrice=addMasterField('Precio de lista con IVA','precioListaConIva','number',null,false,false);listPrice.min='0.01';listPrice.step='0.01';listPrice.placeholder='Opcional por ahora'; addMasterCheck('Maneja inventario','inventory',true); addMasterCheck('Maneja serial / motor / chasis','serial'); addMasterCheck('Maneja lote','lot'); addMasterCheck('Requiere vencimiento','expiry'); }
   else if(state.masterView==='warehouses') { const code=addMasterField('Código *','code');code.value=record?.code||'';code.readOnly=Boolean(record?.id);const name=addMasterField('Nombre *','name');name.value=record?.name||'';const branch=addMasterField('Sucursal *','sucursalId','text',[['','Selecciona sucursal…'],...(data.branches||[]).filter(x=>x.activa).map(x=>[x.id,`${x.codigo} · ${x.nombre}`])]);branch.value=String(record?.sucursalId||'');addMasterCheck('Usa ubicaciones','locations',record?.locations||false); addMasterCheck('Es bodega de tránsito','transit',record?.transit||false);if(record?.id)elements.masterDialogTitle.textContent='Editar bodega'; }
   else { addMasterField('Proveedor *','supplierId','text',data.suppliers.map(x=>[x.id,`${x.identification} · ${x.name}`]),true); addMasterField('Código externo *','externalCode'); addMasterField('Descripción externa','externalDescription','text',null,true,false); addMasterField('Artículo interno *','articleId','text',data.articles.map(x=>[x.id,`${x.code} · ${x.description}`]),true); addMasterField('Unidad','unitId','text',[['','Unidad base'],...data.units.map(x=>[x.id,`${x.code} · ${x.name}`])],false,false); const factor=addMasterField('Factor a unidad base *','factor','number'); factor.min='0.0000000001'; factor.step='0.0000000001'; factor.value='1'; }
+  if(state.masterView==='articles'){
+    addMasterField('Tipo de inventario','inventoryFamily','text',[['SIN_CLASIFICAR','Sin clasificar'],['MOTO','Motos'],['ELECTRO','Electrodomésticos'],['REPUESTO','Repuestos'],['OTRO','Otros']]);
+    addMasterField('Marca','brandId','text',[['','Sin marca'],...(data.brands||[]).filter(x=>x.activa||x.id===record?.brandId).map(x=>[x.id,x.nombre])],false,false);
+  }
   if(state.masterView==='suppliers'||state.masterView==='clients'){
     const identification=elements.masterRecordForm.elements.identificationType;
     [['RC','Registro civil'],['TI','Tarjeta de identidad'],['TE','Tarjeta de extranjería'],['PAS','Pasaporte'],['DE','Documento extranjero'],['OTRO','Otro'],['NITEXT','NIT extranjero'],['NUIP','NUIP']].forEach(([value,label])=>identification.add(new Option(label,value)));
@@ -1951,7 +1962,7 @@ function openMasterForm(record=null) {
     if(existingPerson&&!Array.from(identification.options).some(o=>o.value===existingPerson.identificationType))identification.add(new Option(existingPerson.identificationType||'Pendiente',existingPerson.identificationType||''));
   }
   if(editingArticle){
-    const values={code:editingArticle.code,type:editingArticle.type,description:editingArticle.description,unitId:editingArticle.unitId,purchaseUnitId:editingArticle.purchaseUnitId||'',purchaseFactor:editingArticle.purchaseFactor||1,ivaVenta:editingArticle.ivaVenta??'',precioListaConIva:editingArticle.precioListaConIva??''};
+    const values={code:editingArticle.code,type:editingArticle.type,description:editingArticle.description,unitId:editingArticle.unitId,purchaseUnitId:editingArticle.purchaseUnitId||'',purchaseFactor:editingArticle.purchaseFactor||1,ivaVenta:editingArticle.ivaVenta??'',precioListaConIva:editingArticle.precioListaConIva??'',inventoryFamily:editingArticle.inventoryFamily||'SIN_CLASIFICAR',brandId:editingArticle.brandId||''};
     Object.entries(values).forEach(([name,value])=>{if(elements.masterRecordForm.elements[name])elements.masterRecordForm.elements[name].value=String(value);});
     ['inventory','serial','lot','expiry'].forEach(name=>{if(elements.masterRecordForm.elements[name])elements.masterRecordForm.elements[name].checked=Boolean(editingArticle[name]);});
   }
@@ -2012,7 +2023,7 @@ async function saveMasterRecord(event) {
       path='clients';payload={...supplierApiPayload({identificationType:values.identificationType,identification:values.identification,name:values.name,verificationDigit:values.verificationDigit,commercialName:values.commercialName,taxResponsibility:values.taxResponsibility,taxSchemeCode:values.taxSchemeCode,taxSchemeName:values.taxSchemeName,address:values.address,cityCode:values.cityCode,city:values.city,departmentCode:values.departmentCode,department:values.department,postalCode:values.postalCode,countryCode:values.countryCode,country:values.country,contactName:values.contactName,phone:values.phone,email:values.email,website:values.website}),tipoPersona:values.personType,nombre1:values.firstName?.trim()||null,apellido1:values.lastName?.trim()||null,vendedorZeus:values.seller,tipoClienteZeus:values.clientType};
     }
     else if(state.masterView==='units'){path='units';payload={codigo:values.code.trim().toUpperCase(),nombre:values.name.trim(),simbolo:values.symbol.trim()};}
-    else if(state.masterView==='articles'){path='articles';payload={codigo:values.code.trim().toUpperCase(),descripcion:values.description.trim(),tipo:values.type,unidadBaseId:Number(values.unitId),manejaInventario:values.type==='SERVICIO'?false:checkbox('inventory'),manejaLote:checkbox('lot'),manejaSerial:checkbox('serial'),requiereVencimiento:checkbox('expiry'),pesoBaseKg:null,volumenBaseM3:null,porcentajeIvaVenta:values.ivaVenta===''?null:Number(values.ivaVenta),precioListaConIva:values.precioListaConIva===''?null:Number(values.precioListaConIva)};}
+    else if(state.masterView==='articles'){path='articles';payload={codigo:values.code.trim().toUpperCase(),descripcion:values.description.trim(),tipo:values.type,unidadBaseId:Number(values.unitId),manejaInventario:values.type==='SERVICIO'?false:checkbox('inventory'),manejaLote:checkbox('lot'),manejaSerial:checkbox('serial'),requiereVencimiento:checkbox('expiry'),pesoBaseKg:null,volumenBaseM3:null,porcentajeIvaVenta:values.ivaVenta===''?null:Number(values.ivaVenta),precioListaConIva:values.precioListaConIva===''?null:Number(values.precioListaConIva),tipoInventario:values.inventoryFamily||'SIN_CLASIFICAR',marcaId:values.brandId?Number(values.brandId):null,actualizarMarca:true};}
     else if(state.masterView==='warehouses'){path='warehouses';payload={codigo:values.code.trim().toUpperCase(),nombre:values.name.trim(),usaUbicaciones:checkbox('locations'),esTransito:checkbox('transit'),sucursalId:Number(values.sucursalId)};}
     else{path='item-mappings';payload={terceroId:Number(values.supplierId),codigoExterno:values.externalCode.trim(),descripcionExterna:values.externalDescription.trim()||null,articuloId:Number(values.articleId),unidadMedidaId:values.unitId?Number(values.unitId):null,factorAUnidadBase:Number(values.factor)||1};}
     if(state.masterView==='suppliers'){
