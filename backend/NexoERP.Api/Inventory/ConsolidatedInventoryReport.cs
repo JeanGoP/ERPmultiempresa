@@ -57,6 +57,7 @@ public sealed class ConsolidatedInventoryReport(TenantConnectionFactory connecti
         query=(query??"").Trim();if(query.Length>100||query.Any(char.IsControl))throw new ArgumentException("La búsqueda admite hasta 100 caracteres.");
         var catalog=kind switch
         {
+            "sucursal"=>"SELECT SucursalId Id,Codigo,Nombre FROM core.Sucursal WHERE EmpresaId=@E UNION ALL SELECT CONVERT(bigint,-1),N'',N'Sin punto de venta'",
             "bodega"=>"SELECT BodegaId Id,Codigo,Nombre FROM inv.Bodega WHERE EmpresaId=@E",
             "marca"=>"SELECT MarcaId Id,CONVERT(nvarchar(30),'') Codigo,Nombre FROM inv.Marca WHERE EmpresaId=@E UNION ALL SELECT CONVERT(bigint,-1),N'',N'Sin marca'",
             "proveedor"=>"SELECT TerceroId Id,NumeroIdentificacion Codigo,RazonSocial Nombre FROM ter.Tercero t WHERE EmpresaId=@E AND (EsProveedor=1 OR EXISTS(SELECT 1 FROM inv.RecepcionMercancia r WHERE r.EmpresaId=@E AND r.TerceroId=t.TerceroId)) UNION ALL SELECT CONVERT(bigint,-1),N'',N'Proveedor no identificado' UNION ALL SELECT CONVERT(bigint,-2),N'',N'Origen por revisar'",

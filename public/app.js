@@ -199,6 +199,9 @@ function hideWorkspaces() {
   window.closeCollectionsReportLookups?.();
   window.closeBankReportLookups?.();
   window.closeInventoryConsolidatedLookups?.();
+  window.closeCommercialStatisticsLookups?.();
+  document.querySelector('#commercialStatisticsModule').hidden = true;
+  document.querySelector('#commercialStatisticsNav')?.classList.remove('active');
   document.querySelector('#inventoryConsolidatedModule').hidden = true;
   document.querySelector('#inventoryConsolidatedNav')?.classList.remove('active');
   window.closeZeus?.();
@@ -241,6 +244,7 @@ function isCurrentWorkspaceAllowed() {
   if (!document.querySelector('#cashReportModule').hidden) return hasPermission('CONTABILIDAD.INFORMES.CONSULTAR');
   if (!document.querySelector('#bankReportModule').hidden) return hasPermission('CONTABILIDAD.INFORMES.CONSULTAR');
   if (!document.querySelector('#inventoryConsolidatedModule').hidden) return hasPermission('INVENTARIO.CONSOLIDADO.CONSULTAR');
+  if (!document.querySelector('#commercialStatisticsModule').hidden) return hasPermission('INFORMES.COMPRAS_VENTAS.CONSULTAR');
   if (!document.querySelector('#collectionsReportModule').hidden) return hasPermission('CONTABILIDAD.INFORMES.CONSULTAR');
   if (!elements.inventoryModule.hidden) return isInventoryViewAllowed(state.inventoryView);
   if (!elements.masterDataModule.hidden) return isMasterViewAllowed(state.masterView);
@@ -303,6 +307,7 @@ function applyAccessControls() {
   setVisible('#cashReportNav',hasPermission('CONTABILIDAD.INFORMES.CONSULTAR'));
   setVisible('#bankReportNav',hasPermission('CONTABILIDAD.INFORMES.CONSULTAR'));
   setVisible('#inventoryConsolidatedNav',hasPermission('INVENTARIO.CONSOLIDADO.CONSULTAR'));
+  setVisible('#commercialStatisticsNav',hasPermission('INFORMES.COMPRAS_VENTAS.CONSULTAR'));
   setVisible('#collectionsReportNav',hasPermission('CONTABILIDAD.INFORMES.CONSULTAR'));
   setVisible(elements.inventoryNav, canInventory);
   if (elements.inventoryNav && !elements.inventoryNav.dataset.inventoryView) elements.inventoryNav.textContent = canReceiving && !canUseInventoryReports() && !canUseInventoryOperations() ? 'Recepción física' : 'Operación diaria';
@@ -566,6 +571,7 @@ async function loadApiCompanyContext() {
   window.resetCashReport?.();
   window.resetBankReport?.();
   window.resetInventoryConsolidated?.();
+  window.resetCommercialStatistics?.();
   window.resetCollectionsReport?.();
   const companyId=state.erpSession.company.id; const base=`/api/v1/companies/${companyId}`;
   const clientQuery=state.masterView==='clients'?elements.masterSearch.value.trim():'';

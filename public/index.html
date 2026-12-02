@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="cash-report.css">
   <link rel="stylesheet" href="bank-report.css">
   <link rel="stylesheet" href="inventory-consolidated.css">
+  <link rel="stylesheet" href="commercial-statistics.css">
   <link rel="stylesheet" href="portfolio-collection-report.css">
   <link rel="stylesheet" href="navigation.css">
   <link rel="stylesheet" href="home-dashboard.css">
@@ -152,6 +153,7 @@
             <button id="collectionsReportNav" class="nav-subitem" type="button">Recaudo de cartera</button>
             <button class="nav-subitem muted" type="button" disabled aria-disabled="true">Inventarios</button>
             <button id="inventoryConsolidatedNav" class="nav-subitem" type="button">Inventario consolidado</button>
+            <button id="commercialStatisticsNav" class="nav-subitem" type="button">Estadístico de compras y ventas</button>
             <button id="accountingReportsNav" class="nav-subitem" type="button">Informes contables</button>
           </div>
         </details>
@@ -320,6 +322,25 @@
             <div class="cash-report-table"><table><thead><tr><th>Fecha</th><th>Documento Zeus</th><th>Cuenta</th><th>Tercero / concepto</th><th>Centro / unidad</th><th class="number">Ingreso</th><th class="number">Egreso</th><th class="number">Saldo de caja</th></tr></thead><tbody id="cashReportRows"><tr><td colspan="8" class="cash-report-empty">Los movimientos aparecerán al consultar.</td></tr></tbody></table></div>
             <div class="cash-report-pager"><span id="cashReportPage">Sin consulta</span><div><button id="cashReportPrevious" type="button" class="button secondary" disabled>Anterior</button><button id="cashReportNext" type="button" class="button secondary" disabled>Siguiente</button></div></div>
           </section>
+        </section>
+
+        <section id="commercialStatisticsModule" class="cash-report commercial-statistics" hidden aria-labelledby="commercialStatisticsTitle">
+          <header class="cash-report-heading"><div><p class="eyebrow">INFORMES · GESTIÓN COMERCIAL</p><h1 id="commercialStatisticsTitle">Compras y ventas</h1><p>Unidades, precios y rentabilidad por punto de venta.</p></div><span id="commercialStatisticsSource" class="cash-report-source">Operación de Nexo · Sin IVA</span></header>
+          <form id="commercialStatisticsForm" class="cash-report-filters commercial-statistics-filters" data-lookup-base="/commercial-statistics/lookups">
+            <label>Desde contabilización<input name="desde" type="date" required></label><label>Hasta contabilización<input name="hasta" type="date" required></label>
+            <div class="accounting-lookup-field" data-accounting-lookup="sucursal"><label for="commercialStatisticsPointSearch">Punto de venta</label><div class="accounting-lookup-control"><input id="commercialStatisticsPointSearch" name="sucursal" type="search" placeholder="Todos · Código o nombre…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="commercialStatisticsPointResults"><div id="commercialStatisticsPointResults" class="accounting-lookup-results" role="listbox" aria-label="Puntos de venta de Nexo" hidden></div></div></div>
+            <label>Modalidad<select name="modalidad"><option value="">Todas las modalidades</option><option value="CONTADO">Contado</option><option value="CREDITO">Crédito</option><option value="SIN_DEFINIR">Sin definir</option></select></label>
+            <label>Tipo de inventario<select name="tipo"><option value="">Todos los tipos</option><option value="MOTO_ELECTRO">Motos y electrodomésticos</option><option value="MOTO">Motos</option><option value="ELECTRO">Electrodomésticos</option><option value="REPUESTO">Repuestos</option><option value="OTRO">Otros</option><option value="SIN_CLASIFICAR">Sin clasificar</option></select></label>
+            <div class="accounting-lookup-field" data-accounting-lookup="marca"><label for="commercialStatisticsBrandSearch">Marca</label><div class="accounting-lookup-control"><input id="commercialStatisticsBrandSearch" name="marca" type="search" placeholder="Todas · Buscar marca…" maxlength="100" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="commercialStatisticsBrandResults"><div id="commercialStatisticsBrandResults" class="accounting-lookup-results" role="listbox" aria-label="Marcas de Nexo" hidden></div></div></div>
+            <label>Buscar producto<input name="q" type="search" placeholder="Referencia, producto o marca…" maxlength="100"></label>
+            <button type="submit" class="button primary">Consultar</button>
+          </form>
+          <p id="commercialStatisticsStatus" class="cash-report-status" role="status" aria-live="polite">Selecciona un período para consultar.</p>
+          <div class="cash-report-cards"><article class="cash-report-card"><span>Compras sin IVA</span><strong data-commercial-total="compras">—</strong><small id="commercialStatisticsPurchaseUnits">—</small></article><article class="cash-report-card"><span>Ventas sin IVA</span><strong data-commercial-total="ventas">—</strong><small id="commercialStatisticsSaleUnits">—</small></article><article class="cash-report-card"><span>Utilidad bruta</span><strong data-commercial-total="utilidad">—</strong><small id="commercialStatisticsCost">—</small></article><article class="cash-report-card"><span>Margen sobre ventas</span><strong id="commercialStatisticsMargin">—</strong><small id="commercialStatisticsReturnRate">—</small></article></div>
+          <aside id="commercialStatisticsQuality" class="commercial-statistics-quality" hidden role="status"></aside>
+          <div class="commercial-statistics-context"><p id="commercialStatisticsReturns">Las devoluciones se muestran por separado y no se descuentan de ventas, costo ni utilidad.</p><details><summary>Cómo se calcula</summary><p>Precios promedio ponderados sin IVA por unidad base, con descuentos y cargos de la línea. Utilidad = ventas de artículos − costo guardado al facturar. Margen = utilidad / ventas; rentabilidad = utilidad / costo. Los porcentajes totales se calculan sobre los valores totales.</p><p>Ventas: punto de venta de la factura. Compras: sucursal guardada en la entrada; las entradas antiguas sin sucursal usan la bodega receptora actual. Sólo compras de mercancía con factura o documento soporte vigente, en la moneda de la empresa; se excluyen servicios, traslados y entradas sin factura. Se incluyen las ventas guardadas en Nexo, aunque su envío a Zeus esté pendiente o rechazado.</p><p>En ventas, contado significa cubierta por anticipos al emitir; crédito, con saldo a financiar original. El pago posterior o la refinanciación no cambian esta clasificación. Las devoluciones corresponden a su fecha y se informan en unidades; no representan notas crédito monetarias.</p></details></div>
+          <section class="cash-report-panel"><h2>Resultados por punto de venta</h2><div class="cash-report-table"><table class="commercial-statistics-points"><thead><tr><th>Punto de venta</th><th class="number">Compras sin IVA</th><th class="number">Ventas contado</th><th class="number">Ventas crédito</th><th class="number">Costo de ventas</th><th class="number">Utilidad bruta</th><th class="number">Margen</th></tr></thead><tbody id="commercialStatisticsPoints"><tr><td colspan="7" class="cash-report-empty">Los resultados aparecerán al consultar.</td></tr></tbody></table></div></section>
+          <section id="commercialStatisticsDetail" class="cash-report-panel"><div class="cash-report-detail-heading"><div><h2>Detalle por producto y modalidad</h2><p id="commercialStatisticsCount">Un registro por punto de venta, artículo y modalidad.</p></div><div class="cash-report-actions"><button id="commercialStatisticsPrint" type="button" class="button secondary" disabled>Imprimir</button><button id="commercialStatisticsExcel" type="button" class="button secondary" disabled>Descargar Excel</button></div></div><div class="cash-report-table"><table><thead><tr><th>Punto de venta</th><th>Producto</th><th>Modalidad</th><th class="number">Compras / precio prom.</th><th class="number">Compras sin IVA</th><th class="number">Ventas / precio prom.</th><th class="number">Ventas sin IVA</th><th class="number">Costo ventas</th><th class="number">Utilidad</th><th class="number">Margen / rentab.</th><th class="number">Dev. unidades</th></tr></thead><tbody id="commercialStatisticsRows"><tr><td colspan="11" class="cash-report-empty">Los artículos aparecerán al consultar.</td></tr></tbody></table></div><div class="cash-report-pager"><span id="commercialStatisticsPage">Sin consulta</span><div><button id="commercialStatisticsPrevious" type="button" class="button secondary" disabled>Anterior</button><button id="commercialStatisticsNext" type="button" class="button secondary" disabled>Siguiente</button></div></div></section>
         </section>
 
         <section id="inventoryConsolidatedModule" class="cash-report inventory-consolidated" hidden aria-labelledby="inventoryConsolidatedTitle">
@@ -665,6 +686,7 @@
   <script src="cash-report.js"></script>
   <script src="bank-report.js"></script>
   <script src="inventory-consolidated.js"></script>
+  <script src="commercial-statistics.js"></script>
   <script src="portfolio-collection-report.js"></script>
   <script src="inventory-origin.js"></script>
   <script src="advanced-controls.js"></script>
