@@ -29,9 +29,9 @@ public sealed class SalesConceptRepository(TenantConnectionFactory connections)
             throw new ArgumentException("El código debe tener 1 a 30 caracteres: letras mayúsculas, números, guion o guion bajo.");
         if(name.Length is <1 or >120||name.Any(char.IsControl))throw new ArgumentException("Escribe el nombre del concepto (máximo 120 caracteres).");
         if(!account.StartsWith("4",StringComparison.Ordinal)||account.Length>16)
-            throw new ArgumentException("Selecciona una cuenta de ingreso clase 4 de Zeus.");
+            throw new ArgumentException("Selecciona una cuenta de ingreso clase 4 del sistema contable.");
         if(code=="FINANCIACION"&&!account.StartsWith("4135",StringComparison.Ordinal))
-            throw new ArgumentException("La financiación debe usar una cuenta de ingreso 4135 de Zeus.");
+            throw new ArgumentException("La financiación debe usar una cuenta de ingreso 4135 del sistema contable.");
         if((input.MostrarEnCuerpo is null||input.MostrarEnTotales is null)&&input.UbicacionFormato is not("CUERPO" or "TOTALES"))
             throw new ArgumentException("Selecciona dónde se mostrará el concepto en la factura.");
         var showBody=input.MostrarEnCuerpo??input.UbicacionFormato!="TOTALES";
@@ -42,11 +42,11 @@ public sealed class SalesConceptRepository(TenantConnectionFactory connections)
         await using var tx=(SqlTransaction)await c.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         await using var q=ZeusRepository.Command(c,"SELECT Configuracion FROM core.ZeusConfiguracion WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E",company,tx);
         var config=await q.ExecuteScalarAsync(ct) as string;
-        if(config is null)throw new ArgumentException("Configura la conexión Zeus de esta empresa.");
+        if(config is null)throw new ArgumentException("Configura la conexión contable de esta empresa.");
         // No guardar una cuenta obtenida de otra base Zeus si cambió el destino durante la edición.
         var current=System.Text.Json.JsonSerializer.Deserialize<ZeusSettings>(config)!;
         if(current.ServidorEsperado!=settings.ServidorEsperado||current.BaseEsperada!=settings.BaseEsperada)
-            throw new ArgumentException("Cambió la conexión Zeus. Actualiza el plan de cuentas e intenta otra vez.");
+            throw new ArgumentException("Cambió la conexión contable. Actualiza el plan de cuentas e intenta otra vez.");
         ZeusRepository.Add(q,"@Code",code);ZeusRepository.Add(q,"@Name",name);ZeusRepository.Add(q,"@Account",account);
         ZeusRepository.Add(q,"@Server",settings.ServidorEsperado);ZeusRepository.Add(q,"@Database",settings.BaseEsperada);
         ZeusRepository.Add(q,"@Active",input.Activo);ZeusRepository.Add(q,"@User",user);

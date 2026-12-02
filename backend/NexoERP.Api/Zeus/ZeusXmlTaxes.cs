@@ -13,7 +13,7 @@ public static class ZeusXmlTaxes
         return XElement.Load(reader);
     }
     private static string Value(XElement parent,string name)=>parent.Elements().FirstOrDefault(e=>e.Name.LocalName==name)?.Value.Trim()??"";
-    private static decimal Number(string value)=>decimal.TryParse(value,NumberStyles.AllowDecimalPoint|NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out var n)?n:throw new ArgumentException("El XML no contiene una base, tarifa o valor de impuesto válido para Zeus.");
+    private static decimal Number(string value)=>decimal.TryParse(value,NumberStyles.AllowDecimalPoint|NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out var n)?n:throw new ArgumentException("El XML no contiene una base, tarifa o valor de impuesto válido para el sistema contable.");
     public static ZeusPreviewRequest Parse(string? xml,IReadOnlyDictionary<string,long?> warehouses,decimal savedRetention)
     {
         if(string.IsNullOrWhiteSpace(xml))throw new ArgumentException("No hay XML guardado para obtener el desglose contable. La entrada ERP se conserva; requiere revisión de integración.");
@@ -27,7 +27,7 @@ public static class ZeusXmlTaxes
                 root=Read(embedded??throw new ArgumentException("El contenedor XML no incluye la factura original."));
             }
         }
-        catch(XmlException){throw new ArgumentException("El XML guardado no se puede interpretar para Zeus.");}
+        catch(XmlException){throw new ArgumentException("El XML guardado no se puede interpretar para el sistema contable.");}
         if(root.Name.LocalName!="Invoice")throw new ArgumentException("La contabilización automática requiere un XML de factura Invoice.");
         List<ZeusTax> Extract(XElement node,bool withholding,long? warehouse)
         {
@@ -45,7 +45,7 @@ public static class ZeusXmlTaxes
                     var retained=total.Name.LocalName=="WithholdingTaxTotal"||code is "05" or "06" or "07";
                     if(retained!=withholding)continue;
                     var amount=Number(Value(sub,"TaxAmount"));if(amount==0)continue;
-                    var concept=code switch{"01"=>"IVA","05"=>"RETEIVA","06"=>"RETEFUENTE","07"=>"RETEICA","03" or "04"=>"OTRO_IMPUESTO",_=>throw new ArgumentException($"El impuesto XML {code} no tiene un concepto Zeus compatible.")};
+                    var concept=code switch{"01"=>"IVA","05"=>"RETEIVA","06"=>"RETEFUENTE","07"=>"RETEICA","03" or "04"=>"OTRO_IMPUESTO",_=>throw new ArgumentException($"El impuesto XML {code} no tiene un concepto contable compatible.")};
                     if(retained&&concept is not ("RETEIVA" or "RETEFUENTE" or "RETEICA"))throw new ArgumentException("El concepto de retención XML es ambiguo.");
                     var basis=Number(Value(sub,"TaxableAmount"));if(basis<=0)throw new ArgumentException("El XML no informa una base positiva del impuesto.");
                     var percent=Value(category,"Percent");
@@ -67,7 +67,7 @@ public static class ZeusXmlTaxes
         var headerRetentions=Extract(root,true,null);if(headerRetentions.Count>0)retentions=headerRetentions;
         if(savedRetention==0)retentions.Clear();
         if(ZeusTaxRounding.Money(retentions.Sum(t=>t.Valor))!=savedRetention&&retentions.Sum(t=>ZeusTaxRounding.Money(t.Valor))!=savedRetention)
-            throw new ArgumentException("La retención guardada fue ajustada o no tiene desglose en el XML. Revisa la configuración fiscal antes de enviar a Zeus; no se modifica el valor del ERP.");
+            throw new ArgumentException("La retención guardada fue ajustada o el XML carece del desglose. Revisa la configuración fiscal antes de enviar el comprobante. El valor registrado en Nexo se conserva.");
         // La normalización monetaria se realiza en ZeusJournal con los totales ERP.
         return new(taxes.ToArray(),retentions.ToArray());
     }

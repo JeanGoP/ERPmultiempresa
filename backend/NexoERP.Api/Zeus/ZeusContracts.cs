@@ -76,7 +76,7 @@ public static class ZeusJournal
     public static void ValidateRetentionAccounts(ZeusSettings settings,IEnumerable<ZeusChartAccount> chart)
     {
         var actual=WithZeusRetentionRates(settings,chart);
-        if(!settings.Cuentas.SequenceEqual(actual.Cuentas))throw new ArgumentException("La tarifa de retención no coincide con PORCEIMPUESTO de Zeus. Actualiza y guarda nuevamente la configuración.");
+        if(!settings.Cuentas.SequenceEqual(actual.Cuentas))throw new ArgumentException("La tarifa de retención no coincide con PORCEIMPUESTO del sistema contable. Actualiza y guarda nuevamente la configuración.");
     }
     public static ZeusSettings WithZeusRetentionRates(ZeusSettings settings,IEnumerable<ZeusChartAccount> chart)
     {
@@ -85,7 +85,7 @@ public static class ZeusJournal
         {
             if(!IsRetention(rule.Concepto))return rule;
             if(!allowed.TryGetValue(rule.Cuenta,out var account)||account.Tarifa is null or <=0 or >100||account.BaseEsValorRetenido!=false||decimal.Round(account.Tarifa.Value,4)!=account.Tarifa.Value)
-                throw new ArgumentException($"La cuenta {rule.Cuenta} de {rule.Concepto} no informa un porcentaje compatible en Zeus (PORCEIMPUESTO), o utiliza base de valor retenido. Revisa el plan de cuentas; no se deduce ni redondea la tarifa.");
+                throw new ArgumentException($"La cuenta {rule.Cuenta} de {rule.Concepto} no informa un porcentaje compatible en el sistema contable (PORCEIMPUESTO), o utiliza base de valor retenido. Verifica la tarifa exacta en el plan de cuentas.");
             return rule with{Tarifa=account.Tarifa};
         }).ToArray()};
         Validate(result);return result;
@@ -116,7 +116,7 @@ public static class ZeusJournal
         Validate(settings);
         var rules=settings.Cuentas.Where(a=>a.Concepto=="INTERES_MORA").ToArray();
         if(rules.Length>1||rules.Any(a=>a.ArticuloId is not null||a.ProveedorId is not null||a.Tarifa is not null))
-            throw new ArgumentException("El interés de mora requiere una única cuenta general de ingreso en Zeus.");
+            throw new ArgumentException("El interés de mora requiere una única cuenta general de ingreso en el sistema contable.");
         return rules.SingleOrDefault();
     }
     public static ZeusAccount? GeneralMotorcycleRetentionIncomeAccount(ZeusSettings settings)
@@ -124,7 +124,7 @@ public static class ZeusJournal
         Validate(settings);
         var rules=settings.Cuentas.Where(a=>a.Concepto=="INGRESO_RETENCION_MOTO").ToArray();
         if(rules.Length>1||rules.Any(a=>a.ArticuloId is not null||a.ProveedorId is not null||a.Tarifa is not null))
-            throw new ArgumentException("Otros ingresos requiere una única cuenta general de Zeus.");
+            throw new ArgumentException("Otros ingresos requiere una única cuenta contable general.");
         return rules.SingleOrDefault();
     }
     public static ZeusAccount? GeneralEarlyPaymentDiscountAccount(ZeusSettings settings)
@@ -132,7 +132,7 @@ public static class ZeusJournal
         Validate(settings);
         var rules=settings.Cuentas.Where(a=>a.Concepto=="DESCUENTO_PRONTO_PAGO").ToArray();
         if(rules.Length>1||rules.Any(a=>a.ArticuloId is not null||a.ProveedorId is not null||a.Tarifa is not null))
-            throw new ArgumentException("El descuento por pronto pago requiere una única cuenta general de Zeus.");
+            throw new ArgumentException("El descuento por pronto pago requiere una única cuenta contable general.");
         return rules.SingleOrDefault();
     }
     public static readonly string[] Concepts = ["INVENTARIO", "PROVEEDOR", "CUENTA_POR_COBRAR", "IVA",
@@ -177,7 +177,7 @@ public static class ZeusJournal
             throw new ArgumentException("Envía el desglose de impuestos y retenciones, incluso si está vacío.");
         input=new(ZeusTaxRounding.Normalize(input.Impuestos,false,source.Impuestos),ZeusTaxRounding.Normalize(input.Retenciones,true,source.Retenciones));
         var supplier=s.Proveedores.SingleOrDefault(p=>p.ProveedorId==source.ProveedorId)
-            ?? throw new ArgumentException("Falta homologar el proveedor y tercero de Zeus.");
+            ?? throw new ArgumentException("Falta homologar el proveedor y el tercero en el sistema contable.");
         if(source.Factura.Length>20) throw new ArgumentException("La factura excede los 20 caracteres admitidos por este adaptador.");
         ZeusAccount Resolve(string concept, long? article=null, decimal? rate=null)
         {
@@ -185,7 +185,7 @@ public static class ZeusJournal
                 && (a.ArticuloId is null || a.ArticuloId==article)
                 && (a.ProveedorId is null || a.ProveedorId==source.ProveedorId))
                 .OrderByDescending(a=>(a.Tarifa==rate?4:0)+(a.ArticuloId.HasValue?2:0)+(a.ProveedorId.HasValue?1:0)).ToArray();
-            return rules.FirstOrDefault() ?? throw new ArgumentException(IsRetention(concept)?$"Falta la cuenta de {concept} para la tarifa {Number(rate??0)} %. Configúrala en Integración Zeus → Configuración de empresa → Retenciones.":$"Falta cuenta para {concept}, artículo {article}, tarifa {rate}.");
+            return rules.FirstOrDefault() ?? throw new ArgumentException(IsRetention(concept)?$"Falta la cuenta de {concept} para la tarifa {Number(rate??0)} %. Configúrala en Integración contable → Configuración de empresa → Retenciones.":$"Falta cuenta para {concept}, artículo {article}, tarifa {rate}.");
         }
         var lines=new List<ZeusMovement>();
         foreach(var line in source.Lineas)

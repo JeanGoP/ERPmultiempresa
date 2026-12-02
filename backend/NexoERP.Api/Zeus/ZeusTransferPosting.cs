@@ -5,7 +5,9 @@ namespace NexoERP.Api.Zeus;
 
 public sealed partial class ZeusRepository
 {
+    // The worker matches the stored value to find reversals waiting for the original posting.
     private const string WaitingForOriginalTransfer = "La reversión se enviará cuando el traslado original quede contabilizado en Zeus.";
+    private const string WaitingForOriginalTransferMessage = "La reversión se enviará cuando el traslado original quede contabilizado.";
 
     internal static async Task<ZeusPostingStatus> EnqueueTransferAsync(SqlConnection connection,SqlTransaction transaction,
         long company,long transfer,long? user,CancellationToken ct)
@@ -18,14 +20,14 @@ public sealed partial class ZeusRepository
         await using (var row = await command.ExecuteReaderAsync(ct))
         {
             if (!await row.ReadAsync(ct) || row.GetString(0) is not ("RECIBIDO" or "REVERTIDO"))
-                throw new ArgumentException("El traslado debe estar recibido en Nexo antes de contabilizarlo en Zeus.");
+                throw new ArgumentException("El traslado debe estar recibido en Nexo antes de contabilizarlo.");
             original = row.IsDBNull(1) ? null : row.GetInt64(1);
         }
 
         command.CommandText = "SELECT Estado FROM core.ZeusTrasladoEnvio WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E AND TrasladoId=@Transfer;";
         var current = await command.ExecuteScalarAsync(ct) as string;
         if (current is not null and not ("REQUIERE_REVISION" or "RECHAZADO"))
-            return new(current,$"Zeus: {current}. Consulta Seguimiento para ver el comprobante.");
+            return new(current,$"Contabilización: {current}. Consulta Seguimiento para ver el comprobante.");
 
         ZeusSnapshot? snapshot = null;
         string? error = null;
@@ -55,9 +57,9 @@ public sealed partial class ZeusRepository
         await command.ExecuteNonQueryAsync(ct);
         return new(state,error switch
         {
-            null => "Envío contable a Zeus registrado. Consulta Seguimiento.",
-            WaitingForOriginalTransfer => WaitingForOriginalTransfer,
-            _ => $"Zeus requiere revisión. {error}"
+            null => "Envío contable registrado. Consulta Seguimiento.",
+            WaitingForOriginalTransfer => WaitingForOriginalTransferMessage,
+            _ => $"Revisa la contabilización. {error}"
         });
     }
 
@@ -93,7 +95,7 @@ public sealed partial class ZeusRepository
         if (!await reader.ReadAsync(ct) || reader.IsDBNull(1))
             throw new ArgumentException("No se encontró la fecha contable de recepción del traslado.");
         if (reader.IsDBNull(11) || JsonSerializer.Deserialize<ZeusSettings>(reader.GetString(11)) is not { Habilitado:true } settings)
-            throw new ArgumentException("Habilita la integración contable con Zeus para esta empresa.");
+            throw new ArgumentException("Habilita la integración contable para esta empresa.");
         if (reader.IsDBNull(9) || reader.IsDBNull(10))
             throw new ArgumentException("Asigna la bodega de origen a una sucursal para elegir la fuente de traslados.");
 
@@ -106,7 +108,7 @@ public sealed partial class ZeusRepository
                 || reader.GetString(offset+2)!=settings.BaseEsperada
                 || JsonSerializer.Deserialize<ZeusWarehouseAccounts>(reader.GetString(offset)) is not { } accounts
                 || string.IsNullOrWhiteSpace(accounts.Inventario))
-                throw new ArgumentException($"Configura la cuenta de inventario de la bodega {warehouse} para el destino Zeus actual.");
+                throw new ArgumentException($"Configura la cuenta de inventario de la bodega {warehouse} para el destino contable configurado.");
             return new(concept,accounts.Inventario,CentroCosto:accounts.CentroCosto??"");
         }
 
@@ -151,13 +153,13 @@ public sealed partial class ZeusRepository
         if (!await row.ReadAsync(ct) || row.IsDBNull(1))
             throw new ArgumentException("No se encontró la reversión en el Kardex.");
         if (row.IsDBNull(4))
-            throw new ArgumentException("El traslado original carece de comprobante registrado en Nexo. Verifica en Zeus antes de contabilizar la reversión.");
+            throw new ArgumentException("El traslado original carece de comprobante registrado en Nexo. Verifica en el sistema contable antes de contabilizar la reversión.");
         if (row.GetString(4) != "CONTABILIZADO")
             throw new ArgumentException(WaitingForOriginalTransfer);
         if (row.IsDBNull(5) || JsonSerializer.Deserialize<ZeusSnapshot>(row.GetString(5)) is not { Traslado: { } originalRoute } posted)
-            throw new ArgumentException("El comprobante original de Zeus carece del detalle necesario para preparar la reversión.");
+            throw new ArgumentException("El comprobante contable original carece del detalle necesario para preparar la reversión.");
         if (posted.Origen.Total != row.GetDecimal(6) || posted.Origen.Total != row.GetDecimal(7))
-            throw new ArgumentException("El valor de la reversión en el Kardex debe coincidir con el comprobante original de Zeus.");
+            throw new ArgumentException("El valor de la reversión en el Kardex debe coincidir con el comprobante contable original.");
 
         var date = row.GetDateTime(1);
         var note = row.IsDBNull(2) ? null : row.GetString(2);

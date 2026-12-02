@@ -57,7 +57,7 @@ public sealed class CompanyMasterRepository(TenantConnectionFactory connections,
         q.Parameters.Add("@Dv",SqlDbType.Char,1).Value=(object?)NitVerification.Calculate(input.Nit)??DBNull.Value;
         q.Parameters.Add("@FormatoFactura",SqlDbType.NVarChar,-1).Value=(object?)invoiceFormat?.ToJson()??DBNull.Value;
         q.Parameters.AddWithValue("@Json",JsonSerializer.Serialize(new{input.Codigo,input.Nit,input.DigitoVerificacion,input.RazonSocial,input.MaxDescuentoVentaPct,input.OrdenCobroCartera,input.MoraMensualPct,FormatoFactura=invoiceFormat}));await q.ExecuteNonQueryAsync(ct);
-        if(input.Zeus is not null)await (zeusConnections??throw new ArgumentException("Servicio de conexión Zeus no disponible.")).SaveAsync(c,tx,id,actor,input.Zeus,ct);
+        if(input.Zeus is not null)await (zeusConnections??throw new ArgumentException("Servicio de conexión contable no disponible.")).SaveAsync(c,tx,id,actor,input.Zeus,ct);
         await tx.CommitAsync(ct);
     }
 }
@@ -78,7 +78,7 @@ public static class CompanyMasterModule
         group.MapGet("/{id:long}/zeus-connection",async(long id,NexoERP.Api.Zeus.ZeusConnectionStore store,CancellationToken ct)=>Results.Ok(await store.GetAsync(id,ct))).RequireSuperAdministrator();
         group.MapPost("/{id:long}/zeus-connection/test",async(long id,NexoERP.Api.Zeus.ZeusConnectionInput input,NexoERP.Api.Zeus.ZeusConnectionStore store,CancellationToken ct)=>{
             try{return Results.Ok(await store.TestAsync(id,input,ct));}
-            catch(SqlException){return Results.Json(new{error="No se pudo conectar o consultar Zeus. Revisa servidor, base, credenciales, certificado y permisos SQL."},statusCode:502);}
+            catch(SqlException){return Results.Json(new{error="No se pudo abrir o consultar la conexión contable. Revisa servidor, base, credenciales, certificado y permisos SQL."},statusCode:502);}
         }).RequireSuperAdministrator();
     }
 }

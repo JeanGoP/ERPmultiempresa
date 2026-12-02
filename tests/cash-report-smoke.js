@@ -26,11 +26,11 @@ assert.equal(cell('G11').textContent,'001234');assert.equal(cell('P10').textCont
 assert.equal(cell('N13').getElementsByTagName('v')[0].textContent,'200');
 assert.equal(cell('P13').getElementsByTagName('f').length,0,'No sumar saldos acumulados');
 assert.equal(cell('H11').getElementsByTagName('f').length,0,'Nombre de tercero no debe convertirse en fórmula');
-assert.doesNotMatch(xml,/Todas las bodegas/);assert.match(xml,/Fuente|ZEUS/);
+assert.doesNotMatch(xml,/Todas las bodegas/);assert.match(xml,/NEXO ERP/);assert.doesNotMatch(xml,/zeus/i);
 assert.match(xml,/Caja &lt;principal&gt;/);assert.match(xml,/&lt;script&gt;/);
 const html=context.window.cashReportFormats.printHtml(data,scope);
 assert.match(html,/1 movimientos de caja/);assert.match(html,/0000000012/);assert.match(html,/1\.200,00/);
-assert.doesNotMatch(html,/<script>/);assert.match(html,/&lt;script&gt;/);
+assert.doesNotMatch(html,/<script>|zeus/i);assert.match(html,/&lt;script&gt;/);
 const empty=context.window.cashReportFormats.exportModel({...data,movimientos:[],resumen:{...data.resumen,movimientos:0}},scope);
 assert.equal(empty.rows.length,2,'Un período sin movimientos debe conservar su saldo');
 assert.doesNotThrow(()=>context.window.kardexExcel.workbook(empty));

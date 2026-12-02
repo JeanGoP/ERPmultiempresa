@@ -29,7 +29,7 @@ public sealed partial class ZeusTransport
     public static string SupplierFingerprint(ZeusSettings settings,SupplierResponse supplier)=>Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new{settings,supplier=supplier with{ZeusEstado=null,ZeusMensaje=null},zona=SupplierZone,segmento=SupplierSegment,categoriaFiscal=SupplierFiscalCategory}))));
     internal static string IdentificationCode(string type)=>type switch {
         "NIT"=>"31","CC"=>"13","CE"=>"22","RC"=>"11","TI"=>"12","TE"=>"21","PAS"=>"41","DE"=>"42","OTRO"=>"00",
-        _=>throw new ArgumentException("El tipo de identificación no tiene equivalencia confirmada en Zeus.")};
+        _=>throw new ArgumentException("El tipo de identificación no tiene equivalencia confirmada en contabilidad.")};
 
     internal static string PersonType(SupplierResponse s)
     {
@@ -67,13 +67,13 @@ public sealed partial class ZeusTransport
         q.CommandText="SELECT ISNULL(Deshabilitado,0) FROM dbo.TERCEROS WHERE IDTERCERO=@Id; SELECT RTRIM(IDPROVE),RTRIM(IDTERCERO),ISNULL(Deshabilitado,0) FROM dbo.PROVEEDORES WHERE IDPROVE=@Id OR IDTERCERO=@Id;";
         q.Parameters.Add("@Id",SqlDbType.VarChar,25).Value=id;
         await using var r=await q.ExecuteReaderAsync(ct);var third=await r.ReadAsync(ct);
-        if(third&&Convert.ToInt32(r.GetValue(0))!=0)throw new ArgumentException("El tercero está deshabilitado en Zeus; revísalo allí.");
-        if(third&&await r.ReadAsync(ct))throw new ArgumentException("Identificación de tercero duplicada en Zeus.");
+        if(third&&Convert.ToInt32(r.GetValue(0))!=0)throw new ArgumentException("Revisa el tercero en el catálogo contable. Está deshabilitado.");
+        if(third&&await r.ReadAsync(ct))throw new ArgumentException("Identificación de tercero duplicada en el sistema contable.");
         await r.NextResultAsync(ct);var supplier=await r.ReadAsync(ct);
         if(supplier&&(r.GetString(0)!=id||r.GetString(1)!=id||Convert.ToInt32(r.GetValue(2))!=0))
-            throw new ArgumentException("Zeus tiene un proveedor deshabilitado o con códigos diferentes. Revisa el registro existente; no se creará otro.");
-        if(supplier&&await r.ReadAsync(ct))throw new ArgumentException("Hay varios proveedores asociados al tercero en Zeus.");
-        if(supplier&&!third)throw new ArgumentException("El proveedor de Zeus no tiene su tercero; requiere revisión.");
+            throw new ArgumentException("El sistema contable tiene un proveedor deshabilitado o con códigos diferentes. Revisa el registro existente; no se creará otro.");
+        if(supplier&&await r.ReadAsync(ct))throw new ArgumentException("Hay varios proveedores asociados al tercero en el sistema contable.");
+        if(supplier&&!third)throw new ArgumentException("Verifica el tercero del proveedor en el catálogo contable.");
         return(third,supplier);
     }
     public async Task<object> SupplierPreviewAsync(long company,ZeusSettings settings,SupplierResponse supplier,CancellationToken ct)
@@ -96,11 +96,11 @@ public sealed partial class ZeusTransport
             q.CommandText="SET XACT_ABORT ON; DECLARE @R int; EXEC @R=sys.sp_getapplock @Resource=@Lock,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=15000; IF @R<0 THROW 51750,'No fue posible bloquear el proveedor.',1;";
             q.Parameters.AddWithValue("@Lock","NexoERP.Zeus.Proveedor:"+s.NumeroIdentificacion);await q.ExecuteNonQueryAsync(ct);q.Parameters.Clear();
             var existing=await SupplierExists(c,tx,s.NumeroIdentificacion,ct);
-            if(existing.Supplier){await tx.RollbackAsync(CancellationToken.None);return new("EXISTENTE",s.NumeroIdentificacion,"El tercero y el proveedor ya existen en Zeus. No se modificaron.");}
+            if(existing.Supplier){await tx.RollbackAsync(CancellationToken.None);return new("EXISTENTE",s.NumeroIdentificacion,"El tercero y el proveedor ya existen en el sistema contable. No se modificaron.");}
             SupplierText(s.RazonSocial,"razón social",250);SupplierText(s.Direccion,"dirección",250);SupplierText(s.Ciudad,"ciudad",40);
             SupplierText(s.Telefono,"teléfono",25,false);SupplierText(s.Correo,"correo",60,false);SupplierText(s.SitioWeb,"sitio web",60,false);
             SupplierText(s.ContactoNombre,"nombre de contacto",40,false);
-            SupplierText(s.DivisionPoliticaZeus,"división política Zeus",25);SupplierText(settings.UsuarioZeus,"usuario de Zeus",15);
+            SupplierText(s.DivisionPoliticaZeus,"división política del catálogo contable",25);SupplierText(settings.UsuarioZeus,"usuario contable",15);
             var person=PersonType(s);var identification="";
             if(!existing.Third){
                 identification=IdentificationCode(s.TipoIdentificacion);
@@ -110,15 +110,15 @@ public sealed partial class ZeusTransport
             }
             var account=settings.Cuentas.Where(a=>a.Concepto=="PROVEEDOR"&&a.ArticuloId is null&&a.Tarifa is null&&(a.ProveedorId is null||a.ProveedorId==s.TerceroId))
                 .OrderByDescending(a=>a.ProveedorId.HasValue).FirstOrDefault()?.Cuenta;
-            SupplierText(account,"cuenta PROVEEDOR en la configuración de Zeus",16);
+            SupplierText(account,"cuenta PROVEEDOR en la configuración contable",16);
             q.CommandText="""
-                IF NOT EXISTS(SELECT 1 FROM dbo.DIVPOLITICA WHERE IDDIVPOLITICA=@Division AND TIPODIVPOLITICA='D') THROW 51751,'Division politica no existe en Zeus.',1;
-                IF NOT EXISTS(SELECT 1 FROM dbo.MAEZONAS WHERE IDZONA=@Zona) THROW 51752,'Zona no existe en Zeus.',1;
-                IF NOT EXISTS(SELECT 1 FROM dbo.SEGMENTO WHERE IDSEGMENTO=@Segmento AND TIPOSEGMENTO='D') THROW 51753,'Segmento no existe en Zeus.',1;
-                IF NOT EXISTS(SELECT 1 FROM dbo.MAECONT WHERE CODICTA=@Cuenta AND TIPOCTA='D' AND INDCPICTA=3 AND HABILITARCTA=1) THROW 51754,'Cuenta de proveedor no habilitada en Zeus.',1;
+                IF NOT EXISTS(SELECT 1 FROM dbo.DIVPOLITICA WHERE IDDIVPOLITICA=@Division AND TIPODIVPOLITICA='D') THROW 51751,'División política sin registro en el catálogo contable.',1;
+                IF NOT EXISTS(SELECT 1 FROM dbo.MAEZONAS WHERE IDZONA=@Zona) THROW 51752,'Zona no existe en el sistema contable.',1;
+                IF NOT EXISTS(SELECT 1 FROM dbo.SEGMENTO WHERE IDSEGMENTO=@Segmento AND TIPOSEGMENTO='D') THROW 51753,'Segmento no existe en el sistema contable.',1;
+                IF NOT EXISTS(SELECT 1 FROM dbo.MAECONT WHERE CODICTA=@Cuenta AND TIPOCTA='D' AND INDCPICTA=3 AND HABILITARCTA=1) THROW 51754,'Cuenta de proveedor no habilitada en el catálogo contable.',1;
                 IF @CrearTercero=1 BEGIN
-                    IF NOT EXISTS(SELECT 1 FROM dbo.TipoIdentificacion WHERE Codigo=@TipoId) THROW 51755,'Tipo de identificacion no existe en Zeus.',1;
-                    IF NOT EXISTS(SELECT 1 FROM dbo.TiposDeEmpresa WHERE TipoEmpresa=@Fiscal) THROW 51756,'Categoria fiscal no existe en Zeus.',1;
+                    IF NOT EXISTS(SELECT 1 FROM dbo.TipoIdentificacion WHERE Codigo=@TipoId) THROW 51755,'Tipo de identificación sin registro en el catálogo contable.',1;
+                    IF NOT EXISTS(SELECT 1 FROM dbo.TiposDeEmpresa WHERE TipoEmpresa=@Fiscal) THROW 51756,'Categoría fiscal sin registro en el catálogo contable.',1;
                 END;
                 """;
             q.Parameters.AddWithValue("@Division",s.DivisionPoliticaZeus!);q.Parameters.AddWithValue("@Zona",SupplierZone);q.Parameters.AddWithValue("@Segmento",SupplierSegment);
@@ -146,9 +146,9 @@ public sealed partial class ZeusTransport
             await Call("dbo.spMae_Proveedores",supplier);
             stage="verificación de tercero y proveedor creados";
             var verified=await SupplierExists(c,tx,s.NumeroIdentificacion,ct);
-            if(!verified.Third||!verified.Supplier)throw new ArgumentException("Zeus no creó los registros esperados; se revierte la operación.");
+            if(!verified.Third||!verified.Supplier)throw new ArgumentException("Se revirtió la operación porque el sistema contable no creó los registros esperados.");
             stage="confirmación de la transacción";committing=true;await tx.CommitAsync(ct);
-            return new("CREADO",s.NumeroIdentificacion,"Proveedor confirmado en Zeus. No se contabilizó ninguna factura.");
+            return new("CREADO",s.NumeroIdentificacion,"Proveedor confirmado en contabilidad. No se contabilizó ninguna factura.");
         } catch(Exception error) when(error is SqlException or ArgumentException or InvalidOperationException or OperationCanceledException){
             var uncertain=committing;
             if(!committing)try{await tx.RollbackAsync(CancellationToken.None);}catch{uncertain=true;}
@@ -162,7 +162,7 @@ public sealed partial class ZeusTransport
             else detail=error is ArgumentException?error.Message:error is OperationCanceledException?"La operación fue cancelada o excedió el tiempo disponible.":"La conexión o la transacción dejó de estar disponible.";
             var message=SafeSupplierDiagnostic($"Etapa: {stage}. {detail}",diagnosticConnection);
             return new(uncertain?"INCIERTO":"RECHAZADO",s.NumeroIdentificacion,uncertain?
-                "No se pudo confirmar el resultado. Consulta de nuevo el proveedor en Zeus antes de otro intento. "+message:
+                "No se pudo confirmar el resultado. Consulta de nuevo el proveedor en el sistema contable antes de otro intento. "+message:
                 message+" Se revirtió la transacción; no se confirmó la creación.");
         }
     }

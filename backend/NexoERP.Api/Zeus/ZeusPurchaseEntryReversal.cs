@@ -10,7 +10,7 @@ public static class ZeusPurchaseEntryReversalPolicy
     {
         if(original.Origen.RecepcionId!=receipt||original.Origen.ProveedorId!=supplier
            ||original.Origen.Factura!=invoice||original.Origen.Total!=total)
-            throw new ArgumentException("El comprobante congelado de Zeus no corresponde a la factura completa del proveedor. Revisa la contabilización original antes de revertir.");
+            throw new ArgumentException("El comprobante contable guardado no corresponde a la factura completa del proveedor. Revisa la contabilización original antes de revertir.");
     }
 
     public static ZeusSnapshot Build(ZeusSnapshot original,Guid originalKey,string source,string document,DateOnly date,string reason)
@@ -19,7 +19,7 @@ public static class ZeusPurchaseEntryReversalPolicy
            ||original.NotaCartera is not null||original.Traslado is not null)
             throw new ArgumentException("El comprobante original no corresponde a una entrada de mercancía independiente.");
         if(originalKey==Guid.Empty||source!=original.Configuracion.Fuente||string.IsNullOrWhiteSpace(document)||document.Trim().Length>10)
-            throw new ArgumentException("La entrada carece de una identificación confirmada del comprobante original de Zeus.");
+            throw new ArgumentException("La entrada carece de una identificación confirmada del comprobante contable original.");
         if(original.Movimientos.Length<2||original.Movimientos.Sum(line=>line.Valor)!=0||original.Origen.Total<=0
            ||original.Movimientos.Count(line=>line.Regla.Concepto=="PROVEEDOR")!=1
            ||original.Movimientos.Single(line=>line.Regla.Concepto=="PROVEEDOR").Valor!=-original.Origen.Total)
@@ -61,7 +61,7 @@ public static class ZeusPurchaseEntryReversalPolicy
             if(lines.Length!=snapshot.Movimientos.Length||lines.Where((line,index)=>
                 line.Cuenta!=snapshot.Movimientos[index].Regla.Cuenta.Trim()||line.Valor!=-snapshot.Movimientos[index].Valor
                 ||line.Base!=-snapshot.Movimientos[index].Base||line.Tarifa!=snapshot.Movimientos[index].Tarifa).Any())
-                throw new ArgumentException("El reverso no conserva los valores de las líneas reales congeladas de Zeus.");
+                throw new ArgumentException("El reverso no conserva los valores de las líneas reales congeladas del sistema contable.");
         }
     }
 
@@ -90,7 +90,7 @@ public static class ZeusPurchaseEntryReversalPolicy
         if(lines.Length<2||expected.Count!=actual.Count||mismatch.Key.Account is not null
            ||lines.Any(l=>l.UnidadNegocio!=original.Configuracion.UnidadNegocio.Trim()
                ||l.IndicadorCartera is not("" or "0" or "1" or "3" or "4")))
-            throw new InvalidOperationException("El asiento real de Zeus no coincide con las cuentas, signos, valores, bases o tarifas autorizadas"
+            throw new InvalidOperationException("El asiento contable registrado no coincide con las cuentas, signos, valores, bases o tarifas autorizadas"
                 +(mismatch.Key.Account is null?".":$" (cuenta {mismatch.Key.Account})."));
         var expectedPayable=original.Movimientos.Single(m=>m.Regla.Concepto=="PROVEEDOR");
         var payable=lines.Where(l=>l.IndicadorCartera=="3").ToArray();
@@ -117,7 +117,7 @@ public sealed partial class ZeusTransport
             var reference=reversal.ReversionEntrada;
             var document=await VerifyAsync(connection,transaction,original,reference.ClaveOriginal,ct);
             if(document!=reference.DocumentoOriginal)
-                throw new ArgumentException("No se confirmó en Zeus el comprobante original de esta entrada. Revisa su conciliación.");
+                throw new ArgumentException("No se confirmó en el sistema contable el comprobante original de esta entrada. Revisa su conciliación.");
             var lines=await ReadPurchaseEntryLinesAsync(connection,transaction,original,document,ct);
             reversal=ZeusPurchaseEntryReversalPolicy.FreezeOriginalLines(reversal,lines);
         }
@@ -132,7 +132,7 @@ public sealed partial class ZeusTransport
         var original=ZeusPurchaseEntryReversalPolicy.Original(reversal);
         var document=await VerifyAsync(connection,transaction,original,reference.ClaveOriginal,ct);
         if(document!=reference.DocumentoOriginal)
-            throw new ArgumentException("No se confirmó en Zeus el comprobante original de esta entrada. Revisa su conciliación.");
+            throw new ArgumentException("No se confirmó en el sistema contable el comprobante original de esta entrada. Revisa su conciliación.");
         if(reference.LineasOriginales is { } frozen)
             EnsurePurchaseEntryLines(frozen,await ReadPurchaseEntryLinesAsync(connection,transaction,original,document,ct));
         else await VerifyPurchaseEntryLinesAsync(connection,transaction,original,document,ct);
@@ -163,10 +163,10 @@ public sealed partial class ZeusTransport
         command.Parameters.AddWithValue("@Reference","");
         await using var reader=await command.ExecuteReaderAsync(ct);
         if(!await reader.ReadAsync(ct)||reader.IsDBNull(0)||reader.GetDecimal(0)!=-original.Origen.Total)
-            throw new ArgumentException("La factura tiene pagos, notas o un saldo diferente en Zeus. Revisa la obligación antes de revertir la entrada.");
+            throw new ArgumentException("La factura tiene pagos, notas o un saldo diferente en el sistema contable. Revisa la obligación antes de revertir la entrada.");
         await reader.NextResultAsync(ct);
         if(!await reader.ReadAsync(ct)||reader.IsDBNull(0)||reader.GetDecimal(0)!=-original.Origen.Total)
-            throw new ArgumentException("Los movimientos de la factura en Zeus registran pagos o ajustes. La entrada no puede revertirse.");
+            throw new ArgumentException("Los movimientos de la factura en el sistema contable registran pagos o ajustes. La entrada no puede revertirse.");
     }
 
     private sealed record PurchaseLineKey(string Account,string Third,string Supplier,string Indicator,string Type,string Invoice,
@@ -229,7 +229,7 @@ public sealed partial class ZeusTransport
             }
         }
         if(expected.Count!=actual.Count||expected.Any(entry=>!actual.TryGetValue(entry.Key,out var value)||value!=entry.Value))
-            throw new InvalidOperationException("Zeus no confirmó las cuentas, impuestos y referencias exactas de la entrada de mercancía.");
+            throw new InvalidOperationException("El sistema contable no confirmó las cuentas, impuestos y referencias exactas de la entrada de mercancía.");
     }
 
     private static async Task<ZeusPurchaseEntryLine[]> ReadPurchaseEntryLinesAsync(SqlConnection connection,SqlTransaction? transaction,
@@ -266,7 +266,7 @@ public sealed partial class ZeusTransport
         var approved=Group(expected);var found=Group(actual);
         var mismatch=approved.FirstOrDefault(entry=>!found.TryGetValue(entry.Key,out var value)||value!=entry.Value);
         if(approved.Count!=found.Count||mismatch.Key is not null)
-            throw new InvalidOperationException("Zeus no confirmó el asiento real congelado de la entrada"
+            throw new InvalidOperationException("El sistema contable no confirmó el asiento real congelado de la entrada"
                 +(mismatch.Key is null?".":$" (cuenta {mismatch.Key.Cuenta}; indicador, referencias, dimensiones, valores o bases distintos)."));
     }
 }

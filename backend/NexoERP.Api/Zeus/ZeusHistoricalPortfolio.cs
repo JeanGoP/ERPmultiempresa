@@ -18,7 +18,7 @@ public sealed partial class ZeusHistoricalPortfolio(TenantConnectionFactory conn
     public async Task<ZeusHistoricalParty[]> SearchPartiesAsync(long company,string term,bool supplier,CancellationToken ct)
     {
         term=term?.Trim()??"";
-        if(term.Length<3||term.Length>100)throw new ArgumentException("Busca por al menos tres letras o números en Zeus.");
+        if(term.Length<3||term.Length>100)throw new ArgumentException("Busca por al menos tres letras o números en el sistema contable.");
         await using var zeus=await OpenAsync(company,ct);
         await using var q=zeus.CreateCommand();q.CommandTimeout=30;
         q.CommandText=$"""
@@ -53,13 +53,13 @@ public sealed partial class ZeusHistoricalPortfolio(TenantConnectionFactory conn
         string name,type;
         await using(var r=await remote.ExecuteReaderAsync(ct))
         {
-            if(!await r.ReadAsync(ct))throw new ArgumentException("El tercero ya no está activo en Zeus.");
+            if(!await r.ReadAsync(ct))throw new ArgumentException("El tercero ya no está activo en el sistema contable.");
             name=r.GetString(1);type=r.GetString(2);
-            if(await r.ReadAsync(ct))throw new ArgumentException("El tercero está duplicado en Zeus; requiere conciliación.");
+            if(await r.ReadAsync(ct))throw new ArgumentException("Concilia los registros duplicados del tercero en el catálogo contable.");
         }
-        if(name.Length is <1 or >200)throw new ArgumentException("El nombre de Zeus no cabe en el maestro de Nexo.");
+        if(name.Length is <1 or >200)throw new ArgumentException("El nombre del tercero en el sistema contable no cabe en el maestro de Nexo.");
         type=type.ToUpperInvariant() switch{"31"=>"NIT","13"=>"CC","NIT"=>"NIT","CC"=>"CC",_=>""};
-        if(type.Length==0)throw new ArgumentException("El tipo de identificación de Zeus no está homologado (se requiere NIT o CC). Revísalo en el maestro.");
+        if(type.Length==0)throw new ArgumentException("Revisa el tipo de identificación del tercero en el catálogo contable. Se requiere NIT o CC.");
         await using var local=await connections.OpenAsync(company,false,ct);
         await using var tx=(SqlTransaction)await local.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         await using var q=ZeusRepository.Command(local,
@@ -92,9 +92,9 @@ public sealed partial class ZeusHistoricalPortfolio(TenantConnectionFactory conn
             q.CommandText="""
                 IF NOT EXISTS(SELECT 1 FROM ven.ClientePerfil WHERE EmpresaId=@E AND TerceroId=@Id)
                     INSERT ven.ClientePerfil(EmpresaId,TerceroId,TipoPersona,ZeusEstado,ZeusMensaje)
-                    VALUES(@E,@Id,@Person,'CLIENTE',N'Cliente histórico vinculado desde Zeus.');
+                    VALUES(@E,@Id,@Person,'CLIENTE',N'Cliente histórico vinculado desde el sistema contable.');
                 ELSE
-                    UPDATE ven.ClientePerfil SET ZeusEstado='CLIENTE',ZeusMensaje=N'Cliente histórico verificado en Zeus.',
+                    UPDATE ven.ClientePerfil SET ZeusEstado='CLIENTE',ZeusMensaje=N'Cliente histórico verificado en el sistema contable.',
                         ZeusActualizadoEnUtc=SYSUTCDATETIME()
                     WHERE EmpresaId=@E AND TerceroId=@Id AND ZeusEstado IN('PENDIENTE','TERCERO','RECHAZADO');
                 """;
@@ -108,13 +108,13 @@ public sealed partial class ZeusHistoricalPortfolio(TenantConnectionFactory conn
     private async Task<SqlConnection> OpenAsync(long company,CancellationToken ct)
     {
         var settings=(await repository.SettingsAsync(company,ct))?.Configuracion
-            ??throw new ArgumentException("Configura Zeus para esta empresa.");
+            ??throw new ArgumentException("Configura la integración contable para esta empresa.");
         var secret=await store.ResolveAsync(company,ct);
-        if(string.IsNullOrWhiteSpace(secret))throw new ArgumentException("Configura la conexión privada de Zeus.");
+        if(string.IsNullOrWhiteSpace(secret))throw new ArgumentException("Configura la conexión contable privada.");
         var builder=new SqlConnectionStringBuilder(secret){ApplicationName="NexoERP.CarteraHistorica",ConnectTimeout=15,Enlist=false};
         if(!string.Equals(builder.DataSource,settings.ServidorEsperado,StringComparison.OrdinalIgnoreCase)
             ||!string.Equals(builder.InitialCatalog,settings.BaseEsperada,StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("La conexión Zeus no coincide con la empresa seleccionada.");
+            throw new ArgumentException("La conexión contable no coincide con la empresa seleccionada.");
         var c=new SqlConnection(builder.ConnectionString);
         try{await c.OpenAsync(ct);return c;}catch{await c.DisposeAsync();throw;}
     }
@@ -152,7 +152,7 @@ public sealed partial class ZeusHistoricalPortfolio(TenantConnectionFactory conn
             result.Add(new(new(r.GetString(0),r.GetString(1),r.GetString(2),r.GetString(3),
                 r.GetString(4),r.GetString(5),r.GetString(6),r.GetString(7)),
                 r.GetString(8),r.GetString(9),r.GetDecimal(10),r.GetString(11)));
-        if(result.Count>5000)throw new ArgumentException("El tercero tiene más de 5.000 cuotas abiertas en Zeus. La consulta requiere paginación.");
+        if(result.Count>5000)throw new ArgumentException("El tercero tiene más de 5.000 cuotas abiertas en el sistema contable. La consulta requiere paginación.");
         // Los documentos originados en Nexo conservan su propio saldo y deben cobrarse
         // por su flujo local; no pueden aparecer una segunda vez como históricos.
         await using var owned=await connections.OpenAsync(company,false,ct);
@@ -196,7 +196,7 @@ public sealed partial class ZeusHistoricalPortfolio(TenantConnectionFactory conn
         if(amount<=0||key is null)throw new ArgumentException("Selecciona una obligación histórica válida.");
         var matches=(await ListAsync(company,party,supplier,ct)).Where(x=>x.Clave==key).ToArray();
         if(matches.Length!=1||matches[0].Saldo<amount)
-            throw new ArgumentException("La cuota histórica ya no está abierta o su saldo cambió en Zeus. Actualiza la cartera.");
+            throw new ArgumentException("La cuota histórica ya no está abierta o su saldo cambió en el sistema contable. Actualiza la cartera.");
         if(key.Cuenta.Length>16||key.Tipo.Length>3||key.Numero.Length>15||key.Bu.Length>25
             ||key.ClienteProveedor.Length>10||key.Referencia.Length>25||key.Unidad.Length>3
             ||key.Vencimiento.Length!=10||!DateOnly.TryParse(key.Vencimiento.Replace('/','-'),out _))

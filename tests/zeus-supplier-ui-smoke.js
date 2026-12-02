@@ -16,9 +16,9 @@ const context=vm.createContext({state:{erpSession:{company:{id:3}}},
 vm.runInContext(source.slice(source.indexOf('function zeusSupplierSyncText'),source.indexOf('const zeusConcepts')),context);
 (async()=>{
   assert.match(context.zeusSupplierSyncText({zeusEstado:'PENDIENTE',zeusMensaje:'Cuenta no configurada'}),/Pendiente de envío.*Cuenta no configurada/);
-  assert.match(context.zeusSupplierSyncText({zeusEstado:'INCIERTO'}),/Requiere verificar/);
+  assert.match(context.zeusSupplierSyncText({zeusEstado:'INCIERTO'}),/Requiere verificación contable/);
   assert.match(context.zeusSupplierSyncText({zeusEstado:'EN_COLA'}),/En cola/);
-  assert.match(context.zeusSupplierSyncText({zeusEstado:'CREADO'}),/Creado en Zeus/);
+  assert.match(context.zeusSupplierSyncText({zeusEstado:'CREADO'}),/Registrado en contabilidad/);
   const button=context.zeusSupplierSendButton({id:21,active:true});await button.events.click();
   assert.equal(calls.length,1);assert.match(calls[0].url,/companies\/3\/zeus\/suppliers\/21\/preview$/);
   assert.equal(calls[0].options,undefined,'Abrir consulta no crea registros');
@@ -28,7 +28,7 @@ vm.runInContext(source.slice(source.indexOf('function zeusSupplierSyncText'),sou
   await dialog.parts.form.events.submit({preventDefault(){},currentTarget:{}});
   assert.equal(calls[1].options.method,'POST');assert.match(calls[1].url,/\/send$/);
   assert.deepEqual(JSON.parse(calls[1].options.body),{huella:'H'});
-  assert.match(dialog.parts['[role="status"]'].textContent,/CREADO/);assert.ok(dialog.parts['[type="submit"]'].disabled);
+  assert.match(dialog.parts['[role="status"]'].textContent,/Registrado en contabilidad/);assert.ok(dialog.parts['[type="submit"]'].disabled);
   await dialog.parts.form.events.submit({preventDefault(){},currentTarget:{}});assert.equal(calls.length,2,'No repite tras éxito');
   await button.events.click();context.state.erpSession.company.id=24;
   const before=calls.length;await dialog.parts.form.events.submit({preventDefault(){},currentTarget:{}});assert.equal(calls.length,before,'Cambio de empresa impide enviar');

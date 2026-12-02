@@ -17,10 +17,10 @@ assert.equal(cell('E10').getAttribute('t'),'inlineStr');assert.equal(cell('E10')
 assert.equal(cell('G10').textContent,'001234');assert.equal(cell('K10').textContent,'0000000086');
 assert.equal(cell('H10').getElementsByTagName('f').length,0,'El nombre del cliente no debe convertirse en fórmula');
 assert.equal(cell('U12').getElementsByTagName('v')[0].textContent,'100');assert.equal(cell('V12').getElementsByTagName('v')[0].textContent,'40');assert.equal(cell('W12').getElementsByTagName('v')[0].textContent,'60');
-assert.equal(cell('W11').getElementsByTagName('v')[0].textContent,'-40');assert.match(xml,/&lt;script&gt;/);assert.doesNotMatch(xml,/Todas las bodegas/);
+assert.equal(cell('W11').getElementsByTagName('v')[0].textContent,'-40');assert.match(xml,/&lt;script&gt;/);assert.doesNotMatch(xml,/Todas las bodegas|zeus/i);
 const html=context.window.portfolioCollectionFormats.printHtml(data,scope);
 assert.match(html,/2 aplicaciones/);assert.match(html,/0000000086/);assert.match(html,/Neto aplicado/);assert.match(html,/60,00/);
-assert.doesNotMatch(html,/<script>|<img /);assert.match(html,/&lt;img src=x&gt;/);
+assert.doesNotMatch(html,/<script>|<img |zeus/i);assert.match(html,/&lt;img src=x&gt;/);
 const full={...data,aplicaciones:Array.from({length:61},(_,i)=>({...application,consecutivo:i})),resumen:{...data.resumen,aplicaciones:61}};
 assert.equal(context.window.portfolioCollectionFormats.exportModel(full,scope).rows.length,61,'Excel debe incluir todas las páginas');
 const empty={...data,aplicaciones:[],fuentes:[],resumen:{abonos:0,debitos:0,neto:0,aplicaciones:0,comprobantes:0,clientes:0}};

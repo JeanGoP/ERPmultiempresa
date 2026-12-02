@@ -26,7 +26,7 @@ public sealed class BankReport(AccountingReports accounting)
             throw new ArgumentException("Selecciona fechas válidas dentro de un período máximo de un año.");
         if(bank.Length>3||account.Length>16||center.Length>16||page<1||bank.Any(char.IsControl)||center.Any(char.IsControl)
             ||(account.Length>0&&(!account.StartsWith("11",StringComparison.Ordinal)||account.StartsWith("1105",StringComparison.Ordinal)||!account.All(char.IsAsciiDigit))))
-            throw new ArgumentException("Selecciona un banco, una cuenta bancaria o un centro de costo válido de Zeus.");
+            throw new ArgumentException("Selecciona un banco, una cuenta bancaria o un centro de costo válido del sistema contable.");
     }
 
     public async Task<BankReportResult> GetAsync(long company,DateOnly from,DateOnly to,string? bank,string? account,string? center,int page,bool export,CancellationToken ct)
@@ -124,7 +124,7 @@ public static class BankReportModule
                 return Results.Ok(await reports.GetAsync(empresaId,desde??new DateOnly(end.Year,end.Month,1),end,banco,cuenta,centro,pagina??1,exportar??false,ct));
             }
             catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
-            catch(SqlException){return Results.Json(new{error="No se pudo consultar el reporte de bancos en Zeus. Revisa la conexión de esta empresa y vuelve a intentar."},statusCode:502);}
+            catch(SqlException){return Results.Json(new{error="No se pudo consultar el reporte de bancos en el sistema contable. Revisa la conexión de esta empresa y vuelve a intentar."},statusCode:502);}
         }).RequireErpPermission(AccountingReports.Permission);
     }
 }

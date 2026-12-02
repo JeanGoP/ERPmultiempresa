@@ -224,7 +224,7 @@ public sealed class AuthRepository(TenantConnectionFactory connections,NexoERP.A
         }
         await EnsureOperationalDefaultsAsync(connection,(SqlTransaction)transaction,companyId,userId,cancellationToken);
         if(input.Zeus is not null)
-            await (zeusConnections??throw new ArgumentException("Servicio de conexión Zeus no disponible.")).SaveAsync(connection,(SqlTransaction)transaction,companyId,userId,input.Zeus,cancellationToken);
+            await (zeusConnections??throw new ArgumentException("Servicio de conexión contable no disponible.")).SaveAsync(connection,(SqlTransaction)transaction,companyId,userId,input.Zeus,cancellationToken);
         await using(var audit=connection.CreateCommand())
         {
             audit.Transaction=(SqlTransaction)transaction;

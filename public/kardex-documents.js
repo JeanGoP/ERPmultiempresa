@@ -24,7 +24,7 @@
     const h=data.header;
     const concepts=(data.conceptos||[]).filter(item=>item.mostrarEnCuerpo??item.ubicacionFormato!=='TOTALES');
     return party('Cliente',h.cliente,h.identificacion,[h.telefonoCliente,h.ciudadCliente])
-      +fields([['Fecha',date(h.fecha)],['Sucursal',[h.sucursalCodigo,h.sucursal].filter(Boolean).join(' · ')],['Modalidad',h.modalidad],['Estado Zeus',h.zeusEstado]])
+      +fields([['Fecha',date(h.fecha)],['Sucursal',[h.sucursalCodigo,h.sucursal].filter(Boolean).join(' · ')],['Modalidad',h.modalidad],['Estado contable',h.zeusEstado]])
       +'<h3>Artículos</h3>'+table(['Artículo','Descripción','Bodega','Cantidad','Precio con IVA','Total'],(data.articulos||[]).map(item=>`<tr><td>${esc(item.codigo)}</td><td>${esc(item.descripcion)}${identifiers(item.unidades)}</td><td>${esc([item.bodegaCodigo,item.bodega].filter(Boolean).join(' · '))}</td><td class="number">${quantity(item.cantidad)}</td><td class="number">${money(item.precio)}</td><td class="number">${money(Number(item.base||0)+Number(item.iva||0))}</td></tr>`))
       +(concepts.length?'<h3>Conceptos</h3>'+table(['Concepto','Valor'],concepts.map(item=>`<tr><td>${esc(item.nombre)}</td><td class="number">${money(item.valor)}</td></tr>`)):'')
       +totals([['Total contable',h.total],['Anticipos aplicados',h.anticipo],['Saldo',h.saldo]])+note(h.observacion);

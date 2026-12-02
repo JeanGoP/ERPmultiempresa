@@ -45,12 +45,12 @@ public sealed class DisbursementPosting(TenantConnectionFactory connections,IDis
         var name=await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Beneficiario inexistente o inactivo.");
         q.CommandText="SELECT NumeroIdentificacion FROM ter.Tercero WHERE EmpresaId=@E AND TerceroId=@T";
         var identification=(string)(await q.ExecuteScalarAsync(ct))!;
-        if(identification.Length is <1 or >10||identification.Any(c=>!char.IsAsciiLetterOrDigit(c)))throw new ArgumentException("La identificación Zeus admite máximo 10 caracteres sin separadores.");
+        if(identification.Length is <1 or >10||identification.Any(c=>!char.IsAsciiLetterOrDigit(c)))throw new ArgumentException("El sistema contable admite identificaciones de hasta 10 caracteres sin separadores.");
         q.CommandText="SELECT Configuracion FROM core.ZeusConfiguracion WITH(HOLDLOCK) WHERE EmpresaId=@E";
-        var settings=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura Zeus para esta empresa."))!;
-        if(!settings.Habilitado)throw new ArgumentException("Habilita la integración Zeus de esta empresa antes de contabilizar egresos.");
+        var settings=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura la integración contable para esta empresa."))!;
+        if(!settings.Habilitado)throw new ArgumentException("Habilita la integración contable de esta empresa antes de contabilizar egresos.");
         if(!(settings.FuentesAutomaticas??[]).Any(r=>r.Movimiento=="EGRESO"&&(r.SucursalId==input.SucursalId||r.SucursalId is null&&r.Sucursal==branch)))
-            throw new ArgumentException("Configura la fuente EGRESO de esta sucursal en Integración Zeus; no se usa la fuente de compras.");
+            throw new ArgumentException("Configura la fuente EGRESO de esta sucursal en Integración contable.");
         settings=ZeusRouting.Resolve(settings,input.SucursalId,"EGRESO",branch);
         var supplier=settings.Proveedores.SingleOrDefault(p=>p.ProveedorId==input.TerceroId)
             ??new ZeusSupplier(input.TerceroId,identification,identification);
@@ -62,7 +62,7 @@ public sealed class DisbursementPosting(TenantConnectionFactory connections,IDis
             if(!await r.ReadAsync(ct))throw new ArgumentException("Configura la cuenta de caja/banco para esta sucursal y medio de pago.");
             account=r.GetString(0);bank=r.GetString(1);
             paymentCurrency=r.GetString(4);
-            if(r.GetString(2)!=settings.ServidorEsperado||r.GetString(3)!=settings.BaseEsperada)throw new ArgumentException("La cuenta de salida pertenece a otro destino Zeus. Configúrala nuevamente.");
+            if(r.GetString(2)!=settings.ServidorEsperado||r.GetString(3)!=settings.BaseEsperada)throw new ArgumentException("La cuenta de salida pertenece a otro destino contable. Configúrala nuevamente.");
         }
         var invoices=new List<ZeusPaymentInvoice>();var movements=new List<ZeusMovement>();
         foreach(var line in input.Lineas.OrderBy(l=>l.DocumentoPorPagarId))
@@ -74,20 +74,20 @@ public sealed class DisbursementPosting(TenantConnectionFactory connections,IDis
             }
             if(line.Tipo=="FACTURA_ZEUS")
             {
-                var obligation=await (historical??throw new InvalidOperationException("Falta el lector de cartera Zeus.")).VerifyAsync(company,input.TerceroId,true,line.ObligacionZeus!,
+                var obligation=await (historical??throw new InvalidOperationException("Falta el lector del histórico de cartera.")).VerifyAsync(company,input.TerceroId,true,line.ObligacionZeus!,
                     line.Valor,input.FechaContable,ct);
                 var key=obligation.Clave;
                 if(key.ClienteProveedor!=supplier.CodigoProveedor||obligation.Tercero!=supplier.CodigoTercero)
                 {
                     if(invoices.Count!=0||supplier.CodigoProveedor!=identification)
-                        throw new ArgumentException("Las obligaciones deben corresponder al mismo código de proveedor en Zeus.");
+                        throw new ArgumentException("Las obligaciones deben corresponder al mismo código de proveedor en el sistema contable.");
                     supplier=new ZeusSupplier(input.TerceroId,key.ClienteProveedor,obligation.Tercero);
                 }
                 if(key.Unidad.Length!=0)
-                    throw new ArgumentException("Esta obligación usa una unidad adicional de Zeus que el egreso aún no puede identificar. No se contabilizó.");
+                    throw new ArgumentException("Esta obligación usa una unidad adicional del sistema contable que el egreso aún no puede identificar. No se contabilizó.");
                 if(!DateTime.TryParseExact(key.Vencimiento,new[]{"yyyy/MM/dd","yyyy-MM-dd"},
                     System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var due))
-                    throw new ArgumentException("El vencimiento histórico de Zeus no es válido.");
+                    throw new ArgumentException("La fecha de vencimiento de la obligación histórica no es válida.");
                 invoices.Add(new(0,key.Cuenta,key.Tipo,key.Numero,key.Referencia,key.Bu,due,line.Valor));
                 movements.Add(new(new ZeusAccount("PROVEEDOR",key.Cuenta),line.Valor));
                 continue;
@@ -105,15 +105,15 @@ public sealed class DisbursementPosting(TenantConnectionFactory connections,IDis
             await using var r=await q.ExecuteReaderAsync(ct);
             if(!await r.ReadAsync(ct)||r.GetInt64(3)!=input.TerceroId||r.GetString(2).Trim()!=input.Moneda||r.GetString(4) is not("ABIERTA" or "PARCIAL")||r.GetDecimal(0)<line.Valor||DateOnly.FromDateTime(r.GetDateTime(1))>input.FechaContable)
                 throw new ArgumentException("Una factura no corresponde al proveedor/moneda, no tiene saldo suficiente o su reconocimiento es posterior al pago. Actualiza las facturas.");
-            if(r.IsDBNull(6)||r.IsDBNull(7)||r.GetString(7)!="CONTABILIZADO")throw new ArgumentException("La factura debe estar contabilizada en Zeus antes de aplicar su pago. Revisa el seguimiento de su entrada.");
+            if(r.IsDBNull(6)||r.IsDBNull(7)||r.GetString(7)!="CONTABILIZADO")throw new ArgumentException("La factura debe estar contabilizada antes de aplicar su pago. Revisa el seguimiento de su entrada.");
             var original=JsonSerializer.Deserialize<ZeusSnapshot>(r.GetString(6))!;
             if(original.Configuracion.ServidorEsperado!=settings.ServidorEsperado||original.Configuracion.BaseEsperada!=settings.BaseEsperada||original.Proveedor!=supplier)
-                throw new ArgumentException("La obligación fue contabilizada en otro destino o con otro proveedor Zeus. Requiere conciliación antes del pago.");
+                throw new ArgumentException("La obligación fue contabilizada en otro destino o con otro proveedor en el sistema contable. Requiere conciliación antes del pago.");
             var liability=original.Movimientos.Where(m=>m.Regla.Concepto=="PROVEEDOR").Select(m=>m.Regla.Cuenta).Distinct().Single();
             invoices.Add(new(line.DocumentoPorPagarId!.Value,liability,original.Configuracion.TipoFactura,original.Origen.Factura,"",original.Configuracion.UnidadNegocio,r.GetDateTime(5),line.Valor));
             movements.Add(new(new ZeusAccount("PROVEEDOR",liability),line.Valor));
         }
-        if(invoices.GroupBy(i=>(i.Cuenta,i.Tipo,i.Numero,i.Referencia,i.UnidadNegocio,i.Vencimiento)).Any(g=>g.Count()>1))throw new ArgumentException("Dos obligaciones comparten la misma identificación de factura en Zeus. Concilia antes de pagar.");
+        if(invoices.GroupBy(i=>(i.Cuenta,i.Tipo,i.Numero,i.Referencia,i.UnidadNegocio,i.Vencimiento)).Any(g=>g.Count()>1))throw new ArgumentException("Dos obligaciones comparten la misma identificación de factura en el sistema contable. Concilia antes de pagar.");
         var total=input.Lineas.Sum(l=>l.Valor);movements.Add(new(new ZeusAccount("BANCO_CAJA",account),-total));
         var date=input.FechaContable.ToDateTime(TimeOnly.MinValue);
         var snapshot=new ZeusSnapshot(settings,new(0,input.TerceroId,"EGRESO",date,date,date,total,0,0,[],ProveedorNombre:name),supplier,movements.ToArray(),new(input.Concepto,bank,account,input.Referencia,invoices.ToArray(),paymentCurrency));
@@ -173,7 +173,7 @@ public sealed class DisbursementPosting(TenantConnectionFactory connections,IDis
     public async Task SaveAccountAsync(long company,CashAccount input,long user,ZeusSettings settings,ZeusCashAccount account,CancellationToken ct)
     {
         if(input.MedioPago is not("EFECTIVO" or "TRANSFERENCIA" or "CHEQUE")||input.SucursalId<=0)throw new ArgumentException("Sucursal o medio de pago inválido.");
-        if(input.MedioPago!="EFECTIVO"&&account.Banco.Length==0)throw new ArgumentException("La cuenta bancaria debe tener banco asociado en Zeus.");
+        if(input.MedioPago!="EFECTIVO"&&account.Banco.Length==0)throw new ArgumentException("La cuenta bancaria debe tener banco asociado en el sistema contable.");
         if(input.MedioPago=="EFECTIVO"&&account.Banco.Length>0)throw new ArgumentException("Selecciona una cuenta de caja, no una cuenta bancaria.");
         await using var c=await connections.OpenAsync(company,false,ct);await using var tx=(SqlTransaction)await c.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         await using var q=ZeusRepository.Command(c,"""
@@ -213,15 +213,15 @@ public static class PostedDisbursementsModule
         g.MapPost("",async(long empresaId,DisbursementDraft input,HttpContext http,DisbursementPosting repo,CancellationToken ct)=>Results.Ok(await repo.PostAsync(empresaId,input,Convert.ToInt64(http.Items["UsuarioId"]),ct))).RequireErpPermission(DisbursementPosting.Permission);
         g.MapGet("/accounts",async(long empresaId,DisbursementPosting repo,CancellationToken ct)=>Results.Ok(await repo.AccountsAsync(empresaId,ct))).RequireErpPermission(DisbursementPosting.Permission);
         g.MapGet("/cash-chart",async(long empresaId,ZeusRepository repo,ZeusTransport transport,CancellationToken ct)=>{
-            var config=(await repo.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus primero.")).Configuracion;
+            var config=(await repo.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable primero.")).Configuracion;
             return Results.Ok(new{cuentas=await transport.CashAccountsAsync(empresaId,config,ct),medios=await transport.PaymentCurrenciesAsync(empresaId,config,ct)});
         }).RequireErpPermission("SEGURIDAD.PERMISOS.ADMINISTRAR");
         g.MapGet("/cash-configuration",async(long empresaId,DisbursementRepository options,DisbursementPosting repo,CancellationToken ct)=>Results.Ok(new{opts=await options.OptionsAsync(empresaId,null,null,ct),saved=await repo.AccountsAsync(empresaId,ct)})).RequireErpPermission("SEGURIDAD.PERMISOS.ADMINISTRAR");
         g.MapPut("/accounts",async(long empresaId,CashAccount input,HttpContext http,DisbursementPosting repo,ZeusRepository settings,ZeusTransport transport,CancellationToken ct)=>{
-            var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus primero.")).Configuracion;
-            var account=(await transport.CashAccountsAsync(empresaId,config,ct)).SingleOrDefault(a=>a.Codigo==input.Cuenta)??throw new ArgumentException("Cuenta de caja/banco no válida en Zeus.");
-            var currency=(await transport.PaymentCurrenciesAsync(empresaId,config,ct)).SingleOrDefault(m=>m.Codigo==input.MonedaZeus)??throw new ArgumentException("Selecciona el medio de pago del catálogo MONEDAS de Zeus.");
-            if(input.MedioPago=="EFECTIVO"&&currency.Tipo is not(0 or 1)||input.MedioPago=="CHEQUE"&&currency.Tipo is not(2 or 8)||input.MedioPago=="TRANSFERENCIA"&&currency.Tipo is 0 or 1 or 2 or 8)throw new ArgumentException("El tipo del medio de pago Zeus no corresponde a efectivo, cheque o transferencia elegida.");
+            var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable primero.")).Configuracion;
+            var account=(await transport.CashAccountsAsync(empresaId,config,ct)).SingleOrDefault(a=>a.Codigo==input.Cuenta)??throw new ArgumentException("Cuenta de caja/banco no válida en el sistema contable.");
+            var currency=(await transport.PaymentCurrenciesAsync(empresaId,config,ct)).SingleOrDefault(m=>m.Codigo==input.MonedaZeus)??throw new ArgumentException("Selecciona un medio de pago del catálogo contable.");
+            if(input.MedioPago=="EFECTIVO"&&currency.Tipo is not(0 or 1)||input.MedioPago=="CHEQUE"&&currency.Tipo is not(2 or 8)||input.MedioPago=="TRANSFERENCIA"&&currency.Tipo is 0 or 1 or 2 or 8)throw new ArgumentException("Selecciona un medio compatible con la forma de pago elegida.");
             await repo.SaveAccountAsync(empresaId,input,Convert.ToInt64(http.Items["UsuarioId"]),config,account,ct);return Results.NoContent();
         }).RequireErpPermission("SEGURIDAD.PERMISOS.ADMINISTRAR");
     }

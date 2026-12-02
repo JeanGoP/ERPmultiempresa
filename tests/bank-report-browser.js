@@ -40,7 +40,7 @@ const {chromium}=require('playwright');
     await page.waitForFunction(()=>!document.querySelector('#bankReportExcel').disabled);assert.equal(await page.locator('#bankReportAccounts tr').count(),1);assert.equal(await page.evaluate(()=>calls.filter(url=>url.includes('/bank-report?')).at(-1).includes('banco=07')),true);
     const account=page.locator('#bankReportAccountSearch');await account.fill('001234');await page.waitForFunction(()=>document.querySelectorAll('#bankReportAccountResults [role="option"]').length===1);await account.press('ArrowDown');await account.press('Enter');await page.waitForFunction(()=>!document.querySelector('#bankReportExcel').disabled);
     assert.equal(await page.evaluate(()=>calls.some(url=>url.includes('/lookups/cuentaBanco?q=001234'))),true);assert.equal(await page.evaluate(()=>calls.filter(url=>url.includes('/bank-report?')).at(-1).includes('cuenta=111005001')),true);
-    await page.click('#bankReportExcel');await page.waitForFunction(()=>window.savedModel.rows.length===63);assert.match(await page.evaluate(()=>saved.name),/bancos-zeus/);
+    await page.click('#bankReportExcel');await page.waitForFunction(()=>window.savedModel.rows.length===63);assert.match(await page.evaluate(()=>saved.name),/reporte-bancos/);
     await account.fill('');await page.waitForFunction(()=>!document.querySelector('#bankReportExcel').disabled);await page.evaluate(()=>window.slow=true);
     await bank.evaluate(el=>{el.value='01';el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));});await page.waitForFunction(()=>pending.length===1);
     await page.evaluate(()=>window.retained=document.querySelector('#bankReportRows tr'));

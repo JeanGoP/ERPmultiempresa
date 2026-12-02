@@ -27,7 +27,7 @@ public sealed class CashReceiptReversalRepository(TenantConnectionFactory connec
         {
             if(!await r.ReadAsync(ct))throw new ArgumentException("El recibo no existe.");
             if(r.GetString(4)!="CONTABILIZADO"||!r.IsDBNull(5))
-                throw new ArgumentException("Solo se puede revertir un recibo confirmado en Zeus que no tenga otra reversión en curso.");
+                throw new ArgumentException("Solo se puede revertir un recibo confirmado en contabilidad que no tenga otra reversión en curso.");
             type=r.GetString(0);customer=r.GetInt64(1);
             original=JsonSerializer.Deserialize<ZeusSnapshot>(r.GetString(3))
                 ??throw new ArgumentException("No se encuentra el comprobante original para reversar.");
@@ -72,10 +72,10 @@ public sealed class CashReceiptReversalRepository(TenantConnectionFactory connec
         }
         q.CommandText="SELECT Configuracion FROM core.ZeusConfiguracion WITH(HOLDLOCK) WHERE EmpresaId=@E";
         var current=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string
-            ??throw new ArgumentException("Configura Zeus para esta empresa."))!;
+            ??throw new ArgumentException("Configura la integración contable para esta empresa."))!;
         if(!current.Habilitado||current.ServidorEsperado!=original.Configuracion.ServidorEsperado
             ||current.BaseEsperada!=original.Configuracion.BaseEsperada)
-            throw new ArgumentException("El destino Zeus cambió o está deshabilitado; concilia antes de revertir.");
+            throw new ArgumentException("Concilia el comprobante antes de revertir. El destino contable cambió o está deshabilitado.");
         q.CommandText="SELECT s.Nombre,r.SucursalId FROM cxc.ReciboCaja r JOIN core.Sucursal s ON s.EmpresaId=r.EmpresaId AND s.SucursalId=r.SucursalId WHERE r.EmpresaId=@E AND r.ReciboCajaId=@Id";
         string branch;long branchId;
         await using(var r=await q.ExecuteReaderAsync(ct)){await r.ReadAsync(ct);branch=r.GetString(0);branchId=r.GetInt64(1);}
@@ -85,7 +85,7 @@ public sealed class CashReceiptReversalRepository(TenantConnectionFactory connec
         var key=Guid.NewGuid();
         var source=original.Origen with{Factura=$"RC-{id}-REV",FechaContable=input.FechaContable.ToDateTime(TimeOnly.MinValue),
             FechaFactura=input.FechaContable.ToDateTime(TimeOnly.MinValue),Vencimiento=input.FechaContable.ToDateTime(TimeOnly.MinValue)};
-        var receipt=original.ClienteDocumento??throw new ArgumentException("El recibo no tiene datos de aplicación Zeus.");
+        var receipt=original.ClienteDocumento??throw new ArgumentException("El recibo no tiene datos de aplicación contable.");
         var reverse=new ZeusSnapshot(settings,source,original.Proveedor,
             original.Movimientos.Select(m=>m with{Valor=-m.Valor}).ToArray(),
             ClienteDocumento:receipt with{Tipo="REVERSO_RECIBO",Concepto=$"REVERSIÓN RC-{id}: {reason}"[..Math.Min(120,$"REVERSIÓN RC-{id}: {reason}".Length)]});

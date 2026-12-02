@@ -67,7 +67,7 @@ public sealed class DisbursementWorker(IServiceScopeFactory scopes,IConfiguratio
                         var current=await scope.ServiceProvider.GetRequiredService<ZeusRepository>().SettingsAsync(j.Company,deadline.Token);
                         var result=current?.Configuracion.Habilitado==true&&current.Configuracion.ServidorEsperado==j.Snapshot.Configuracion.ServidorEsperado&&current.Configuracion.BaseEsperada==j.Snapshot.Configuracion.BaseEsperada
                             ?await scope.ServiceProvider.GetRequiredService<ZeusTransport>().SendAsync(j.Company,j.Snapshot,j.Key,deadline.Token)
-                            :new ZeusResult("RECHAZADO",Error:"Integración deshabilitada o destino Zeus modificado; no se envió el egreso.");
+                            :new ZeusResult("RECHAZADO",Error:"El egreso quedó sin enviar. Revisa si el destino contable cambió o si la integración está deshabilitada.");
                         using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(15));await queue.FinishAsync(j.Company,j.Id,result,finish.Token);
                     }
                 }

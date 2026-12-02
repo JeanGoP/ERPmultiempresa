@@ -15,8 +15,8 @@ const cell=reference=>Array.from(document.getElementsByTagName('c')).find(node=>
 assert.equal(cell('E11').getAttribute('t'),'inlineStr');assert.equal(cell('E11').textContent,'0000000012');assert.equal(cell('K11').textContent,'00123456789');assert.equal(cell('L11').textContent,'001234');
 assert.equal(cell('M11').getElementsByTagName('f').length,0);assert.equal(cell('X10').textContent,'1000');assert.equal(cell('X13').textContent,'1150');
 assert.equal(cell('V14').getElementsByTagName('v')[0].textContent,'200');assert.equal(cell('W14').getElementsByTagName('v')[0].textContent,'50');assert.equal(cell('X14').getElementsByTagName('f').length,0,'No sumar saldos acumulados');
-assert.doesNotMatch(xml,/Todas las bodegas/);assert.match(xml,/&lt;script&gt;/);
-const html=context.window.bankReportFormats.printHtml(data,scope);assert.match(html,/2 movimientos bancarios/);assert.match(html,/00123456789/);assert.match(html,/1\.150,00/);assert.match(html,/Cheque \/ soporte: 00000123/);assert.doesNotMatch(html,/<script>|<img /);
+assert.doesNotMatch(xml,/Todas las bodegas/);assert.match(xml,/&lt;script&gt;/);assert.doesNotMatch(xml,/zeus/i);
+const html=context.window.bankReportFormats.printHtml(data,scope);assert.match(html,/2 movimientos bancarios/);assert.match(html,/00123456789/);assert.match(html,/1\.150,00/);assert.match(html,/Cheque \/ soporte: 00000123/);assert.doesNotMatch(html,/<script>|<img |zeus/i);
 const full={...data,movimientos:Array.from({length:61},(_,i)=>({...movement,consecutivo:i})),resumen:{...data.resumen,movimientos:61}};assert.equal(context.window.bankReportFormats.exportModel(full,scope).rows.length,63);
 const carry={...data,movimientos:[],resumen:{saldoInicial:1000,ingresos:0,egresos:0,saldoFinal:1000,movimientos:0},cuentas:[{...account,ingresos:0,egresos:0,saldoFinal:1000}]};assert.equal(context.window.bankReportFormats.exportModel(carry,scope).rows.length,2);assert.match(context.window.bankReportFormats.printHtml(carry,scope),/Sin movimientos/);
 const empty={...carry,cuentas:[]};assert.doesNotThrow(()=>context.window.kardexExcel.workbook(context.window.bankReportFormats.exportModel(empty,scope)));

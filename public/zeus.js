@@ -1,10 +1,11 @@
 /* Integración por empresa. Ninguna configuración ni comprobante se guarda en localStorage. */
 function zeusSupplierSyncText(supplier){
-  const labels={EN_COLA:'En cola',ENVIANDO:'Enviando',PENDIENTE:'Pendiente de envío',INCIERTO:'Requiere verificar en Zeus',CREADO:'Creado en Zeus',EXISTENTE:'Ya existe en Zeus'};
-  return supplier.zeusEstado?`${labels[supplier.zeusEstado]||supplier.zeusEstado}${supplier.zeusMensaje?' · '+supplier.zeusMensaje:''}`:'Sin envío registrado';
+  const labels={EN_COLA:'En cola',ENVIANDO:'Enviando',PENDIENTE:'Pendiente de envío',INCIERTO:'Requiere verificación contable',CREADO:'Registrado en contabilidad',EXISTENTE:'Ya figura en contabilidad'};
+  const detail=globalThis.accountingDisplayText?.(supplier.zeusMensaje)??supplier.zeusMensaje;
+  return supplier.zeusEstado?`${labels[supplier.zeusEstado]||supplier.zeusEstado}${detail?' · '+detail:''}`:'Sin envío registrado';
 }
 function zeusSupplierSendButton(supplier){
-  const button=document.createElement('button');button.type='button';button.className='button secondary';button.textContent='Enviar a Zeus';button.disabled=supplier.active===false;
+  const button=document.createElement('button');button.type='button';button.className='button secondary';button.textContent='Enviar a contabilidad';button.disabled=supplier.active===false;
   button.addEventListener('click',async()=>{
     button.disabled=true;const company=String(state.erpSession?.company?.id);const base=`/api/v1/companies/${company}/zeus/suppliers/${supplier.id}`;
     let dialog;
@@ -13,18 +14,18 @@ function zeusSupplierSendButton(supplier){
       if(company!==String(state.erpSession?.company?.id))return;
       dialog=document.createElement('dialog');dialog.className='zeus-supplier-dialog';
 
-      dialog.innerHTML=`<form><h2>Enviar proveedor a Zeus</h2><p><strong>${zeusEscape(preview.nombre)}</strong> · ${zeusEscape(preview.codigo)}</p><p>Destino: <strong>${zeusEscape(preview.baseDatos)}</strong><br>División política: ${zeusEscape(preview.divisionPolitica||'Pendiente: corregir país y ciudad en el ERP')}</p><p>${preview.proveedorExiste?'El tercero y el proveedor ya existen. No se modificarán sus datos.':preview.terceroExiste?'El tercero ya existe. Solo se creará el proveedor.':'Se crearán el tercero y el proveedor con la misma identificación.'}</p>${preview.proveedorExiste?'':`<p>Asignación automática: zona <strong>GN</strong> · segmento <strong>OTROS</strong> · categoría fiscal <strong>OTROS</strong>.</p>${!preview.terceroExiste&&preview.tipoPersona==='N'?'<p>Confirma los nombres y apellidos de la persona natural para Zeus.</p><div class="zeus-grid"><label>Nombres<input name="nombre1" maxlength="60" required></label><label>Apellidos<input name="apellido1" maxlength="60" required></label></div>':''}${!preview.terceroExiste&&!preview.tipoPersona?'<p>Falta confirmar el tipo de persona. Cierra y usa Editar proveedor.</p>':''}<p>La cuenta por pagar se toma de la configuración contable de esta empresa.</p>`}<p>No se contabilizarán facturas ni se modificarán proveedores existentes.</p><p role="status" class="zeus-notice" hidden></p><div class="zeus-form-end"><button type="button" data-close class="button secondary">Cerrar</button>${preview.proveedorExiste?'<button type="submit" class="button primary">Actualizar estado en ERP</button>':`<button type="submit" class="button primary" ${!preview.terceroExiste&&!preview.tipoPersona?'disabled':''}>Confirmar envío a Zeus</button>`}</div></form>`;
+      dialog.innerHTML=`<form><h2>Enviar proveedor a contabilidad</h2><p><strong>${zeusEscape(preview.nombre)}</strong> · ${zeusEscape(preview.codigo)}</p><p>Destino: <strong>${zeusEscape(preview.baseDatos)}</strong><br>División política: ${zeusEscape(preview.divisionPolitica||'Pendiente: corregir país y ciudad en el ERP')}</p><p>${preview.proveedorExiste?'El tercero y el proveedor ya están registrados.':preview.terceroExiste?'El tercero ya existe. Solo se creará el proveedor.':'Se crearán el tercero y el proveedor con la misma identificación.'}</p>${preview.proveedorExiste?'':`<p>Asignación automática: zona <strong>GN</strong> · segmento <strong>OTROS</strong> · categoría fiscal <strong>OTROS</strong>.</p>${!preview.terceroExiste&&preview.tipoPersona==='N'?'<p>Confirma los nombres y apellidos de la persona natural.</p><div class="zeus-grid"><label>Nombres<input name="nombre1" maxlength="60" required></label><label>Apellidos<input name="apellido1" maxlength="60" required></label></div>':''}${!preview.terceroExiste&&!preview.tipoPersona?'<p>Falta confirmar el tipo de persona. Cierra y usa Editar proveedor.</p>':''}<p>La cuenta por pagar se toma de la configuración contable de esta empresa.</p>`}<p>No se contabilizarán facturas ni se modificarán proveedores existentes.</p><p role="status" class="zeus-notice" hidden></p><div class="zeus-form-end"><button type="button" data-close class="button secondary">Cerrar</button>${preview.proveedorExiste?'<button type="submit" class="button primary">Actualizar estado en ERP</button>':`<button type="submit" class="button primary" ${!preview.terceroExiste&&!preview.tipoPersona?'disabled':''}>Confirmar envío a contabilidad</button>`}</div></form>`;
       document.body.append(dialog);dialog.addEventListener('close',()=>dialog.remove());dialog.querySelector('[data-close]').addEventListener('click',()=>dialog.close());
       dialog.querySelector('form').addEventListener('submit',async event=>{
         event.preventDefault();if(company!==String(state.erpSession?.company?.id)){dialog.close();return;}
         const submit=dialog.querySelector('[type="submit"]');if(submit.disabled)return;submit.disabled=true;
-        const notice=dialog.querySelector('[role="status"]');notice.hidden=false;notice.textContent='Enviando y verificando en Zeus…';
+        const notice=dialog.querySelector('[role="status"]');notice.hidden=false;notice.textContent='Enviando y verificando el registro contable…';
         const payload={...Object.fromEntries(new FormData(event.currentTarget)),huella:preview.huella};
         try{
           const result=await apiRequest(`${base}/send`,{method:'POST',body:JSON.stringify(payload)});
           if(company!==String(state.erpSession?.company?.id)){dialog.close();return;}
           supplier.zeusEstado=result.estado==='RECHAZADO'?'PENDIENTE':result.estado;supplier.zeusMensaje=result.mensaje;if(state.masterView==='suppliers')renderMasterView();
-          notice.textContent=`${result.estado} · ${result.mensaje}`;notice.classList.toggle('error',!['CREADO','EXISTENTE'].includes(result.estado));
+          notice.textContent=zeusSupplierSyncText({zeusEstado:result.estado,zeusMensaje:result.mensaje});notice.classList.toggle('error',!['CREADO','EXISTENTE'].includes(result.estado));
           if(result.estado==='RECHAZADO')submit.disabled=false;
         }catch(error){notice.textContent=`${error.message} Cierra y consulta de nuevo antes de repetir; el servidor pudo haber recibido la solicitud.`;notice.classList.add('error');}
       });
@@ -47,7 +48,7 @@ function zeusScope(){return {epoch:zeusUI.epoch,company:String(state.erpSession?
 function zeusCurrent(s){return s.epoch===zeusUI.epoch&&s.company===String(state.erpSession?.company?.id);}
 function closeZeus(){zeusPanel.hidden=true;$('#zeusNav').classList.remove('active');}
 function resetZeus(){closeZeus();zeusUI.epoch++;Object.assign(zeusUI,{company:null,settings:null,collectionPolicy:null,version:0,jobs:[],receipts:[],receipt:null,preview:null,dirty:false,busy:false,status:null,offset:0});zeusPanel.inert=false;zeusPanel.removeAttribute('aria-busy');zeusPanel.replaceChildren();}
-function zeusNotice(message,error=false){const box=$('#zeusNotice');if(box){box.textContent=message;box.hidden=!message;box.classList.toggle('error',error);}}
+function zeusNotice(message,error=false){const box=$('#zeusNotice');if(box){box.textContent=globalThis.accountingDisplayText?.(message)??message;box.hidden=!message;box.classList.toggle('error',error);}}
 async function zeusRun(action){
   if(zeusUI.busy)return;const scope=zeusScope();zeusUI.busy=true;zeusPanel.setAttribute('aria-busy','true');
   zeusPanel.inert=true;
@@ -57,9 +58,9 @@ async function zeusRun(action){
 function zeusBadge(status){return `<span class="zeus-badge ${['CONTABILIZADO'].includes(status)?'good':['INCIERTO','RECHAZADO'].includes(status)?'warning':''}">${zeusEscape(zeusStates[status]||status)}</span>`;}
 function zeusShell(){
   const name=state.erpSession.company.name;
-  zeusPanel.innerHTML=`<header class="zeus-heading"><div><p class="eyebrow">CONTABILIDAD · INTEGRACIÓN</p><h1>Zeus</h1><p>Configura, revisa y sigue cada comprobante de <strong>${zeusEscape(name)}</strong>.</p></div><button class="button secondary" data-zeus="refresh" type="button">Actualizar</button></header>
+  zeusPanel.innerHTML=`<header class="zeus-heading"><div><p class="eyebrow">CONTABILIDAD · INTEGRACIÓN</p><h1>Integración contable</h1><p>Configura, revisa y sigue cada comprobante de <strong>${zeusEscape(name)}</strong>.</p></div><button class="button secondary" data-zeus="refresh" type="button">Actualizar</button></header>
     <div id="zeusMode" class="zeus-mode" role="status">Consultando estado de la integración…</div>
-    <nav class="zeus-tabs" aria-label="Integración Zeus">${zeusPosting()?'<button type="button" data-zeus-tab="jobs">Seguimiento</button><button type="button" data-zeus-tab="prepare">Envíos pendientes</button>':''}${zeusAdmin()?'<button type="button" data-zeus-tab="settings">Configuración de empresa</button>':''}</nav>
+    <nav class="zeus-tabs" aria-label="Integración contable">${zeusPosting()?'<button type="button" data-zeus-tab="jobs">Seguimiento</button><button type="button" data-zeus-tab="prepare">Envíos pendientes</button>':''}${zeusAdmin()?'<button type="button" data-zeus-tab="settings">Configuración de empresa</button>':''}</nav>
     <p id="zeusNotice" class="zeus-notice" role="status" hidden></p><div id="zeusContent"></div>`;
 }
 function zeusMode(){
@@ -72,7 +73,7 @@ async function showZeus(){
   if(zeusUI.company!==String(state.erpSession.company.id))resetZeus();
   zeusUI.company=String(state.erpSession.company.id);zeusUI.tab=zeusPosting()?'jobs':'settings';
   hideWorkspaces();zeusPanel.hidden=false;document.querySelectorAll('.erp-nav button.active').forEach(b=>b.classList.remove('active'));$('#zeusNav').classList.add('active');
-  document.querySelector('.breadcrumb span').textContent='Contabilidad';elements.breadcrumbCurrent.textContent='Integración Zeus';zeusShell();
+  document.querySelector('.breadcrumb span').textContent='Contabilidad';elements.breadcrumbCurrent.textContent='Integración contable';zeusShell();
   await zeusRun(async scope=>{await zeusLoadStatus(scope);if(zeusCurrent(scope))await zeusLoadTab(scope);});
 }
 async function zeusLoadStatus(scope){const result=await apiRequest(`${scope.base}/status`);if(zeusCurrent(scope)){zeusUI.status=result;zeusMode();}}
@@ -84,7 +85,7 @@ async function zeusLoadTab(scope){
   if(zeusUI.tab==='settings'){
     if(!state.apiContext)await loadApiCompanyContext();
     if(!zeusCurrent(scope))return;
-    if(!state.apiContext)throw new Error('No se pudieron cargar los maestros de la empresa. Actualiza antes de configurar Zeus.');
+    if(!state.apiContext)throw new Error('No se pudieron cargar los maestros de la empresa. Actualiza antes de configurar la integración contable.');
     let saved;try{saved=await apiRequest(`${scope.base}/configuration`);}catch(error){if(error.status!==404)throw error;}
     if(!zeusCurrent(scope))return;
     zeusUI.version=saved?.version||0;zeusUI.settings=saved?.configuracion||{habilitado:false,servidorEsperado:'',baseEsperada:'',fuente:'',serie:'',unidadNegocio:'',usuarioZeus:'',tipoFactura:'',cuentas:[],proveedores:[]};zeusUI.collectionPolicy={ordenCobroCartera:saved?.ordenCobroCartera||'POR_FACTURA',moraMensualPct:saved?.moraMensualPct??0};zeusUI.dirty=false;zeusRenderSettings();
@@ -92,7 +93,7 @@ async function zeusLoadTab(scope){
     if(typeof zeusLoadSourceBranches==='function')await zeusLoadSourceBranches(scope);
     if(typeof loadZeusCashAccounts==='function'&&zeusAdmin())await loadZeusCashAccounts(scope);
   }else{
-    $('#zeusContent').innerHTML=`<div class="zeus-kpis" id="zeusKpis"></div><section class="zeus-card"><div class="zeus-toolbar"><label>Estado<select id="zeusState"><option value="">${zeusUI.tab==='prepare'?'Todos los pendientes':'Todos los estados'}</option>${Object.entries(zeusStates).filter(([k])=>zeusUI.tab!=='prepare'||!['CONTABILIZADO','CANCELADO'].includes(k)).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><p>Entradas, traslados, egresos, recibos, facturas y notas de cartera · Hasta 100 documentos por página. Concilia en Zeus los resultados inciertos.</p></div><div id="zeusJobs" class="zeus-scroll"></div><div class="zeus-pagination"><button type="button" class="button secondary" data-zeus="previous">Anterior</button><span id="zeusPage"></span><button type="button" class="button secondary" data-zeus="next">Siguiente</button></div></section>`;
+    $('#zeusContent').innerHTML=`<div class="zeus-kpis" id="zeusKpis"></div><section class="zeus-card"><div class="zeus-toolbar"><label>Estado<select id="zeusState"><option value="">${zeusUI.tab==='prepare'?'Todos los pendientes':'Todos los estados'}</option>${Object.entries(zeusStates).filter(([k])=>zeusUI.tab!=='prepare'||!['CONTABILIZADO','CANCELADO'].includes(k)).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><p>Entradas, traslados, egresos, recibos, facturas y notas de cartera · Hasta 100 documentos por página. Concilia los movimientos que estén por verificar.</p></div><div id="zeusJobs" class="zeus-scroll"></div><div class="zeus-pagination"><button type="button" class="button secondary" data-zeus="previous">Anterior</button><span id="zeusPage"></span><button type="button" class="button secondary" data-zeus="next">Siguiente</button></div></section>`;
     zeusUI.offset=0;await zeusLoadJobs(scope);
   }
 }
@@ -100,7 +101,7 @@ async function zeusLoadJobs(scope){
   const filter=$('#zeusState').value;const rows=await apiRequest(`${scope.base}/jobs?offset=${zeusUI.offset}&estado=${encodeURIComponent(filter)}&pendientes=${zeusUI.tab==='prepare'}`);
   if(!zeusCurrent(scope))return;zeusUI.jobs=rows.map(zeusNormalize);
   $('#zeusKpis').innerHTML=[['Por revisar',['SIN_PREPARAR','REQUIERE_REVISION','POR_APROBAR','RECHAZADO']],['En proceso',['PENDIENTE','ENVIANDO']],['Contabilizados',['CONTABILIZADO']],['Por conciliar',['INCIERTO']]].map(([title,statuses])=>`<article><span>${title}</span><strong>${zeusUI.jobs.filter(j=>statuses.includes(j.estado)).length}</strong><small>En esta página</small></article>`).join('');
-  $('#zeusJobs').innerHTML=zeusUI.jobs.length?`<table><thead><tr><th>Documento / detalle</th><th>Fecha contable</th><th>Valor</th><th>Estado</th><th>Comprobante Zeus</th><th>Detalle / acción</th></tr></thead><tbody>${zeusUI.jobs.map(j=>`<tr><td><small>${({EGRESO:'Comprobante de egreso',FACTURA_VENTA:'Factura de venta',RECIBO_CAJA:'Recibo de caja',NOTA_CARTERA:'Nota de cartera',TRASLADO:'Traslado entre bodegas',REVERSO_ENTRADA:'Reversión de entrada'})[j.tipoDocumento]||'Entrada de mercancía'}</small><strong>${zeusEscape(j.factura||'Entrada '+j.recepcionMercanciaId)}</strong><small>${zeusEscape(j.proveedor)}</small></td><td>${zeusEscape(String(j.fechaContable||'').slice(0,10))}</td><td class="zeus-money">${zeusMoney(j.total)}</td><td>${zeusBadge(j.estado)}<small>${j.intentos} intento(s)</small></td><td>${zeusEscape([j.fuente,j.documento].filter(Boolean).join(' · ')||'—')}</td><td><span class="zeus-error-detail">${zeusEscape(j.error||'')}</span>${zeusJobActions(j)}</td></tr>`).join('')}</tbody></table>`:'<div class="zeus-empty"><h3>No hay documentos con este filtro</h3></div>';
+  $('#zeusJobs').innerHTML=zeusUI.jobs.length?`<table><thead><tr><th>Documento / detalle</th><th>Fecha contable</th><th>Valor</th><th>Estado</th><th>Comprobante contable</th><th>Detalle / acción</th></tr></thead><tbody>${zeusUI.jobs.map(j=>`<tr><td><small>${({EGRESO:'Comprobante de egreso',FACTURA_VENTA:'Factura de venta',RECIBO_CAJA:'Recibo de caja',NOTA_CARTERA:'Nota de cartera',TRASLADO:'Traslado entre bodegas',REVERSO_ENTRADA:'Reversión de entrada'})[j.tipoDocumento]||'Entrada de mercancía'}</small><strong>${zeusEscape(j.factura||'Entrada '+j.recepcionMercanciaId)}</strong><small>${zeusEscape(j.proveedor)}</small></td><td>${zeusEscape(String(j.fechaContable||'').slice(0,10))}</td><td class="zeus-money">${zeusMoney(j.total)}</td><td>${zeusBadge(j.estado)}<small>${j.intentos} intento(s)</small></td><td>${zeusEscape([j.fuente,j.documento].filter(Boolean).join(' · ')||'—')}</td><td><span class="zeus-error-detail">${zeusEscape(globalThis.accountingDisplayText?.(j.error)??j.error??'')}</span>${zeusJobActions(j)}</td></tr>`).join('')}</tbody></table>`:'<div class="zeus-empty"><h3>No hay documentos con este filtro</h3></div>';
   $('#zeusPage').textContent=`Página ${Math.floor(zeusUI.offset/100)+1} · ${rows.length} envíos`;
   $('[data-zeus="previous"]').disabled=zeusUI.offset===0;$('[data-zeus="next"]').disabled=rows.length<100;
 }
@@ -108,21 +109,21 @@ function zeusJobActions(j){
   const payment=j.tipoDocumento==='EGRESO',id=Number(j.origenId||j.recepcionMercanciaId);
   if(j.tipoDocumento==='REVERSO_ENTRADA'){
     if(!hasPermission('INVENTARIO.AJUSTE.REVERSAR'))return '';
-    return j.estado==='INCIERTO'?`<button type="button" class="button secondary" data-zeus-purchase-reversal="${id}" data-reversal-action="reconcile">Conciliar sin reenviar</button>`:j.estado==='RECHAZADO'?`<button type="button" class="button secondary" data-zeus-purchase-reversal="${id}" data-reversal-action="retry">Reintentar solo Zeus</button>`:'';
+    return j.estado==='INCIERTO'?`<button type="button" class="button secondary" data-zeus-purchase-reversal="${id}" data-reversal-action="reconcile">Conciliar sin reenviar</button>`:j.estado==='RECHAZADO'?`<button type="button" class="button secondary" data-zeus-purchase-reversal="${id}" data-reversal-action="retry">Reintentar contabilización</button>`:'';
   }
   if(j.tipoDocumento==='TRASLADO'){
-    if(j.estado==='INCIERTO'&&zeusAdmin())return `<button type="button" class="button secondary" data-zeus-transfer="${id}" data-transfer-action="reconcile">Conciliar en Zeus</button>`;
-    return ['REQUIERE_REVISION','RECHAZADO'].includes(j.estado)&&zeusTrackTransfers()?`<button type="button" class="button secondary" data-zeus-transfer="${id}" data-transfer-action="retry">Reintentar solo Zeus</button>`:'';
+    if(j.estado==='INCIERTO'&&zeusAdmin())return `<button type="button" class="button secondary" data-zeus-transfer="${id}" data-transfer-action="reconcile">Conciliar comprobante</button>`;
+    return ['REQUIERE_REVISION','RECHAZADO'].includes(j.estado)&&zeusTrackTransfers()?`<button type="button" class="button secondary" data-zeus-transfer="${id}" data-transfer-action="retry">Reintentar contabilización</button>`:'';
   }
   if(j.tipoDocumento==='FACTURA_VENTA'||j.tipoDocumento==='RECIBO_CAJA'||j.tipoDocumento==='NOTA_CARTERA'){
     const invoice=j.tipoDocumento==='FACTURA_VENTA',note=j.tipoDocumento==='NOTA_CARTERA',scope=note?'portfolio-notes':invoice?'sales-invoices':'cash-receipts',permission=note||invoice?'VENTAS.FACTURA.CONTABILIZAR':'TESORERIA.RECIBO.CONTABILIZAR';
     if(note&&j.estado==='POR_APROBAR'&&zeusAdmin())return `<button type="button" class="button secondary" data-zeus-customer="${scope}" data-customer-id="${id}" data-customer-action="approve">Aprobar nota</button>`;
     if(j.estado==='INCIERTO'&&zeusAdmin())return `<button type="button" class="button secondary" data-zeus-customer="${scope}" data-customer-id="${id}" data-customer-action="reconcile">Conciliar sin reenviar</button>`;
-    return j.estado==='RECHAZADO'&&hasPermission(permission)?`<button type="button" class="button secondary" data-zeus-customer="${scope}" data-customer-id="${id}" data-customer-action="retry">Reintentar solo Zeus</button>`:'';
+    return j.estado==='RECHAZADO'&&hasPermission(permission)?`<button type="button" class="button secondary" data-zeus-customer="${scope}" data-customer-id="${id}" data-customer-action="retry">Reintentar contabilización</button>`:'';
   }
   if(j.estado==='INCIERTO'&&zeusAdmin())return payment?`<button type="button" class="button secondary" data-zeus-payment="${id}" data-payment-action="reconcile">Conciliar sin reenviar</button>`:`<button type="button" class="button secondary" data-zeus-reconcile="${Number(j.zeusEnvioId)}">Conciliar sin reenviar</button>`;
-  if(payment)return j.estado==='RECHAZADO'&&hasPermission('TESORERIA.EGRESO.CONTABILIZAR')?`<button type="button" class="button secondary" data-zeus-payment="${id}" data-payment-action="retry">Reintentar solo Zeus</button>`:'';
-  return ['SIN_PREPARAR','REQUIERE_REVISION','RECHAZADO'].includes(j.estado)&&hasPermission('COMPRAS.RECEPCION.CONTABILIZAR')?`<button type="button" class="button secondary" data-zeus-send-receipt="${id}">Enviar a Zeus</button>`:'';
+  if(payment)return j.estado==='RECHAZADO'&&hasPermission('TESORERIA.EGRESO.CONTABILIZAR')?`<button type="button" class="button secondary" data-zeus-payment="${id}" data-payment-action="retry">Reintentar contabilización</button>`:'';
+  return ['SIN_PREPARAR','REQUIERE_REVISION','RECHAZADO'].includes(j.estado)&&hasPermission('COMPRAS.RECEPCION.CONTABILIZAR')?`<button type="button" class="button secondary" data-zeus-send-receipt="${id}">Enviar a contabilidad</button>`:'';
 }
 function zeusField(label,name,value='',type='text',max=20){return `<label>${label}<input name="${name}" type="${type}" value="${zeusEscape(value)}" ${type==='text'?`maxlength="${max}"`:''} required></label>`;}
 function zeusOptions(rows,value,label,selected,empty='Predeterminado'){return `<option value="">${empty}</option>`+rows.map(row=>`<option value="${zeusEscape(row[value])}" ${String(row[value])===String(selected)?'selected':''}>${zeusEscape(label(row))}</option>`).join('');}
@@ -131,7 +132,7 @@ function zeusRenderSettings(){
   $('#zeusContent').innerHTML=`<form id="zeusSettingsForm"><section class="zeus-card"><h2>1. Fuentes y medios de pago por sucursal</h2><p>Conexión: ${zeusEscape(s.baseEsperada||'Pendiente de configurar en Seguridad → Empresas')}${s.baseEsperada?' · '+zeusEscape(s.servidorEsperado):''}</p>${typeof zeusSourcesSection==='function'?zeusSourcesSection(s):''}<div id="zeusCashAccounts"></div></section>
     ${zeusGeneralSupplierSection(s)}${zeusMotorcycleRetentionAccountSection(s)}${zeusRetentionSection(s)}
     <section class="zeus-card"><h2>4. Política de recaudo</h2><div class="zeus-grid"><label>Orden de cobro de créditos múltiples<select name="ordenCobroCartera"><option value="POR_FACTURA" ${zeusUI.collectionPolicy?.ordenCobroCartera==='MAS_VENCIDA'?'':'selected'}>Permitir cualquier factura; cuotas en orden</option><option value="MAS_VENCIDA" ${zeusUI.collectionPolicy?.ordenCobroCartera==='MAS_VENCIDA'?'selected':''}>Exigir la cuota más vencida del cliente</option></select></label><label>Interés de mora mensual %<input name="moraMensualPct" type="number" min="0" max="100" step="0.0001" required value="${zeusEscape(zeusUI.collectionPolicy?.moraMensualPct??0)}"></label></div></section>
-    <section class="zeus-card zeus-save"><label class="zeus-toggle"><input name="habilitado" type="checkbox" ${s.habilitado?'checked':''}><span><strong>Enviar automáticamente las entradas a Zeus</strong><small>Activa solo después de validar sus cuentas y probar la conexión. El envío también requiere activar el despachador en el servidor.</small></span></label><button type="submit" class="button primary">Guardar configuración de empresa</button></section></form>`;
+    <section class="zeus-card zeus-save"><label class="zeus-toggle"><input name="habilitado" type="checkbox" ${s.habilitado?'checked':''}><span><strong>Enviar automáticamente las entradas a contabilidad</strong><small>Activa solo después de validar sus cuentas y probar la conexión. El envío también requiere activar el despachador en el servidor.</small></span></label><button type="submit" class="button primary">Guardar configuración de empresa</button></section></form>`;
 }
 function zeusReadSettings(){
   const form=$('#zeusSettingsForm'),s={habilitado:form.elements.habilitado.checked};
@@ -142,17 +143,17 @@ function zeusReadSettings(){
   s.fuentesAutomaticas=typeof zeusReadSources==='function'?zeusReadSources(zeusUI.settings):zeusUI.settings.fuentesAutomaticas??null;
   s.proveedores=zeusUI.settings.proveedores.map(supplier=>({...supplier}));return s;
 }
-async function zeusFindReceipts(scope,query){const rows=await apiRequest(`${scope.base}/receipts?q=${encodeURIComponent(query)}`);if(!zeusCurrent(scope))return;zeusUI.receipts=rows.map(zeusNormalize);$('#zeusReceipts').innerHTML=rows.length?`<table><thead><tr><th>Factura / proveedor</th><th>Fecha contable</th><th>Total</th><th>En Zeus</th><th></th></tr></thead><tbody>${zeusUI.receipts.map(r=>`<tr><td><strong>${zeusEscape(r.factura)}</strong><small>${zeusEscape(r.proveedor)}</small></td><td>${zeusEscape(String(r.fechaContable).slice(0,10))}</td><td class="zeus-money">${zeusMoney(r.total)} <small>${zeusEscape(r.moneda)}</small></td><td>${zeusBadge(r.estadoZeus)}</td><td><button type="button" class="button secondary" data-zeus-receipt="${r.recepcionId}" ${['PENDIENTE','ENVIANDO','INCIERTO','CONTABILIZADO'].includes(r.estadoZeus)?'disabled':''}>Revisar</button></td></tr>`).join('')}</tbody></table>`:'<p class="zeus-empty">No hay entradas contabilizadas con esa búsqueda.</p>';}
+async function zeusFindReceipts(scope,query){const rows=await apiRequest(`${scope.base}/receipts?q=${encodeURIComponent(query)}`);if(!zeusCurrent(scope))return;zeusUI.receipts=rows.map(zeusNormalize);$('#zeusReceipts').innerHTML=rows.length?`<table><thead><tr><th>Factura / proveedor</th><th>Fecha contable</th><th>Total</th><th>Estado contable</th><th></th></tr></thead><tbody>${zeusUI.receipts.map(r=>`<tr><td><strong>${zeusEscape(r.factura)}</strong><small>${zeusEscape(r.proveedor)}</small></td><td>${zeusEscape(String(r.fechaContable).slice(0,10))}</td><td class="zeus-money">${zeusMoney(r.total)} <small>${zeusEscape(r.moneda)}</small></td><td>${zeusBadge(r.estadoZeus)}</td><td><button type="button" class="button secondary" data-zeus-receipt="${r.recepcionId}" ${['PENDIENTE','ENVIANDO','INCIERTO','CONTABILIZADO'].includes(r.estadoZeus)?'disabled':''}>Revisar</button></td></tr>`).join('')}</tbody></table>`:'<p class="zeus-empty">No hay entradas contabilizadas con esa búsqueda.</p>';}
 function zeusTaxRow(retention=false){const concepts=retention?['RETEFUENTE','RETEIVA','RETEICA']:['IVA','OTRO_IMPUESTO'];return `<div class="zeus-tax zeus-grid"><label>Concepto<select name="concepto" required><option value="">Seleccionar…</option>${concepts.map(c=>`<option value="${c}">${zeusConcepts[c]}</option>`).join('')}</select></label><label>Tarifa %<input name="tarifa" required type="number" min="0.0001" max="100" step="0.0001"></label><label>Base COP<input name="base" required type="number" min="0.01" step="0.01"></label><label>Valor COP<input name="valor" required type="number" min="0.01" step="0.01"></label>${retention?'':`<label>Bodega (solo IVA)<select name="bodegaId">${zeusOptions(state.apiContext?.masterData?.warehouses||[],'id',w=>`${w.code} · ${w.name}`,null,'Automática si la cuenta es única')}</select></label>`}<button type="button" class="zeus-remove" data-zeus-remove="tax">Quitar</button></div>`;}
 function zeusPrepare(id){
   const r=zeusUI.receipts.find(x=>x.recepcionId===id);if(!r)return;zeusUI.receipt=r;zeusUI.preview=null;
-  $('#zeusPreparation').innerHTML=`<section class="zeus-card"><h2>Envío pendiente · ${zeusEscape(r.factura)}</h2><p>Las nuevas entradas se envían al pulsar Guardar y contabilizar entrada. Esta opción permite enviar entradas anteriores o reintentar un rechazo confirmado, sin volver a ingresar mercancía ni digitar impuestos.</p><p>Se utilizarán el XML, las retenciones guardadas y las cuentas de la empresa.</p><button type="button" class="button primary" data-zeus="automatic">Enviar a Zeus con los datos guardados</button></section>`;
+  $('#zeusPreparation').innerHTML=`<section class="zeus-card"><h2>Envío pendiente · ${zeusEscape(r.factura)}</h2><p>Las nuevas entradas se envían al pulsar Guardar y contabilizar entrada. Esta opción permite enviar entradas anteriores o reintentar un rechazo confirmado, sin volver a ingresar mercancía ni digitar impuestos.</p><p>Se utilizarán el XML, las retenciones guardadas y las cuentas de la empresa.</p><button type="button" class="button primary" data-zeus="automatic">Enviar a contabilidad con los datos guardados</button></section>`;
 }
 function zeusTaxesPayload(){const read=id=>[...$(id).children].map(row=>({concepto:row.querySelector('[name="concepto"]').value,tarifa:Number(row.querySelector('[name="tarifa"]').value),base:Number(row.querySelector('[name="base"]').value),valor:Number(row.querySelector('[name="valor"]').value),bodegaId:Number(row.querySelector('[name="bodegaId"]')?.value)||null}));return {impuestos:read('#zeusTaxes'),retenciones:read('#zeusWithholdings')};}
 function zeusInvalidatePreview(){zeusUI.preview=null;if($('#zeusPreview'))$('#zeusPreview').replaceChildren();}
 function zeusRenderPreview(result,payload){
   zeusUI.preview={...result,payload,receiptId:zeusUI.receipt.recepcionId};
-  $('#zeusPreview').innerHTML=`<div class="zeus-review"><h3>Comprobante propuesto</h3><p>Revisa las cuentas antes de aprobar. La validación definitiva de períodos, permisos y maestros la realiza Zeus al procesar el envío.</p><div class="zeus-scroll"><table><thead><tr><th>Concepto</th><th>Cuenta / bodega</th><th>Base</th><th>Tarifa</th><th>Débito</th><th>Crédito</th></tr></thead><tbody>${result.comprobante.movimientos.map(m=>`<tr><td>${zeusEscape(zeusConcepts[m.regla.concepto]||m.regla.concepto)}</td><td>${zeusEscape(m.regla.cuenta)}${m.bodegaId?`<small>Bodega ${zeusEscape((state.apiContext?.masterData?.warehouses||[]).find(w=>w.id===m.bodegaId)?.code||m.bodegaId)}</small>`:''}</td><td>${m.base?zeusMoney(Math.abs(m.base)):'—'}</td><td>${m.tarifa?zeusEscape(m.tarifa)+'%':'—'}</td><td class="zeus-money">${m.valor>0?zeusMoney(m.valor):'—'}</td><td class="zeus-money">${m.valor<0?zeusMoney(-m.valor):'—'}</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="4">Totales</th><th class="zeus-money">${zeusMoney(result.debito)}</th><th class="zeus-money">${zeusMoney(result.credito)}</th></tr></tfoot></table></div><p>Destino: <strong>${zeusEscape(result.comprobante.configuracion.baseEsperada)}</strong> · Fuente ${zeusEscape(result.comprobante.configuracion.fuente)} · BU ${zeusEscape(result.comprobante.configuracion.unidadNegocio)} · Fecha contable ${zeusEscape(String(result.comprobante.origen.fechaContable).slice(0,10))}</p><label class="zeus-toggle"><input id="zeusReviewed" type="checkbox"><span>Revisé las cuentas, el proveedor y los importes de este comprobante.</span></label><button type="button" class="button primary" data-zeus="approve" ${!result.comprobante.configuracion.habilitado?'disabled':''}>Aprobar y poner en cola</button>${!result.comprobante.configuracion.habilitado?'<p>Activa las aprobaciones de la empresa desde Configuración antes de continuar.</p>':''}</div>`;
+  $('#zeusPreview').innerHTML=`<div class="zeus-review"><h3>Comprobante propuesto</h3><p>Revisa las cuentas antes de aprobar. Al contabilizar se validarán los períodos, los permisos y los maestros.</p><div class="zeus-scroll"><table><thead><tr><th>Concepto</th><th>Cuenta / bodega</th><th>Base</th><th>Tarifa</th><th>Débito</th><th>Crédito</th></tr></thead><tbody>${result.comprobante.movimientos.map(m=>`<tr><td>${zeusEscape(zeusConcepts[m.regla.concepto]||m.regla.concepto)}</td><td>${zeusEscape(m.regla.cuenta)}${m.bodegaId?`<small>Bodega ${zeusEscape((state.apiContext?.masterData?.warehouses||[]).find(w=>w.id===m.bodegaId)?.code||m.bodegaId)}</small>`:''}</td><td>${m.base?zeusMoney(Math.abs(m.base)):'—'}</td><td>${m.tarifa?zeusEscape(m.tarifa)+'%':'—'}</td><td class="zeus-money">${m.valor>0?zeusMoney(m.valor):'—'}</td><td class="zeus-money">${m.valor<0?zeusMoney(-m.valor):'—'}</td></tr>`).join('')}</tbody><tfoot><tr><th colspan="4">Totales</th><th class="zeus-money">${zeusMoney(result.debito)}</th><th class="zeus-money">${zeusMoney(result.credito)}</th></tr></tfoot></table></div><p>Destino: <strong>${zeusEscape(result.comprobante.configuracion.baseEsperada)}</strong> · Fuente ${zeusEscape(result.comprobante.configuracion.fuente)} · BU ${zeusEscape(result.comprobante.configuracion.unidadNegocio)} · Fecha contable ${zeusEscape(String(result.comprobante.origen.fechaContable).slice(0,10))}</p><label class="zeus-toggle"><input id="zeusReviewed" type="checkbox"><span>Revisé las cuentas, el proveedor y los importes de este comprobante.</span></label><button type="button" class="button primary" data-zeus="approve" ${!result.comprobante.configuracion.habilitado?'disabled':''}>Aprobar y poner en cola</button>${!result.comprobante.configuracion.habilitado?'<p>Activa las aprobaciones de la empresa desde Configuración antes de continuar.</p>':''}</div>`;
 }
 $('#zeusNav').addEventListener('click',()=>void showZeus());
 document.querySelector('.erp-nav').addEventListener('click',event=>{if(event.target.closest('button')&&!event.target.closest('#zeusNav'))closeZeus();},true);
@@ -184,7 +185,7 @@ zeusPanel.addEventListener('click',event=>{
   void zeusRun(async scope=>{
     if(button.dataset.zeusTab){zeusUI.dirty=false;zeusUI.tab=button.dataset.zeusTab;await zeusLoadTab(scope);}
     else if(action==='refresh'){zeusUI.dirty=false;await zeusLoadStatus(scope);if(zeusCurrent(scope))await zeusLoadTab(scope);}
-    else if(action==='check'){if(zeusUI.dirty)throw new Error('Guarda los cambios antes de comprobar la conexión.');const result=await apiRequest(`${scope.base}/connection/check`,{method:'POST'});if(zeusCurrent(scope))zeusNotice(result.contratoDisponible?`Conexión correcta a ${result.baseDatos}. Esto no es una prueba de contabilización.`:'Conecta con SQL, pero faltan objetos del contrato Zeus.',!result.contratoDisponible);}
+    else if(action==='check'){if(zeusUI.dirty)throw new Error('Guarda los cambios antes de comprobar la conexión.');const result=await apiRequest(`${scope.base}/connection/check`,{method:'POST'});if(zeusCurrent(scope))zeusNotice(result.contratoDisponible?`Conexión correcta a ${result.baseDatos}. Esto no es una prueba de contabilización.`:'Conecta con SQL, pero faltan objetos para la integración contable.',!result.contratoDisponible);}
     else if(action==='previous'||action==='next'){zeusUI.offset=Math.max(0,zeusUI.offset+(action==='next'?100:-100));await zeusLoadJobs(scope);}
     else if(button.dataset.zeusPurchaseReversal){
       const reversalAction=button.dataset.reversalAction;
@@ -196,38 +197,38 @@ zeusPanel.addEventListener('click',event=>{
     }
     else if(button.dataset.zeusTransfer){
       const transferAction=button.dataset.transferAction;
-      if(!['retry','reconcile'].includes(transferAction)||!confirm(transferAction==='retry'?'¿Reintentar la contabilización de este traslado en Zeus?':'¿Consultar el comprobante de este traslado en Zeus?'))return;
+      if(!['retry','reconcile'].includes(transferAction)||!confirm(transferAction==='retry'?'¿Reintentar la contabilización de este traslado?':'¿Consultar el comprobante contable de este traslado?'))return;
       const result=await apiRequest(`${scope.base}/transfers/${Number(button.dataset.zeusTransfer)}/${transferAction}`,{method:'POST'});
       if(!zeusCurrent(scope))return;
       await zeusLoadJobs(scope);
-      if(zeusCurrent(scope))zeusNotice(result.error||result.mensaje||'Comprobante del traslado conciliado en Zeus.',!['PENDIENTE','ENVIANDO','CONTABILIZADO'].includes(result.estado));
+      if(zeusCurrent(scope))zeusNotice(result.error||result.mensaje||'Comprobante contable del traslado conciliado.',!['PENDIENTE','ENVIANDO','CONTABILIZADO'].includes(result.estado));
     }
     else if(button.dataset.zeusPayment){
       const action=button.dataset.paymentAction;
-      if(!['retry','reconcile'].includes(action)||!confirm(action==='retry'?'¿Reintentar este egreso solo en Zeus? No se repetirá el pago ERP.':'¿Consultar el resultado del egreso en Zeus sin reenviarlo?'))return;
+      if(!['retry','reconcile'].includes(action)||!confirm(action==='retry'?'¿Reintentar la contabilización de este egreso? No se repetirá el pago ERP.':'¿Consultar el resultado contable del egreso sin reenviarlo?'))return;
       const result=await apiRequest(`/api/v1/companies/${scope.company}/disbursements/${Number(button.dataset.zeusPayment)}/${action}`,{method:'POST'});
-      if(!zeusCurrent(scope))return;await zeusLoadJobs(scope);if(zeusCurrent(scope))zeusNotice(result?.error|| (action==='retry'?'Egreso en cola para reintentar en Zeus.':'Consulta de conciliación completada.'),!!result?.error);
+      if(!zeusCurrent(scope))return;await zeusLoadJobs(scope);if(zeusCurrent(scope))zeusNotice(result?.error|| (action==='retry'?'Egreso en cola para volver a contabilizar.':'Consulta de conciliación completada.'),!!result?.error);
     }
     else if(button.dataset.zeusCustomer){
       const action=button.dataset.customerAction;
-      if(!['approve','retry','reconcile'].includes(action)||!confirm(action==='approve'?'¿Aprobar esta nota de cartera para enviarla a Zeus? Debes ser un usuario distinto de quien la preparó.':action==='retry'?'¿Reintentar solo en Zeus? El documento ERP no se duplicará.':'¿Conciliar en Zeus sin reenviar?'))return;
+      if(!['approve','retry','reconcile'].includes(action)||!confirm(action==='approve'?'¿Aprobar esta nota de cartera para enviarla a contabilidad? Debes ser un usuario distinto de quien la preparó.':action==='retry'?'¿Reintentar la contabilización? El documento ERP no se duplicará.':'¿Conciliar sin reenviar?'))return;
       const result=await apiRequest(`/api/v1/companies/${scope.company}/${button.dataset.zeusCustomer}/${Number(button.dataset.customerId)}/${action}`,{method:'POST'});
       if(!zeusCurrent(scope))return;await zeusLoadJobs(scope);if(zeusCurrent(scope))zeusNotice(result?.error||'Seguimiento actualizado.',!!result?.error);
     }
     else if(button.dataset.zeusSendReceipt){
-      if(!confirm('¿Enviar esta entrada a Zeus sin volver a contabilizarla en el ERP?'))return;
+      if(!confirm('¿Enviar esta entrada a contabilidad sin volver a contabilizarla en el ERP?'))return;
       const result=await apiRequest(`${scope.base}/receipts/${Number(button.dataset.zeusSendReceipt)}/send-automatic`,{method:'POST'});
       if(!zeusCurrent(scope))return;await zeusLoadJobs(scope);if(zeusCurrent(scope))zeusNotice(result.mensaje,!['PENDIENTE','ENVIANDO','CONTABILIZADO'].includes(result.estado));
     }
-    else if(button.dataset.zeusReconcile){const result=await apiRequest(`${scope.base}/jobs/${button.dataset.zeusReconcile}/reconcile`,{method:'POST'});if(!zeusCurrent(scope))return;await zeusLoadJobs(scope);if(zeusCurrent(scope))zeusNotice(result.estado==='CONTABILIZADO'?'Comprobante encontrado y conciliado. No se realizó otro envío.':result.error||'Requiere revisión en Zeus.',result.estado!=='CONTABILIZADO');}
+    else if(button.dataset.zeusReconcile){const result=await apiRequest(`${scope.base}/jobs/${button.dataset.zeusReconcile}/reconcile`,{method:'POST'});if(!zeusCurrent(scope))return;await zeusLoadJobs(scope);if(zeusCurrent(scope))zeusNotice(result.estado==='CONTABILIZADO'?'Comprobante encontrado y conciliado. No se realizó otro envío.':result.error||'Requiere revisión contable.',result.estado!=='CONTABILIZADO');}
     else if(action==='automatic'){
-      if(!zeusUI.receipt||!confirm('Se enviará a Zeus esta entrada ya contabilizada en el ERP. No se volverá a ingresar mercancía. ¿Continuar?'))return;
+      if(!zeusUI.receipt||!confirm('Se enviará a contabilidad esta entrada ya contabilizada en el ERP. No se volverá a ingresar mercancía. ¿Continuar?'))return;
       const result=await apiRequest(`${scope.base}/receipts/${zeusUI.receipt.recepcionId}/send-automatic`,{method:'POST'});
       if(!zeusCurrent(scope))return;zeusUI.tab='jobs';await zeusLoadTab(scope);if(zeusCurrent(scope))zeusNotice(result.mensaje,!['PENDIENTE','ENVIANDO','CONTABILIZADO'].includes(result.estado));
     }
     else if(action==='approve'){
       const preview=zeusUI.preview;if(!preview||!$('#zeusReviewed')?.checked)throw new Error('Confirma que revisaste el comprobante antes de aprobar.');
-      await apiRequest(`${scope.base}/receipts/${preview.receiptId}/approve`,{method:'POST',body:JSON.stringify({...preview.payload,huella:preview.huella})});if(!zeusCurrent(scope))return;zeusInvalidatePreview();zeusUI.tab='jobs';await zeusLoadTab(scope);if(zeusCurrent(scope))zeusNotice('Aprobación registrada. Consulta el estado: poner en cola no significa que Zeus ya lo haya contabilizado.');
+      await apiRequest(`${scope.base}/receipts/${preview.receiptId}/approve`,{method:'POST',body:JSON.stringify({...preview.payload,huella:preview.huella})});if(!zeusCurrent(scope))return;zeusInvalidatePreview();zeusUI.tab='jobs';await zeusLoadTab(scope);if(zeusCurrent(scope))zeusNotice('Aprobación registrada. El comprobante queda en cola hasta que se confirme su contabilización.');
     }
   });
 });

@@ -121,11 +121,11 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
         ZeusSnapshot snapshot;
         await using(var r=await q.ExecuteReaderAsync(ct))
         {
-            if(!await r.ReadAsync(ct)||r.GetString(1)!="RECHAZADO"||r.IsDBNull(0))throw new ArgumentException("La factura no está rechazada o no tiene comprobante Zeus pendiente de corrección.");
+            if(!await r.ReadAsync(ct)||r.GetString(1)!="RECHAZADO"||r.IsDBNull(0))throw new ArgumentException("La factura no está rechazada o no tiene comprobante contable pendiente de corrección.");
             snapshot=JsonSerializer.Deserialize<ZeusSnapshot>(r.GetString(0))!;
         }
         if(snapshot.Configuracion.ServidorEsperado!=settings.ServidorEsperado||snapshot.Configuracion.BaseEsperada!=settings.BaseEsperada)
-            throw new ArgumentException("El destino Zeus de la factura cambió; revisa la configuración antes de corregirla.");
+            throw new ArgumentException("Revisa la configuración antes de corregir la factura. El destino contable cambió.");
         var dimensions=await zeus.AccountingDimensionsAsync(company,settings,ct);
         var required=dimensions.CuentasRequierenCentroCosto.ToHashSet(StringComparer.OrdinalIgnoreCase);
         var missing=snapshot.Movimientos.Where(x=>required.Contains(x.Regla.Cuenta)&&string.IsNullOrWhiteSpace(x.Regla.CentroCosto))
@@ -136,10 +136,10 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
     public async Task<int> CorrectCostCentersAsync(long company,long id,string center,long user,ZeusSettings settings,CancellationToken ct)
     {
         center=(center??"").Trim();
-        if(center.Length is <1 or >16)throw new ArgumentException("Selecciona un centro de costo de Zeus.");
+        if(center.Length is <1 or >16)throw new ArgumentException("Selecciona un centro de costo contable.");
         var dimensions=await zeus.AccountingDimensionsAsync(company,settings,ct);
         if(!dimensions.CentrosCosto.Any(x=>x.Codigo.Equals(center,StringComparison.OrdinalIgnoreCase)))
-            throw new ArgumentException("El centro de costo no existe, está deshabilitado o no es de detalle en Zeus.");
+            throw new ArgumentException("El centro de costo no existe, está deshabilitado o no es de detalle en el sistema contable.");
         var required=dimensions.CuentasRequierenCentroCosto.ToHashSet(StringComparer.OrdinalIgnoreCase);
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var tx=(SqlTransaction)await c.BeginTransactionAsync(IsolationLevel.Serializable,ct);
@@ -148,7 +148,7 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
         var raw=await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("La factura ya no está rechazada; actualiza el seguimiento.");
         var snapshot=JsonSerializer.Deserialize<ZeusSnapshot>(raw)!;
         if(snapshot.Configuracion.ServidorEsperado!=settings.ServidorEsperado||snapshot.Configuracion.BaseEsperada!=settings.BaseEsperada)
-            throw new ArgumentException("Cambió el destino Zeus; no se modificó la factura.");
+            throw new ArgumentException("El destino contable cambió. Revisa la configuración antes de corregir la factura.");
         var fixedMovements=snapshot.Movimientos.Select(x=>required.Contains(x.Regla.Cuenta)&&string.IsNullOrWhiteSpace(x.Regla.CentroCosto)
             ?x with{Regla=x.Regla with{CentroCosto=center}}:x).ToArray();
         var changed=fixedMovements.Where((x,i)=>x!=snapshot.Movimientos[i]).ToArray();
@@ -409,7 +409,7 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
         if(input.OperacionGuid==Guid.Empty||input.ClienteId<=0||input.SucursalId<=0||input.FechaContable.Year<2000||input.Vencimiento<input.FechaContable)
             throw new ArgumentException("Selecciona cliente, sucursal, fecha y vencimiento válidos.");
         if(string.IsNullOrWhiteSpace(input.Numero)||input.Numero.Length>15||input.Numero.Any(char.IsControl))
-            throw new ArgumentException("Escribe el número de la factura (máximo 15 caracteres admitidos por Zeus).");
+            throw new ArgumentException("Escribe el número de la factura (máximo 15 caracteres).");
         if(input.Lineas is null||input.Lineas.Length>100||input.Cuotas is <1 or >120)
             throw new ArgumentException("La factura admite hasta 100 artículos y entre 1 y 120 cuotas.");
         if(input.FrecuenciaCuotas is not(SalesInstallments.EveryThirtyDays or SalesInstallments.SameDayMonthly))
@@ -457,13 +457,13 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
             if(!await r.ReadAsync(ct))throw new ArgumentException("Selecciona un cliente activo.");
             customerState=r.GetString(0);identification=r.GetString(1);customerName=r.GetString(2);
         }
-        if(customerState is not("TERCERO" or "CLIENTE"))throw new ArgumentException("El tercero del cliente debe estar confirmado en Zeus antes de emitir la primera factura.");
+        if(customerState is not("TERCERO" or "CLIENTE"))throw new ArgumentException("El tercero del cliente debe estar confirmado en contabilidad antes de emitir la primera factura.");
         q.CommandText="SELECT Configuracion FROM core.ZeusConfiguracion WHERE EmpresaId=@E";
-        var settings=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura Zeus para esta empresa."))!;
+        var settings=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura la integración contable para esta empresa."))!;
         q.CommandText="SELECT MaxDescuentoVentaPct FROM core.Empresa WITH(HOLDLOCK) WHERE EmpresaId=@E";
         var maxDiscount=Convert.ToDecimal(await q.ExecuteScalarAsync(ct));
         if(!settings.Habilitado||(settings.FuentesAutomaticas??[]).All(x=>x.Movimiento!="FACTURACION"||x.SucursalId!=input.SucursalId))
-            throw new ArgumentException("Configura y habilita la fuente FACTURACION de esta sucursal en Zeus.");
+            throw new ArgumentException("Configura y habilita la fuente FACTURACION de esta sucursal en el sistema contable.");
         settings=ZeusRouting.Resolve(settings,input.SucursalId,"FACTURACION",branch);
         var dimensions=await zeus.AccountingDimensionsAsync(company,settings,ct);
         var activeCenters=dimensions.CentrosCosto.Select(x=>x.Codigo).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -478,7 +478,7 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
             {
                 if(!await r.ReadAsync(ct))throw new ArgumentException("Un concepto de venta no existe o está inactivo.");
                 if(r.GetString(3)!=settings.ServidorEsperado||r.GetString(4)!=settings.BaseEsperada)
-                    throw new ArgumentException("Actualiza la cuenta del concepto de venta para la conexión Zeus actual.");
+                    throw new ArgumentException("Actualiza la cuenta del concepto de venta para la conexión contable actual.");
                 var code=r.GetString(0);var account=r.GetString(2);
                 if(code=="FINANCIACION"&&!account.StartsWith("4135",StringComparison.Ordinal))
                     throw new ArgumentException("La financiación requiere una cuenta 4135.");
@@ -516,7 +516,7 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
                 throw new ArgumentException("Selecciona una unidad serializada distinta por cada artículo vendido.");
             if(!serial&&(line.UnidadesSerializadas?.Length??0)>0)throw new ArgumentException("Este artículo no maneja seriales.");
             if(accountsJson is null||server!=settings.ServidorEsperado||db!=settings.BaseEsperada)
-                throw new ArgumentException("Configura las cuentas de venta de esta bodega para el destino Zeus actual.");
+                throw new ArgumentException("Configura las cuentas de venta de esta bodega para el destino contable configurado.");
             var accounts=JsonSerializer.Deserialize<ZeusWarehouseAccounts>(accountsJson)!;
             if(string.IsNullOrWhiteSpace(accounts.CarteraClientes))throw new ArgumentException("Configura la cuenta 13 de clientes en la bodega.");
             var gross=decimal.Round(line.Cantidad*line.PrecioUnitarioConIva,2,MidpointRounding.AwayFromZero);
@@ -526,7 +526,7 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
         if(validated.Select(x=>x.Accounts.CarteraClientes).Distinct().Count()>1)
             throw new ArgumentException("Las bodegas de la factura deben usar la misma cuenta de cartera del cliente.");
         if(validated.Select(x=>x.Accounts.CentroCosto?.Trim()??"").Distinct(StringComparer.OrdinalIgnoreCase).Count()>1)
-            throw new ArgumentException("Los artículos de esta factura deben pertenecer a bodegas con el mismo centro de costo Zeus.");
+            throw new ArgumentException("Los artículos de esta factura deben pertenecer a bodegas con el mismo centro de costo contable.");
         if(priceExceptions.Count>0)
         {
             if(input.AutorizacionVentaId is not >0)throw new ArgumentException("Esta venta excede el descuento libre o está bajo costo. Solicita aprobación antes de emitir.");
@@ -560,7 +560,7 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
             }
             q.Parameters.RemoveAt("@Warehouse");
             if(server!=settings.ServidorEsperado||db!=settings.BaseEsperada)
-                throw new ArgumentException("La cuenta de la bodega corresponde a otro destino Zeus.");
+                throw new ArgumentException("La cuenta de la bodega corresponde a otro destino contable.");
             var warehouseAccounts=JsonSerializer.Deserialize<ZeusWarehouseAccounts>(accountsJson)!;
             receivableAccount=warehouseAccounts.CarteraClientes
                 ??throw new ArgumentException("Configura la cuenta 13 de clientes de esta bodega.");
@@ -568,7 +568,7 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
             if(!receivableAccount.StartsWith("13",StringComparison.Ordinal))throw new ArgumentException("La cuenta de cartera de esta bodega debe ser clase 13.");
         }
         if(generalCenter.Length>0&&!activeCenters.Contains(generalCenter))
-            throw new ArgumentException("El centro de costo de la bodega ya no está habilitado en Zeus. Actualiza la configuración contable de la bodega.");
+            throw new ArgumentException("El centro de costo de la bodega ya no está habilitado en el catálogo contable. Actualiza la configuración contable de la bodega.");
         if(!string.IsNullOrWhiteSpace(input.CentroCostoIngreso)&&!string.Equals(input.CentroCostoIngreso.Trim(),generalCenter,StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("El centro de costo de la factura se toma de la bodega; actualiza el formulario antes de emitir.");
         foreach(var concept in validatedConcepts)
@@ -590,11 +590,11 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
             await using(var r=await q.ExecuteReaderAsync(ct))
             {
                 if(!await r.ReadAsync(ct)||r.GetDecimal(1)<advance.Valor||r.GetString(2)!="CONTABILIZADO"||!r.IsDBNull(3))
-                    throw new ArgumentException("El anticipo no tiene saldo o no está confirmado en Zeus.");
+                    throw new ArgumentException("El anticipo no tiene saldo o no está confirmado en contabilidad.");
                 var owner=r.IsDBNull(4)?null:JsonSerializer.Deserialize<ZeusSnapshot>(r.GetString(4))?.Proveedor;
                 if(owner is null&&r.GetInt64(0)==input.ClienteId)owner=new(input.ClienteId,identification,identification);
                 if(owner is null||string.IsNullOrWhiteSpace(owner.CodigoTercero)||string.IsNullOrWhiteSpace(owner.CodigoProveedor))
-                    throw new ArgumentException("No se pudo identificar el titular original del anticipo en Zeus.");
+                    throw new ArgumentException("No se pudo identificar el titular original del anticipo en el sistema contable.");
                 advanceOwners.Add(advance.ReciboCajaId,(r.GetInt64(0),owner.CodigoTercero,owner.CodigoProveedor));
             }
             q.Parameters.RemoveAt("@Receipt");

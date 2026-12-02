@@ -22,7 +22,7 @@ public sealed class PortfolioCollectionReport(AccountingReports accounting)
         if(from>to||from.Year<2000||to.Year>2100||to.DayNumber-from.DayNumber>366)
             throw new ArgumentException("Selecciona fechas válidas dentro de un período máximo de un año.");
         if(account.Length>16||(account.Length>0&&(!account.StartsWith("13",StringComparison.Ordinal)||!account.All(char.IsAsciiDigit))))
-            throw new ArgumentException("Selecciona una cuenta de cartera de Zeus o escribe su código o prefijo (13).");
+            throw new ArgumentException("Selecciona una cuenta de cartera del sistema contable o escribe su código o prefijo (13).");
         if(third.Length>100||center.Length>16||source.Length>2||search.Length>50||page<1
             ||third.Any(char.IsControl)||center.Any(char.IsControl)||source.Any(char.IsControl)||search.Any(char.IsControl)
             ||movement is not("" or "ABONO" or "DEBITO"))throw new ArgumentException("Revisa los filtros del reporte de recaudo.");
@@ -132,7 +132,7 @@ public static class PortfolioCollectionReportModule
                 return Results.Ok(await reports.GetAsync(empresaId,desde??new DateOnly(end.Year,end.Month,1),end,cuenta,tercero,centro,fuente,movimiento,q,terceroExacto??false,pagina??1,exportar??false,ct));
             }
             catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
-            catch(SqlException){return Results.Json(new{error="No se pudo consultar el recaudo de cartera en Zeus. Revisa la conexión de esta empresa y vuelve a intentar."},statusCode:502);}
+            catch(SqlException){return Results.Json(new{error="No se pudo consultar el recaudo de cartera en el sistema contable. Revisa la conexión de esta empresa y vuelve a intentar."},statusCode:502);}
         }).RequireErpPermission(AccountingReports.Permission);
     }
 }

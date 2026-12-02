@@ -345,7 +345,7 @@
           });
           if (!current()) return;
           onReversed?.(transfer.trasladoId);
-          const confirmation = ['Traslado revertido. Mercancía devuelta a la bodega de origen.', result.zeus?.mensaje].filter(Boolean).join(' ');
+          const confirmation = ['Traslado revertido. Mercancía devuelta a la bodega de origen.', accountingDisplayText(result.zeus?.mensaje)].filter(Boolean).join(' ');
           back.disabled = false;
           void openDocument(result.documentoId, confirmation);
         } catch (error) {

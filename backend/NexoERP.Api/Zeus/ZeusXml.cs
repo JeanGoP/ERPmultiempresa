@@ -32,7 +32,7 @@ public static class ZeusXml
         if(invoiceDocument is not null && (s.ClienteDocumento is not { Tipo:"FACTURA",FacturaUsaConsecutivoZeus:true }
             ||invoiceDocument.Length!=10||!invoiceDocument.StartsWith(config.Serie,StringComparison.Ordinal)
             ||!invoiceDocument.AsSpan(2).ToString().All(char.IsDigit)))
-            throw new ArgumentException("El consecutivo reservado de la factura no coincide con la serie de Zeus.");
+            throw new ArgumentException("El consecutivo reservado de la factura no coincide con la serie del sistema contable.");
         var number=invoiceDocument??config.Serie+"NUEVO";
         XElement Create(string name,string texts,string numbers)=>new(name,texts.Split(' ').Select(n=>new XElement(n,"")),numbers.Split(' ').Select(n=>new XElement(n,"0")));
         void Set(XElement e,string name,object value)=>e.SetElementValue(name,value is decimal d?ZeusJournal.Number(d):value);

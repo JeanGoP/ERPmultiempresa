@@ -14,13 +14,13 @@ public sealed record ZeusWarehouseAccounts(string Inventario,string IvaCompras,s
     {
         var allowed=chart.Select(a=>a.Codigo).ToHashSet(StringComparer.OrdinalIgnoreCase);
         if(Codes().Any(c=>string.IsNullOrWhiteSpace(c)||c.Length>16||c!=c.Trim()||!allowed.Contains(c)))
-            throw new ArgumentException("Selecciona las siete cuentas de detalle habilitadas del plan de Zeus de esta empresa.");
+            throw new ArgumentException("Selecciona las siete cuentas de detalle habilitadas del plan de cuentas de esta empresa.");
     }
     public void ValidateClientReceivable(IEnumerable<ZeusChartAccount> chart)
     {
         if(string.IsNullOrWhiteSpace(CarteraClientes)||!CarteraClientes.StartsWith("13",StringComparison.Ordinal)
             ||!chart.Any(a=>a.Codigo==CarteraClientes))
-            throw new ArgumentException("Selecciona una cuenta 13 de clientes, de detalle y habilitada en Zeus para esta bodega.");
+            throw new ArgumentException("Selecciona una cuenta 13 de clientes, de detalle y habilitada en el catálogo contable para esta bodega.");
     }
 }
 public sealed record ZeusWarehouseSave(int Version,int VersionEmpresa,ZeusWarehouseAccounts Cuentas);
@@ -76,7 +76,7 @@ public sealed partial class ZeusTransport
                 }
             }while(await r.NextResultAsync(ct));
         }
-        if(!found||Convert.ToInt32(status.Value)!=0)throw new ArgumentException("Zeus no devolvió el plan esperado de SpMae_Maecont (opción A). Revisa el procedimiento y sus permisos.");
+        if(!found||Convert.ToInt32(status.Value)!=0)throw new ArgumentException("El sistema contable no devolvió el plan esperado de SpMae_Maecont (opción A). Revisa el procedimiento y sus permisos.");
         return accounts.DistinctBy(a=>a.Codigo,StringComparer.OrdinalIgnoreCase).OrderBy(a=>a.Codigo).ToArray();
     }
 }

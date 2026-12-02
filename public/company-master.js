@@ -74,7 +74,7 @@ function openCompanyMasterForm(record=null){
   }
   const zeus=companyZeusFields(form,record,token);
   const technical=document.createElement('details');technical.className='company-technical wide';
-  const technicalTitle=document.createElement('summary');technicalTitle.textContent='Conexión técnica de Zeus · solo si necesitas modificarla';
+  const technicalTitle=document.createElement('summary');technicalTitle.textContent='Conexión contable';
   form.querySelector('.company-zeus-fields').before(technical);technical.append(technicalTitle,form.querySelector('.company-zeus-fields'));
   const error=document.createElement('p');error.className='login-error wide';error.setAttribute('role','alert');
   const actions=document.createElement('div');actions.className='saved-detail-actions wide';const cancel=document.createElement('button');cancel.type='button';cancel.className='button secondary';cancel.textContent='Cancelar';const save=document.createElement('button');save.type='submit';save.className='button primary';save.textContent=record?'Guardar cambios':'Crear empresa';actions.append(cancel,save);form.append(error,actions);dialog.append(heading,form);document.body.append(dialog);

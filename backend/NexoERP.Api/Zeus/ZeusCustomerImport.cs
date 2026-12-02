@@ -117,7 +117,7 @@ public sealed partial class ZeusHistoricalPortfolio
                     INSERT ven.ClientePerfil(EmpresaId,TerceroId,TipoPersona,Nombre1,Apellido1,VendedorZeus,
                         TipoClienteZeus,ZeusEstado,ZeusMensaje)
                     VALUES(@E,@Id,@Person,NULLIF(@First,''),NULLIF(@Last,''),NULLIF(@Seller,''),
-                        NULLIF(@CustomerType,''),'CLIENTE',N'Cliente sincronizado desde Zeus.');
+                        NULLIF(@CustomerType,''),'CLIENTE',N'Cliente sincronizado desde el sistema contable.');
                     SET @Changed=1;
                 END
                 ELSE IF EXISTS(SELECT 1 FROM ven.ClientePerfil p WHERE p.EmpresaId=@E AND p.TerceroId=@Id
@@ -131,7 +131,7 @@ public sealed partial class ZeusHistoricalPortfolio
                         VendedorZeus=COALESCE(NULLIF(@Seller,''),VendedorZeus),
                         TipoClienteZeus=COALESCE(NULLIF(@CustomerType,''),TipoClienteZeus),
                         ZeusEstado=CASE WHEN ZeusEstado='ENVIANDO' THEN ZeusEstado ELSE 'CLIENTE' END,
-                        ZeusMensaje=CASE WHEN ZeusEstado='ENVIANDO' THEN ZeusMensaje ELSE N'Cliente verificado en Zeus.' END,
+                        ZeusMensaje=CASE WHEN ZeusEstado='ENVIANDO' THEN ZeusMensaje ELSE N'Cliente verificado en el sistema contable.' END,
                         ZeusActualizadoEnUtc=SYSUTCDATETIME() WHERE EmpresaId=@E AND TerceroId=@Id;
                     SET @Changed=1;
                 END;

@@ -187,7 +187,7 @@ public sealed class WeeklyReportConfiguration(TenantConnectionFactory connection
     {
         var code = (raw ?? "").Trim().ToUpperInvariant();
         if (code.Length == 0 || code.Length > maxLength || code.Any(char.IsControl))
-            throw new ArgumentException("Ingresa códigos válidos para las correspondencias de Zeus.");
+            throw new ArgumentException("Ingresa códigos válidos para las correspondencias del sistema contable.");
         return code;
     }
 

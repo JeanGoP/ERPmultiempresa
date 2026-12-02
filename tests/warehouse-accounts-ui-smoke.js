@@ -23,6 +23,6 @@ const submit=()=>dialog.parts.form.events.submit({preventDefault(){},currentTarg
  await submit();assert.equal(calls.length,2,'No guarda dos veces con la misma versión');
  await button.events.click();context.state.erpSession.company.id=24;const before=calls.length;await submit();assert.equal(calls.length,before,'No guarda si cambia la empresa');
  context.state.erpSession.company.id=3;response.configuracion={version:2,servidor:'OTRO',baseDatos:'OTRA',cuentas:{inventario:'1435'}};
- await button.events.click();assert.match(dialog.innerHTML,/Cambió el destino/);assert.doesNotMatch(dialog.innerHTML,/value="1435"[^>]*><\/label>/,'Destino distinto no preselecciona cuentas');
+ await button.events.click();assert.match(dialog.innerHTML,/Cambió la conexión contable/);assert.doesNotMatch(dialog.innerHTML,/value="1435"[^>]*><\/label>/,'Destino distinto no preselecciona cuentas');
  console.log('Bodegas UI: siete cuentas, consulta sin escritura, validación, versión, aislamiento y cambio de destino correctos.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

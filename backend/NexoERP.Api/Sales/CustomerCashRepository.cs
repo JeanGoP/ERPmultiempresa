@@ -184,7 +184,7 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
         await using(var r=await q.ExecuteReaderAsync(ct))
         {
             if(!await r.ReadAsync(ct)||r.GetString(3)!="CONTABILIZADO"||r.GetString(4)!="LIBRE")
-                throw new ArgumentException("La factura debe estar confirmada en Zeus y libre para refinanciar.");
+                throw new ArgumentException("La factura debe estar confirmada en contabilidad y libre para refinanciar.");
             branch=r.GetInt64(0);client=r.GetInt64(1);balance=r.GetDecimal(2);
             await r.NextResultAsync(ct);
             while(await r.ReadAsync(ct))installments.Add((r.GetInt64(0),r.GetDecimal(1)));
@@ -198,7 +198,7 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
             ORDER BY r.ReciboCajaId DESC
             """;
         if(await q.ExecuteScalarAsync(ct) is string pending)
-            throw new ArgumentException($"Hay un recibo de esta factura pendiente en Zeus ({pending}). Confírmalo o concílialo antes de otro abono.");
+            throw new ArgumentException($"Hay un recibo de esta factura pendiente en el sistema contable ({pending}). Confírmalo o concílialo antes de otro abono.");
         var remaining=payment.Valor;var applications=new List<CashReceiptApplication>();
         foreach(var installment in installments)
         {
@@ -232,7 +232,7 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
         if(input.Tipo!="NORMAL"&&(input.RetencionClienteValor!=0||!string.IsNullOrWhiteSpace(input.CuentaRetencionCliente)))
             throw new ArgumentException("La retención practicada por el cliente solo corresponde a recibos normales.");
         if(input.Tipo=="NORMAL"&&(input.RetencionClienteValor>0)!=!string.IsNullOrWhiteSpace(input.CuentaRetencionCliente))
-            throw new ArgumentException("Indica el valor retenido y su cuenta de Zeus, o deja ambos campos vacíos.");
+            throw new ArgumentException("Indica el valor retenido y su cuenta contable, o deja ambos campos vacíos.");
         if(input.Tipo=="NORMAL"&&input.RetencionClienteValor>0&&
             (input.Total+input.RetencionClienteValor>1_000_000_000_000m||input.CuentaRetencionCliente!.Trim().Length>16||
              !input.CuentaRetencionCliente.Trim().StartsWith("13",StringComparison.Ordinal)||
@@ -255,7 +255,7 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
                 ||localApplications.Length>0&&historicalApplications.Length>0
                 ||input.DescuentoProntoPago>=applications.Sum(a=>a.Valor)
                 ||applications.Sum(a=>a.Valor)+input.InteresMora+input.IngresoRetencionMoto-input.DescuentoProntoPago!=input.Total)
-                throw new ArgumentException("Revisa las cuotas y valores. Las cuotas históricas de Zeus se cobran en un recibo separado.");
+                throw new ArgumentException("Revisa las cuotas y valores. Las cuotas históricas se cobran en un recibo separado.");
         }
         else if(applications.Length!=0)throw new ArgumentException("Solo un recaudo de cartera puede aplicar facturas.");
         if(input.Tipo!="CARTERA"&&input.InteresMora!=0)throw new ArgumentException("El interés de mora solo se cobra al recaudar cuotas.");
@@ -291,21 +291,21 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
         {
             if(!await r.ReadAsync(ct))throw new ArgumentException("Selecciona un cliente activo.");
             customer=r.GetString(0);identification=r.GetString(1);
-            if(r.GetString(2) is not("TERCERO" or "CLIENTE"))throw new ArgumentException("Espera a que el tercero del cliente esté confirmado en Zeus antes de recibir dinero.");
+            if(r.GetString(2) is not("TERCERO" or "CLIENTE"))throw new ArgumentException("Espera a que el tercero del cliente esté confirmado en contabilidad antes de recibir dinero.");
         }
         q.CommandText="SELECT Cuenta,Banco,MonedaZeus,Servidor,BaseDatos FROM cxp.EgresoCuentaSucursal WHERE EmpresaId=@E AND SucursalId=@B AND MedioPago=@Method";
         ZeusRepository.Add(q,"@Method",input.MedioPago);
         string cashAccount,bank,paymentCurrency,accountServer,accountDb;
         await using(var r=await q.ExecuteReaderAsync(ct))
         {
-            if(!await r.ReadAsync(ct))throw new ArgumentException("Configura caja/banco para esta sucursal y medio de pago en Integración Zeus.");
+            if(!await r.ReadAsync(ct))throw new ArgumentException("Configura caja/banco para esta sucursal y medio de pago en Integración contable.");
             cashAccount=r.GetString(0);bank=r.GetString(1);paymentCurrency=r.GetString(2);accountServer=r.GetString(3);accountDb=r.GetString(4);
         }
         q.CommandText="SELECT Configuracion FROM core.ZeusConfiguracion WHERE EmpresaId=@E";
-        var settings=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura Zeus para esta empresa."))!;
-        if(!settings.Habilitado)throw new ArgumentException("Habilita Zeus antes de contabilizar recibos.");
+        var settings=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura la integración contable para esta empresa."))!;
+        if(!settings.Habilitado)throw new ArgumentException("Habilita la integración contable antes de contabilizar recibos.");
         if(accountServer!=settings.ServidorEsperado||accountDb!=settings.BaseEsperada)
-            throw new ArgumentException("La cuenta de caja/banco pertenece a otro destino Zeus. Configúrala nuevamente.");
+            throw new ArgumentException("La cuenta de caja/banco pertenece a otro destino contable. Configúrala nuevamente.");
         if(!(settings.FuentesAutomaticas??[]).Any(x=>x.Movimiento=="RECIBO_CAJA"&&x.SucursalId==input.SucursalId))
             throw new ArgumentException("Configura la fuente RECIBO_CAJA de esta sucursal.");
         settings=ZeusRouting.Resolve(settings,input.SucursalId,"RECIBO_CAJA",branch);
@@ -385,7 +385,7 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
             var firstLocal=openInstallments.Where(x=>localApplications.Any(a=>a.FacturaVentaId==x.InvoiceId&&
                 (a.FacturaVentaCuotaId??0)==x.InstallmentId)).Min(x=>DateOnly.FromDateTime(x.DueDate));
             if(oldestHistorical is not null&&oldestHistorical<firstLocal)
-                throw new ArgumentException("El cliente tiene una cuota anterior en Zeus. Recaúdala primero.");
+                throw new ArgumentException("El cliente tiene una cuota anterior en el sistema contable. Recaúdala primero.");
         }
         foreach(var line in localApplications.OrderBy(x=>openInstallments.FirstOrDefault(d=>d.InvoiceId==x.FacturaVentaId&&d.InstallmentId==(x.FacturaVentaCuotaId??0))?.DueDate??DateTime.MinValue)
             .ThenBy(x=>x.FacturaVentaId).ThenBy(x=>x.FacturaVentaCuotaId))
@@ -394,7 +394,7 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
             ZeusRepository.Add(q,"@Installment",(object?)line.FacturaVentaCuotaId??DBNull.Value);
             q.CommandText="SELECT COUNT(*) FROM cxc.ReciboCajaAplicacion a JOIN cxc.ReciboCaja r ON r.EmpresaId=a.EmpresaId AND r.ReciboCajaId=a.ReciboCajaId WHERE a.EmpresaId=@E AND a.FacturaVentaId=@Invoice AND r.ReversionEstado IN('PENDIENTE','ENVIANDO','INCIERTO')";
             if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=0)
-                throw new ArgumentException("Hay una reversión de recaudo en curso para esta factura. Espera su confirmación en Zeus.");
+                throw new ArgumentException("Hay una reversión de recaudo en curso para esta factura. Espera su confirmación en el sistema contable.");
             q.CommandText="""
                 SELECT f.SaldoPendiente,f.ZeusEstado,f.Numero,f.Vencimiento,f.Snapshot,c.SaldoPendiente,c.FechaVencimiento,
                     f.ZeusDocumento,
@@ -408,24 +408,24 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
             await using(var reader=await q.ExecuteReaderAsync(ct))
             {
                 if(!await reader.ReadAsync(ct)||reader.GetDecimal(0)<line.Valor||reader.GetString(1)!="CONTABILIZADO")
-                    throw new ArgumentException("Una factura no pertenece al cliente, no tiene saldo suficiente o aún no fue confirmada en Zeus.");
+                    throw new ArgumentException("Una factura no pertenece al cliente, no tiene saldo suficiente o aún no fue confirmada en contabilidad.");
                 if(line.FacturaVentaCuotaId.HasValue&&(reader.IsDBNull(5)||reader.GetDecimal(5)<line.Valor))
                     throw new ArgumentException("La cuota no pertenece a esta factura o su saldo cambió.");
                 if(!line.FacturaVentaCuotaId.HasValue&&reader.GetInt32(8)!=0)
                     throw new ArgumentException("Selecciona una cuota concreta para aplicar el recaudo de esta factura.");
-                if(reader.IsDBNull(4))throw new ArgumentException("La factura no tiene comprobante Zeus verificable.");
+                if(reader.IsDBNull(4))throw new ArgumentException("La factura no tiene comprobante contable verificable.");
                 var original=JsonSerializer.Deserialize<ZeusSnapshot>(reader.GetString(4))!;
                 if(original.Configuracion.ServidorEsperado!=settings.ServidorEsperado||original.Configuracion.BaseEsperada!=settings.BaseEsperada)
-                    throw new ArgumentException("La factura pertenece a otro destino Zeus. Concíliala antes de recaudar.");
+                    throw new ArgumentException("La factura pertenece a otro destino contable. Concíliala antes de recaudar.");
                 var dueDate=line.FacturaVentaCuotaId.HasValue?reader.GetDateTime(6):reader.GetDateTime(3);
                 var account=original.ClienteDocumento?.CuentaCliente??throw new ArgumentException("La factura no tiene cuenta de cartera de cliente.");
                 var invoiceNumber=reader.GetString(2);
                 if(original.ClienteDocumento?.FacturaUsaConsecutivoZeus==true)
                 {
-                    if(reader.IsDBNull(7))throw new ArgumentException("La factura aún no tiene consecutivo confirmado en Zeus.");
+                    if(reader.IsDBNull(7))throw new ArgumentException("La factura aún no tiene consecutivo confirmado en contabilidad.");
                     var document=reader.GetString(7).Trim();
                     if(document.Length!=10||!document.StartsWith(original.Configuracion.Serie,StringComparison.Ordinal)||!document[2..].All(char.IsDigit))
-                        throw new ArgumentException("El consecutivo de Zeus de la factura no coincide con su serie. Concíliala antes de recaudar.");
+                        throw new ArgumentException("El consecutivo contable de la factura no coincide con su serie. Concíliala antes de recaudar.");
                     invoiceNumber=original.ClienteDocumento.CarteraConsecutivoCompleto?document:document[2..];
                 }
                 invoiceApplications.Add(new(line.FacturaVentaId,account,original.Configuracion.TipoFactura,invoiceNumber,original.Configuracion.UnidadNegocio,
@@ -455,14 +455,14 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
             foreach(var line in historicalApplications)
             {
                 var match=available.SingleOrDefault(x=>x.Clave==line.ObligacionZeus)
-                    ??throw new ArgumentException("La cuota histórica ya no está abierta en Zeus. Actualiza la cartera.");
-                if(match.Saldo<line.Valor)throw new ArgumentException("El abono supera el saldo histórico de Zeus.");
+                    ??throw new ArgumentException("La cuota histórica ya no está abierta en el sistema contable. Actualiza la cartera.");
+                if(match.Saldo<line.Valor)throw new ArgumentException("El abono supera el saldo del histórico contable.");
                 var key=match.Clave;
                 if(DateOnly.TryParse(match.FechaFactura.Replace('/','-'),out var invoiceDate)&&invoiceDate>input.FechaContable)
                     throw new ArgumentException("El recibo no puede anteceder la factura histórica.");
-                if(key.Unidad.Length!=0)throw new ArgumentException("Esta cuota usa unidad adicional de Zeus y aún no puede identificarse en el recibo.");
+                if(key.Unidad.Length!=0)throw new ArgumentException("Esta cuota usa unidad adicional del sistema contable y aún no puede identificarse en el recibo.");
                 if(historicalCode is not null&&historicalCode!=key.ClienteProveedor)
-                    throw new ArgumentException("Las cuotas del recibo deben pertenecer al mismo código de cliente Zeus.");
+                    throw new ArgumentException("Las cuotas del recibo deben pertenecer al mismo código de cliente en el sistema contable.");
                 historicalCode=key.ClienteProveedor;
                 if(!DateTime.TryParseExact(key.Vencimiento,new[]{"yyyy/MM/dd","yyyy-MM-dd"},
                     System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.None,out var due))
@@ -477,7 +477,7 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
                 var group=(due.Clave.Cuenta,due.Clave.Tipo,due.Clave.Numero,due.Clave.Bu);
                 var prior=collectionOrder==CustomerPaymentPolicy.OldestAcrossInvoices?globalBlocked:blocked.Contains(group);
                 var paid=selected.TryGetValue(due.Clave,out var amount)&&amount==due.Saldo;
-                if(prior&&selected.ContainsKey(due.Clave))throw new ArgumentException("Paga primero las cuotas anteriores de Zeus.");
+                if(prior&&selected.ContainsKey(due.Clave))throw new ArgumentException("Paga primero las cuotas anteriores del histórico contable.");
                 if(!paid){if(collectionOrder==CustomerPaymentPolicy.OldestAcrossInvoices)globalBlocked=true;else blocked.Add(group);}
             }
         }

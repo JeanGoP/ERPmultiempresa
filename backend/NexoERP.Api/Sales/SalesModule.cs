@@ -32,13 +32,13 @@ public static class SalesModule
         {
             try{return Results.Ok(await portfolio.SyncCustomersAsync(empresaId,cursor,Convert.ToInt64(http.Items["UsuarioId"]),ct));}
             catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
-            catch(SqlException){return Results.Json(new{error="No se pudo consultar el maestro de clientes de Zeus."},statusCode:502);}
+            catch(SqlException){return Results.Json(new{error="No se pudo consultar el maestro contable de clientes."},statusCode:502);}
         }).RequireErpPermission("MAESTROS.CLIENTE.ADMINISTRAR");
         group.MapPost("/master-data/clients",async(long empresaId,CustomerInput input,HttpContext http,CustomerRepository customers,ZeusRepository settings,ZeusTransport zeus,CancellationToken ct)=>
         {
             try
             {
-                var config=await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus para esta empresa antes de crear clientes.");
+                var config=await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable para esta empresa antes de crear clientes.");
                 var city=await zeus.FindCityAsync(empresaId,config.Configuracion,input.CiudadCodigo,ct);
                 input=input with{CiudadCodigo=city.CiudadCodigo,Ciudad=city.Ciudad,DepartamentoCodigo=city.DepartamentoCodigo,
                     Departamento=city.Departamento,PaisCodigo=city.PaisCodigo,Pais=city.Pais};
@@ -51,7 +51,7 @@ public static class SalesModule
         {
             try
             {
-                var config=await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus para esta empresa antes de editar clientes.");
+                var config=await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable para esta empresa antes de editar clientes.");
                 var city=await zeus.FindCityAsync(empresaId,config.Configuracion,input.CiudadCodigo,ct);
                 input=input with{CiudadCodigo=city.CiudadCodigo,Ciudad=city.Ciudad,DepartamentoCodigo=city.DepartamentoCodigo,
                     Departamento=city.Departamento,PaisCodigo=city.PaisCodigo,Pais=city.Pais};
@@ -68,13 +68,13 @@ public static class SalesModule
         group.MapGet("/zeus/client-catalogs",async(long empresaId,ZeusRepository settings,ZeusTransport zeus,CancellationToken ct)=>
         {
             var config=await settings.SettingsAsync(empresaId,ct);
-            return config is null?Results.BadRequest(new{error="Configura Zeus para esta empresa."}):Results.Ok(await zeus.CustomerCatalogsAsync(empresaId,config.Configuracion,ct));
+            return config is null?Results.BadRequest(new{error="Configura la integración contable para esta empresa."}):Results.Ok(await zeus.CustomerCatalogsAsync(empresaId,config.Configuracion,ct));
         }).RequireErpPermission("MAESTROS.CLIENTE.ADMINISTRAR");
         group.MapGet("/zeus/cities",async(long empresaId,string q,ZeusRepository settings,ZeusTransport zeus,CancellationToken ct)=>
         {
             try
             {
-                var config=await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus para consultar ciudades.");
+                var config=await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable para consultar ciudades.");
                 return Results.Ok(await zeus.SearchCitiesAsync(empresaId,config.Configuracion,q,ct));
             }
             catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
@@ -88,28 +88,28 @@ public static class SalesModule
         {
             try{return Results.Ok(new{items=await portfolio.ListAsync(empresaId,clienteId,false,ct)});}
             catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
-            catch(SqlException){return Results.Json(new{error="No se pudo consultar la cartera histórica de Zeus."},statusCode:502);}
+            catch(SqlException){return Results.Json(new{error="No se pudo consultar la cartera histórica."},statusCode:502);}
         }).RequireErpPermission("TESORERIA.RECIBO.CONTABILIZAR");
         group.MapGet("/cash-receipts/zeus-clients",async(long empresaId,string q,ZeusHistoricalPortfolio portfolio,CancellationToken ct)=>
         {
             try{return Results.Ok(new{items=await portfolio.SearchPartiesAsync(empresaId,q,false,ct)});}
             catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
-            catch(SqlException){return Results.Json(new{error="No se pudo buscar clientes en Zeus."},statusCode:502);}
+            catch(SqlException){return Results.Json(new{error="No se pudo buscar clientes en el sistema contable."},statusCode:502);}
         }).RequireErpPermission("TESORERIA.RECIBO.CONTABILIZAR");
         group.MapPost("/cash-receipts/zeus-clients/link",async(long empresaId,ZeusLinkPartyInput input,HttpContext http,ZeusHistoricalPortfolio portfolio,CancellationToken ct)=>
         {
             try{return Results.Ok(new{id=await portfolio.LinkPartyAsync(empresaId,input.Identificacion,false,Convert.ToInt64(http.Items["UsuarioId"]),ct)});}
             catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
-            catch(SqlException){return Results.Json(new{error="No se pudo vincular el cliente de Zeus."},statusCode:502);}
+            catch(SqlException){return Results.Json(new{error="No se pudo vincular el cliente del sistema contable."},statusCode:502);}
         }).RequireErpPermission("TESORERIA.RECIBO.CONTABILIZAR");
         group.MapGet("/cash-receipts/accounts",async(long empresaId,ZeusRepository settings,ZeusTransport zeus,CancellationToken ct)=>
         {
-            var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus para esta empresa.")).Configuracion;
+            var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable para esta empresa.")).Configuracion;
             return Results.Ok(await zeus.AdvanceAccountsAsync(empresaId,config,ct));
         }).RequireErpPermission("TESORERIA.RECIBO.CONTABILIZAR");
         group.MapGet("/cash-receipts/withholding-accounts",async(long empresaId,ZeusRepository settings,ZeusTransport zeus,CancellationToken ct)=>
         {
-            var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus para esta empresa.")).Configuracion;
+            var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable para esta empresa.")).Configuracion;
             return Results.Ok(await zeus.CustomerWithholdingAccountsAsync(empresaId,config,ct));
         }).RequireErpPermission("TESORERIA.RECIBO.CONTABILIZAR");
         group.MapPost("/cash-receipts",async(long empresaId,CashReceiptInput input,HttpContext http,CustomerCashRepository receipts,ZeusRepository settings,ZeusTransport zeus,CancellationToken ct)=>
@@ -118,12 +118,12 @@ public static class SalesModule
             {
                 if(input.Tipo=="NORMAL")
                 {
-                    var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus.")).Configuracion;
+                    var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable.")).Configuracion;
                     if(!(await zeus.AdvanceAccountsAsync(empresaId,config,ct)).Any(a=>a.Codigo==input.CuentaContrapartida))
-                        throw new ArgumentException("Selecciona una cuenta de detalle habilitada de Zeus para el recibo normal.");
+                        throw new ArgumentException("Selecciona una cuenta de detalle habilitada del sistema contable para el recibo normal.");
                     if(input.RetencionClienteValor>0&&!(await zeus.CustomerWithholdingAccountsAsync(empresaId,config,ct))
                         .Any(a=>a.Codigo==input.CuentaRetencionCliente?.Trim()))
-                        throw new ArgumentException("Selecciona una cuenta de retención de clase 13 habilitada en Zeus.");
+                        throw new ArgumentException("Selecciona una cuenta de retención de clase 13 habilitada en el catálogo contable.");
                 }
                 return Results.Ok(await receipts.PostAsync(empresaId,input,Convert.ToInt64(http.Items["UsuarioId"]),ct));
             }
@@ -177,30 +177,30 @@ public static class SalesModule
         {
             try
             {
-                var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus para esta empresa.")).Configuracion;
+                var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable para esta empresa.")).Configuracion;
                 return Results.Ok(await zeus.AccountingDimensionsAsync(empresaId,config,ct));
             }
             catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
             catch(Exception e) when(e is not OperationCanceledException)
             {
                 logger.LogError(e,"Falló la consulta de dimensiones contables Zeus para la empresa {EmpresaId}; correlación {CorrelationId}.",empresaId,http.TraceIdentifier);
-                return Results.Problem(detail:$"Zeus no pudo entregar los centros de costo. Reporta el código {http.TraceIdentifier} a soporte.",statusCode:503);
+                return Results.Problem(detail:$"No se pudieron consultar los centros de costo. Reporta el código {http.TraceIdentifier} a soporte.",statusCode:503);
             }
         }).RequireErpPermission("VENTAS.FACTURA.CONTABILIZAR");
         group.MapGet("/master-data/sales-concepts",async(long empresaId,SalesConceptRepository concepts,CancellationToken ct)=>
             Results.Ok(await concepts.ListAsync(empresaId,ct))).RequireErpPermission("MAESTROS.CONCEPTO_VENTA.ADMINISTRAR","VENTAS.FACTURA.CONTABILIZAR");
         group.MapGet("/master-data/sales-concepts/accounts",async(long empresaId,ZeusRepository settings,ZeusTransport zeus,CancellationToken ct)=>
         {
-            var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus para esta empresa.")).Configuracion;
+            var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable para esta empresa.")).Configuracion;
             return Results.Ok((await zeus.ChartAsync(empresaId,config,ct)).Where(a=>a.Codigo.StartsWith("4",StringComparison.Ordinal)).ToArray());
         }).RequireErpPermission("MAESTROS.CONCEPTO_VENTA.ADMINISTRAR");
         group.MapPost("/master-data/sales-concepts",async(long empresaId,SalesConceptInput input,HttpContext http,SalesConceptRepository concepts,ZeusRepository settings,ZeusTransport zeus,CancellationToken ct)=>
         {
             try
             {
-                var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus.")).Configuracion;
+                var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable.")).Configuracion;
                 if(!(await zeus.ChartAsync(empresaId,config,ct)).Any(a=>a.Codigo==input.CuentaIngresoZeus&&a.Codigo.StartsWith("4",StringComparison.Ordinal)))
-                    throw new ArgumentException("Selecciona una cuenta de ingreso clase 4, de detalle y habilitada en Zeus.");
+                    throw new ArgumentException("Selecciona una cuenta de ingreso clase 4, de detalle y habilitada en el catálogo contable.");
                 return Results.Ok(await concepts.SaveAsync(empresaId,null,input,Convert.ToInt64(http.Items["UsuarioId"]),config,ct));
             }
             catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
@@ -210,9 +210,9 @@ public static class SalesModule
         {
             try
             {
-                var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus.")).Configuracion;
+                var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable.")).Configuracion;
                 if(!(await zeus.ChartAsync(empresaId,config,ct)).Any(a=>a.Codigo==input.CuentaIngresoZeus&&a.Codigo.StartsWith("4",StringComparison.Ordinal)))
-                    throw new ArgumentException("Selecciona una cuenta de ingreso clase 4, de detalle y habilitada en Zeus.");
+                    throw new ArgumentException("Selecciona una cuenta de ingreso clase 4, de detalle y habilitada en el catálogo contable.");
                 return Results.Ok(await concepts.SaveAsync(empresaId,id,input,Convert.ToInt64(http.Items["UsuarioId"]),config,ct));
             }
             catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
@@ -268,7 +268,7 @@ public static class SalesModule
         {
             try
             {
-                var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus.")).Configuracion;
+                var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable.")).Configuracion;
                 return Results.Ok(await sales.MissingCostCentersAsync(empresaId,id,config,ct));
             }
             catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
@@ -277,7 +277,7 @@ public static class SalesModule
         {
             try
             {
-                var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus.")).Configuracion;
+                var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable.")).Configuracion;
                 return Results.Ok(new{movimientosCorregidos=await sales.CorrectCostCentersAsync(empresaId,id,input.CentroCosto,Convert.ToInt64(http.Items["UsuarioId"]),config,ct)});
             }
             catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
@@ -306,7 +306,7 @@ public static class SalesModule
         }).RequireErpPermission("VENTAS.FACTURA.CONTABILIZAR").RequireErpPermission("TESORERIA.RECIBO.CONTABILIZAR");
         group.MapGet("/sales-invoices/refinancing-options",async(long empresaId,ZeusRepository settings,ZeusTransport zeus,CancellationToken ct)=>
         {
-            var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura Zeus para esta empresa.")).Configuracion;
+            var config=(await settings.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable para esta empresa.")).Configuracion;
             var dimensions=await zeus.AccountingDimensionsAsync(empresaId,config,ct);
             return Results.Ok(new{cuentas=(await zeus.ChartAsync(empresaId,config,ct)).Where(x=>x.Codigo.StartsWith("4",StringComparison.Ordinal)).ToArray(),centrosCosto=dimensions.CentrosCosto,cuentasRequierenCentroCosto=dimensions.CuentasRequierenCentroCosto});
         }).RequireErpPermission("VENTAS.FACTURA.CONTABILIZAR");

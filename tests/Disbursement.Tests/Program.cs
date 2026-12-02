@@ -230,7 +230,7 @@ try
     Check((await historic.SearchPartiesAsync(1,"123",false,default)).Single().Identificacion=="123","Encuentra cliente histórico en Zeus");
     Check(await historic.LinkPartyAsync(1,"123",false,1,default)==1,"Vincula cliente histórico sin duplicar tercero");
     var customerOpen=(await historic.ListAsync(1,1,false,default)).Single(x=>x.Clave.Numero=="C1");
-    var cash=new CustomerCashRepository(factory,historic);
+    var cash=new CustomerCashRepository(factory,historic,transport);
     var receipt=new CashReceiptInput(Guid.NewGuid(),1,1,new(2026,9,23),"CARTERA","TRANSFERENCIA","RC-REF","Abono histórico",100,null,
         [new(0,100,null,customerOpen.Clave)]);
     var savedReceipt=JsonSerializer.SerializeToElement(await cash.PostAsync(1,receipt,1,default));

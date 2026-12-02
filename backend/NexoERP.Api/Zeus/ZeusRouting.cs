@@ -36,8 +36,8 @@ public static class ZeusRouting
         var route=rules.FirstOrDefault(r=>r.SucursalId==branch||r.SucursalId is null&&string.Equals(r.Sucursal.Trim(),branchName?.Trim(),StringComparison.OrdinalIgnoreCase));
         if(route is null)
             throw new ArgumentException(movement==TransferMovement
-                ? "Configura una fuente de Traslado entre bodegas para la sucursal de origen en Integración Zeus → Fuentes por sucursal."
-                : "La sucursal no tiene fuente para este movimiento. Configúrala en Integración Zeus → Fuentes automáticas.");
+                ? "Configura una fuente de Traslado entre bodegas para la sucursal de origen en Integración contable → Fuentes por sucursal."
+                : "La sucursal no tiene fuente para este movimiento. Configúrala en Integración contable → Fuentes automáticas.");
         return settings with{Fuente=route.Fuente,Serie=route.Serie,SucursalOperacion=route.Sucursal,UnidadNegocio=route.UnidadNegocio??settings.UnidadNegocio,TipoFactura=route.TipoFactura??settings.TipoFactura};
     }
 }

@@ -12,10 +12,10 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
     {
         // La clave depende de EmpresaId, no de un alias suministrado por el navegador.
         var secret=resolved??await ConnectionAsync(company,ct);
-        if(string.IsNullOrWhiteSpace(secret)) throw new ArgumentException("Falta la conexión privada de Zeus para esta empresa.");
+        if(string.IsNullOrWhiteSpace(secret)) throw new ArgumentException("Configura la conexión contable privada de esta empresa.");
         SqlConnectionStringBuilder builder;
         try {builder=new SqlConnectionStringBuilder(secret);}
-        catch(ArgumentException){throw new ArgumentException("La conexión privada de Zeus tiene un formato inválido. Revisar con soporte.");}
+        catch(ArgumentException){throw new ArgumentException("Pide a soporte que revise el formato de la conexión contable.");}
         if(!string.Equals(builder.DataSource,settings.ServidorEsperado,StringComparison.OrdinalIgnoreCase)
            || !string.Equals(builder.InitialCatalog,settings.BaseEsperada,StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("La conexión privada no coincide con el destino configurado para esta empresa.");
@@ -72,11 +72,11 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
             while(await r.ReadAsync(ct))
                 if(!expected.Remove((r.GetString(0),r.GetInt32(1)),out var amount) || amount!=Convert.ToDecimal(r.GetValue(2)))
                     throw new InvalidOperationException("Los movimientos encontrados no coinciden con las cuentas e importes aprobados.");
-        if(expected.Count!=0) throw new InvalidOperationException("Faltan movimientos contables en Zeus.");
+        if(expected.Count!=0) throw new InvalidOperationException("El comprobante tiene movimientos contables pendientes de confirmar.");
         if(s.ClienteDocumento is { Tipo:"FACTURA",FacturaUsaConsecutivoZeus:true })
         {
             if(number.Length!=10||!number.StartsWith(s.Configuracion.Serie,StringComparison.Ordinal))
-                throw new InvalidOperationException("El comprobante Zeus no coincide con la serie reservada de la factura.");
+                throw new InvalidOperationException("El comprobante contable no coincide con la serie reservada de la factura.");
             foreach(var installment in s.Movimientos.Where(m=>m.Regla.Concepto=="CLIENTE"))
             {
                 await using var line=c.CreateCommand();line.Transaction=tx;
@@ -86,7 +86,7 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
                 line.Parameters.Add("@Due",SqlDbType.Date).Value=(installment.VencimientoCartera??s.Origen.Vencimiento).Date;
                 var value=await line.ExecuteScalarAsync(ct);
                 if(value is null or DBNull||Convert.ToDecimal(value)!=installment.Valor)
-                    throw new InvalidOperationException("Zeus no confirmó una cuota de cartera con el número y vencimiento del comprobante.");
+                    throw new InvalidOperationException("El sistema contable no confirmó una cuota de cartera con el número y vencimiento del comprobante.");
             }
         }
         if(s.Egreso is not null)await VerifyPaymentLines(c,tx,s,number,ct);
@@ -113,7 +113,7 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
                 if(!due.Remove(keyLine,out var expectedLine)||expectedLine.Amount!=Convert.ToDecimal(lr.GetValue(3))||expectedLine.Count!=lr.GetInt64(4))
                     throw new InvalidOperationException("La nota de cartera no confirmó la factura, vencimientos y valores esperados.");
             }
-            if(due.Count!=0)throw new InvalidOperationException("Faltan cuotas de la nota de cartera en Zeus.");
+            if(due.Count!=0)throw new InvalidOperationException("Faltan cuotas de la nota de cartera en el sistema contable.");
         }
         if(s.ClienteDocumento is { Tipo:"RECIBO" or "REVERSO_RECIBO" } receipt)
             foreach(var invoice in receipt.Facturas??[])
@@ -125,7 +125,7 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
                 line.Parameters.AddWithValue("@Ref",invoice.Referencia);
                 var value=await line.ExecuteScalarAsync(ct);
                 if(value is null or DBNull||Convert.ToDecimal(value)!=(receipt.Tipo=="REVERSO_RECIBO"?invoice.Valor:-invoice.Valor))
-                    throw new InvalidOperationException($"Zeus no confirmó el recaudo de la factura {invoice.Numero}.");
+                    throw new InvalidOperationException($"El sistema contable no confirmó el recaudo de la factura {invoice.Numero}.");
             }
         return number;
     }
@@ -156,9 +156,9 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
         {
             var key = (reader.GetString(0),reader.GetString(1),reader.GetString(2),reader.GetInt32(3));
             if (!expected.Remove(key,out var amount) || amount != Convert.ToDecimal(reader.GetValue(4)) || reader.GetInt32(5) != 0)
-                throw new InvalidOperationException("Zeus no confirmó las cuentas, centros de costo y valores del traslado sin cartera ni terceros.");
+                throw new InvalidOperationException("El sistema contable no confirmó las cuentas, centros de costo y valores del traslado sin cartera ni terceros.");
         }
-        if (expected.Count != 0) throw new InvalidOperationException("Faltan movimientos del traslado en Zeus.");
+        if (expected.Count != 0) throw new InvalidOperationException("Faltan movimientos del traslado en el sistema contable.");
     }
 
     private static async Task<IReadOnlyDictionary<string,string>> TransferAccountIndicatorsAsync(SqlConnection connection,SqlTransaction transaction,ZeusSnapshot snapshot,CancellationToken ct)
@@ -187,19 +187,19 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
         var indicators = new Dictionary<string,string>(StringComparer.Ordinal);
         await using var reader = await query.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct) || reader.GetInt32(0) != 1)
-            throw new ArgumentException("La fuente del traslado no está habilitada en Zeus.");
+            throw new ArgumentException("La fuente del traslado no está habilitada en el catálogo contable.");
         await reader.NextResultAsync(ct);
         while (await reader.ReadAsync(ct))
         {
             var account = reader.GetString(0);
             if (reader.GetInt32(3) != 1)
-                throw new ArgumentException($"La cuenta de inventario {account} no está habilitada para el comprobante de traslado en Zeus.");
+                throw new ArgumentException($"La cuenta de inventario {account} no está habilitada para el comprobante de traslado en el sistema contable.");
             if (reader.GetInt32(4) != 1)
             {
                 var center = reader.GetString(1);
                 throw new ArgumentException(center.Length == 0
                     ? $"Configura el centro de costo de la bodega que usa la cuenta {account}."
-                    : $"El centro de costo {center} de la cuenta {account} no está habilitado en Zeus.");
+                    : $"El centro de costo {center} de la cuenta {account} no está habilitado en el catálogo contable.");
             }
             indicators[account] = Convert.ToInt32(reader.GetValue(2)) == 4 ? "4" : "1";
         }
@@ -210,13 +210,13 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
     {
         await using var c=await OpenAsync(company,s.Configuracion,ct);
         var number=await VerifyAsync(c,null,s,key,ct);
-        return number is null ? new("INCIERTO",Error:"No se encontró el comprobante. Esto no autoriza un reenvío; revisar en Zeus.") : new("CONTABILIZADO",s.Configuracion.Fuente,number);
+        return number is null ? new("INCIERTO",Error:"Concilia el comprobante en el sistema contable antes de reenviar. Aún falta confirmar el resultado.") : new("CONTABILIZADO",s.Configuracion.Fuente,number);
     }
     public async Task<ZeusResult> SendAsync(long company,ZeusSnapshot s,Guid key,CancellationToken ct)
     {
         SqlConnection? c=null;SqlTransaction? tx=null;bool commitStarted=false;
         string? diagnosticConnection=null;
-        var stage="conexión con Zeus";
+        var stage="conexión con el sistema contable";
         try
         {
             ZeusJournal.ValidateTransfer(s);
@@ -230,7 +230,7 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
                 SET XACT_ABORT ON;
                 DECLARE @L int;
                 EXEC @L=sys.sp_getapplock @Resource='NexoERP.Zeus.Contabilizar',@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=15000;
-                IF @L<0 THROW 51710,'No fue posible bloquear el envio a Zeus.',1;
+                IF @L<0 THROW 51710,'No se pudo reservar el envío del comprobante.',1;
                 """;
             await q.ExecuteNonQueryAsync(ct);
             stage="comprobación de envío previo";
@@ -259,16 +259,16 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
                    ||s.Movimientos.Where(m=>m.Regla.Concepto=="CLIENTE").Any(m=>m.VencimientoCartera is null)
                    ||string.IsNullOrWhiteSpace(portfolioNote.NumeroFactura))
                     throw new ArgumentException("La nota de cartera no está balanceada o carece de referencias de factura.");
-                if(!await CustomerThirdExists(c,tx,s.Proveedor.CodigoTercero,ct))throw new ArgumentException("El tercero del cliente no existe en Zeus.");
+                if(!await CustomerThirdExists(c,tx,s.Proveedor.CodigoTercero,ct))throw new ArgumentException("El tercero del cliente no existe en el sistema contable.");
                 q.Parameters.Clear();q.CommandText="SELECT COUNT(*) FROM dbo.FUENTES WHERE IDFUENTE=@F AND Deshabilitado=0";
                 q.Parameters.AddWithValue("@F",s.Configuracion.Fuente);
-                if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("La fuente de la nota no está habilitada en Zeus.");
+                if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("La fuente de la nota no está habilitada en el catálogo contable.");
             }
             else if(s.ClienteDocumento is { } customerDocument)
             {
                 stage="validación del cliente y recibo/factura";
                 if(s.Movimientos.Sum(m=>m.Valor)!=0)throw new ArgumentException("El comprobante de cliente no está balanceado.");
-                if(!await CustomerThirdExists(c,tx,s.Proveedor.CodigoTercero,ct))throw new ArgumentException("El tercero del cliente no existe en Zeus.");
+                if(!await CustomerThirdExists(c,tx,s.Proveedor.CodigoTercero,ct))throw new ArgumentException("El tercero del cliente no existe en el sistema contable.");
                 foreach(var invoice in customerDocument.Tipo=="RECIBO"
                     ?customerDocument.Facturas?.Where(x=>x.FacturaVentaId==0)??[]
                     :[])
@@ -292,25 +292,25 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
                     q.Parameters.AddWithValue("@Ref",invoice.Referencia);
                     var balance=await q.ExecuteScalarAsync(ct);
                     if(balance is null or DBNull||Convert.ToDecimal(balance)<invoice.Valor)
-                        throw new ArgumentException($"El saldo de la cuota {invoice.Numero} cambió en Zeus. Actualiza antes de cobrar.");
+                        throw new ArgumentException($"El saldo de la cuota {invoice.Numero} cambió en el sistema contable. Actualiza antes de cobrar.");
                 }
                 if(customerDocument.Tipo=="FACTURA")
                 {
                     q.Parameters.Clear();q.CommandText="SELECT COUNT(*) FROM dbo.CLIENTES WHERE IDCLIENTE=@Id AND IDTERCERO=@Id AND ISNULL(Deshabilitado,0)=0";
                     q.Parameters.AddWithValue("@Id",s.Proveedor.CodigoTercero);
-                    if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("Crea el cliente en Zeus antes de emitir su primera factura.");
+                    if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("Crea el cliente en el sistema contable antes de emitir su primera factura.");
                 }
                 else if(customerDocument.Tipo is "RECIBO" or "REVERSO_RECIBO")
                 {
                     var cash=(await CashAccounts(c,tx,ct)).SingleOrDefault(a=>a.Codigo==customerDocument.CuentaCaja)
-                        ??throw new ArgumentException("La cuenta de caja/banco del recibo no está habilitada en Zeus.");
-                    if(cash.Banco!=customerDocument.Banco)throw new ArgumentException("El banco de la cuenta cambió en Zeus.");
+                        ??throw new ArgumentException("La cuenta de caja/banco del recibo no está habilitada en el catálogo contable.");
+                    if(cash.Banco!=customerDocument.Banco)throw new ArgumentException("El banco de la cuenta cambió en el sistema contable.");
                     s=s with{ClienteDocumento=customerDocument with{IndicadorCaja=cash.Indicador,CuentaBancaria=cash.CuentaBancaria}};
                 }
                 else throw new ArgumentException("Tipo de documento de cliente no válido.");
                 q.Parameters.Clear();q.CommandText="SELECT COUNT(*) FROM dbo.FUENTES WHERE IDFUENTE=@F AND Deshabilitado=0";
                 q.Parameters.AddWithValue("@F",s.Configuracion.Fuente);
-                if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("La fuente del documento no está habilitada en Zeus.");
+                if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("La fuente del documento no está habilitada en el catálogo contable.");
             }
             else if(s.Proveedor.CodigoProveedor==s.Proveedor.CodigoTercero)
             {
@@ -319,7 +319,7 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
                 try { master=await SupplierExists(c,tx,s.Proveedor.CodigoProveedor,ct); }
                 catch(ArgumentException error) { throw new InvalidOperationException(SafeSupplierDiagnostic(error.Message,diagnosticConnection)); }
                 if(!master.Third||!master.Supplier)
-                    throw new InvalidOperationException("El tercero o proveedor no existe en Zeus. Envía el proveedor desde el maestro y vuelve a preparar la entrada.");
+                    throw new InvalidOperationException("El tercero o proveedor no existe en el sistema contable. Sincroniza el proveedor desde su maestro y vuelve a preparar la entrada.");
             }
             stage="validación de cuentas contables";
             q.CommandText="""
@@ -336,7 +336,7 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
                        OR (a.Proveedor=0 AND a.Cliente=0 AND a.Caja=0 AND m.INDCPICTA IN(2,3,6))
                        OR (a.Retencion=1 AND (ISNULL(m.IndValorRetenido,0)<>0 OR @PurchaseReversal=0
                            AND (m.PORCEIMPUESTO IS NULL OR m.PORCEIMPUESTO<>a.Tarifa))))
-                    THROW 51711,'Cuenta no habilitada, incompatible o tarifa de retencion distinta a PORCEIMPUESTO en Zeus. Revisa y guarda las cuentas de la empresa.',1;
+                    THROW 51711,'Cuenta no habilitada, incompatible o con una tarifa de retención diferente de PORCEIMPUESTO en el catálogo contable. Revisa y guarda las cuentas de la empresa.',1;
                 """;
             // Zeus puede conservar compatibilidad 100: XML evita depender de OPENJSON (130+).
             q.Parameters.Add("@Accounts",SqlDbType.Xml).Value=new XElement("Cuentas",s.Movimientos
@@ -350,7 +350,7 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
             string? invoiceDocument=null;
             if(s.ClienteDocumento is { Tipo:"FACTURA",FacturaUsaConsecutivoZeus:true })
             {
-                stage="reserva del consecutivo de la factura en Zeus";
+                stage="reserva del consecutivo de la factura en el sistema contable";
                 q.Parameters.Clear();q.CommandText="dbo.spConsecutivo";q.CommandType=CommandType.StoredProcedure;
                 q.Parameters.Add("@XANOTRA",SqlDbType.VarChar,6).Value="*";
                 q.Parameters.Add("@XIDFUENTE",SqlDbType.Char,2).Value=s.Configuracion.Fuente;
@@ -361,7 +361,7 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
                 await q.ExecuteNonQueryAsync(ct);
                 var sequence=Convert.ToDecimal(consecutive.Value);
                 if(Convert.ToInt32(code.Value)!=0||sequence<1||sequence>99999999||sequence!=decimal.Truncate(sequence))
-                    throw new InvalidOperationException("Zeus no reservó un consecutivo válido para la factura.");
+                    throw new InvalidOperationException("El sistema contable no reservó un consecutivo válido para la factura.");
                 invoiceDocument=s.Configuracion.Serie+sequence.ToString("00000000",System.Globalization.CultureInfo.InvariantCulture);
                 q.Parameters.Clear();q.CommandType=CommandType.Text;
                 stage="dbo.spWSG_Contabilidad";
@@ -373,10 +373,10 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
             // Consumir todos los resultados: el adaptador original devuelve un SELECT antes de terminar.
             await using(var r=await q.ExecuteReaderAsync(ct))
                 do { while(await r.ReadAsync(ct)) { } } while(await r.NextResultAsync(ct));
-            if(Convert.ToInt32(returned.Value)!=0) throw new InvalidOperationException($"Zeus devolvió el código de retorno {Convert.ToInt32(returned.Value)}; no se confirmó el comprobante.");
+            if(Convert.ToInt32(returned.Value)!=0) throw new InvalidOperationException($"El comprobante quedó sin confirmar. Código contable {Convert.ToInt32(returned.Value)}.");
             stage="verificación del comprobante y movimientos creados";
             var number=await VerifyAsync(c,tx,s,key,ct)
-                ?? throw new InvalidOperationException("Zeus no creó el comprobante esperado. Se revierte la transacción.");
+                ?? throw new InvalidOperationException("Se revirtió la transacción porque el sistema contable no creó el comprobante esperado.");
             // Zeus aplica su cartera al procesar los movimientos por factura. Confirmamos
             // el comprobante y sus líneas, sin depender de sus acumulados por período.
             stage="confirmación de la transacción";commitStarted=true;await tx.CommitAsync(ct);
@@ -402,7 +402,7 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
             else detail=error is OperationCanceledException?"La operación se interrumpió o excedió su tiempo máximo.":error.Message;
             var message=SafeSupplierDiagnostic($"Etapa: {stage}. {detail}",diagnosticConnection);
             return new(uncertain?"INCIERTO":"RECHAZADO",Error:message+(uncertain?
-                " No se pudo confirmar el resultado; concilia en Zeus antes de cualquier reenvío.":
+                " Concilia el comprobante en el sistema contable antes de reenviar. Aún falta confirmar el resultado.":
                 tx is null?" No se inició una transacción contable.":" Se revirtió la transacción; no se confirmó la contabilización."));
         }
         finally { if(tx is not null) await tx.DisposeAsync();if(c is not null) await c.DisposeAsync(); }

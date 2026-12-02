@@ -44,7 +44,7 @@ const {chromium}=require('playwright');
     assert.equal(await page.locator('#cashReportRows tr').count(),11);
     await page.click('#cashReportExcel');await page.waitForFunction(()=>window.savedModel);
     assert.equal(await page.evaluate(()=>savedModel.rows.filter(row=>row[1]==='MOVIMIENTO').length),61);
-    assert.match(await page.evaluate(()=>saved.name),/caja-zeus/);
+    assert.match(await page.evaluate(()=>saved.name),/reporte-caja/);
     assert.equal(await page.evaluate(()=>calls.at(-1).includes('exportar=true')&&calls.at(-1).includes('cuenta=110505001')),true);
     await page.evaluate(()=>{
       const create=document.createElement.bind(document);

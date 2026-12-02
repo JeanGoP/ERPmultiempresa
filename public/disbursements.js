@@ -1,4 +1,4 @@
-/* Egresos definitivos: aplicación ERP única y seguimiento Zeus independiente. */
+/* Egresos definitivos con seguimiento contable. */
 (() => {
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const dialog=document.createElement('dialog');dialog.id='disbursementDialog';dialog.className='erp-dialog egreso-dialog';
@@ -18,7 +18,7 @@
   function shell(){
     if($e('[data-content]')&&shellCompany===company)return;
     dialog.innerHTML=`<div class="dialog-heading"><div><span class="dialog-kicker">TESORERÍA · ${esc(state.erpSession?.company?.name||'Empresa activa')}</span><h2>Comprobantes de egreso</h2></div><button type="button" class="dialog-close" data-close aria-label="Cerrar">×</button></div>
-      <form data-find-form class="egreso-toolbar"><label>Buscar egresos guardados<input data-find maxlength="120" placeholder="CE, proveedor, identificación o comprobante Zeus" value="${esc(searchTerm)}" required></label><button class="button secondary">Buscar</button><button type="button" class="button secondary" data-create>Nuevo egreso</button></form><p data-notice role="status" aria-live="polite"></p><div data-content></div>`;
+      <form data-find-form class="egreso-toolbar"><label>Buscar egresos guardados<input data-find maxlength="120" placeholder="CE, proveedor, identificación o comprobante contable" value="${esc(searchTerm)}" required></label><button class="button secondary">Buscar</button><button type="button" class="button secondary" data-create>Nuevo egreso</button></form><p data-notice role="status" aria-live="polite"></p><div data-content></div>`;
     shellCompany=company;
     $e('[data-close]').onclick=()=>close();
     $e('[data-find-form]').onsubmit=e=>{e.preventDefault();if(busy||dirty&&!confirm('¿Descartar los datos sin contabilizar para buscar?'))return;searchTerm=$e('[data-find]').value.trim();void listing();};
@@ -32,11 +32,11 @@
       const data=await apiRequest(url()+'?q='+encodeURIComponent(searchTerm)+(before?'&antes='+before:''));if(!valid(token))return;
       next=data.siguiente;
       $e('[data-content]').innerHTML=`<div data-results-list><div class="egreso-toolbar"><button type="button" class="button primary" data-new>Nuevo egreso</button><button type="button" class="button secondary" data-refresh>Actualizar</button></div>
-        <div class="table-wrap"><table><thead><tr><th>Comprobante</th><th>Fecha contable</th><th>Beneficiario</th><th>Total</th><th>ERP / Zeus</th><th>Detalle / acción</th></tr></thead><tbody>${data.items.map(x=>`<tr><td>CE-${x.id}</td><td>${esc(x.fecha)}</td><td>${esc(x.beneficiario)}</td><td>${esc(money(x.total,x.moneda))}</td><td>ERP contabilizado<br>Zeus: ${esc(x.zeusEstado)} ${esc(x.fuente||'')} ${esc(x.documento||'')}</td><td>${esc(x.error||'')}<button type="button" class="button secondary" data-open="${x.id}">Ver</button>${x.zeusEstado==='RECHAZADO'?`<button class="button secondary" data-retry="${x.id}">Reintentar solo Zeus</button>`:''}${x.zeusEstado==='INCIERTO'&&hasPermission('SEGURIDAD.PERMISOS.ADMINISTRAR')?`<button class="button secondary" data-reconcile="${x.id}">Conciliar Zeus</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6">No hay egresos contabilizados.</td></tr>'}</tbody></table></div>
+        <div class="table-wrap"><table><thead><tr><th>Comprobante</th><th>Fecha contable</th><th>Beneficiario</th><th>Total</th><th>Estado contable</th><th>Detalle / acción</th></tr></thead><tbody>${data.items.map(x=>`<tr><td>CE-${x.id}</td><td>${esc(x.fecha)}</td><td>${esc(x.beneficiario)}</td><td>${esc(money(x.total,x.moneda))}</td><td>Registrado en Nexo<br>Contabilidad: ${esc(x.zeusEstado)} ${esc(x.fuente||'')} ${esc(x.documento||'')}</td><td>${esc(accountingDisplayText(x.error||''))}<button type="button" class="button secondary" data-open="${x.id}">Ver</button>${x.zeusEstado==='RECHAZADO'?`<button class="button secondary" data-retry="${x.id}">Reintentar contabilización</button>`:''}${x.zeusEstado==='INCIERTO'&&hasPermission('SEGURIDAD.PERMISOS.ADMINISTRAR')?`<button class="button secondary" data-reconcile="${x.id}">Conciliar comprobante</button>`:''}</td></tr>`).join('')||'<tr><td colspan="6">No hay egresos contabilizados.</td></tr>'}</tbody></table></div>
         <div class="egreso-toolbar"><button type="button" class="button secondary" data-first>Primera página</button><button type="button" class="button secondary" data-next ${next?'':'disabled'}>Siguientes</button></div></div>`;
       notice('');$e('[data-new]').onclick=()=>edit();$e('[data-refresh]').onclick=()=>listing(before);$e('[data-first]').onclick=()=>listing();$e('[data-next]').onclick=()=>listing(next);
       dialog.querySelectorAll('[data-open]').forEach(b=>b.onclick=()=>view(Number(b.dataset.open)));
-      for(const action of ['retry','reconcile'])dialog.querySelectorAll(`[data-${action}]`).forEach(b=>b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{const result=await apiRequest(url()+`/${b.dataset[action]}/${action}`,{method:'POST'});if(valid(token)){await listing(before);if(result?.error)notice(result.error,true);}}catch(e){if(valid(token))notice(e.message,true);}finally{busy=false;if(valid(token))b.disabled=false;}});
+      for(const action of ['retry','reconcile'])dialog.querySelectorAll(`[data-${action}]`).forEach(b=>b.onclick=async()=>{if(busy)return;busy=true;b.disabled=true;try{const result=await apiRequest(url()+`/${b.dataset[action]}/${action}`,{method:'POST'});if(valid(token)){await listing(before);if(result?.error)notice(accountingDisplayText(result.error),true);}}catch(e){if(valid(token))notice(e.message,true);}finally{busy=false;if(valid(token))b.disabled=false;}});
     }catch(e){if(valid(token))notice(e.message,true);}
   }
   window.openEgresos=async()=>{
@@ -72,9 +72,9 @@
       <span data-payment-reference>${input('referencia','Referencia del pago / cheque',20)}</span><p data-account class="egreso-help"></p>
       <label class="egreso-wide">Concepto<input name="concepto" value="${esc(d.concepto)}" maxlength="300" required></label></div>
       <p data-options-note id="egresoBeneficiaryStatus" class="egreso-help" role="status" aria-live="polite"></p>
-      <button type="button" class="button secondary" data-find-zeus-suppliers>Buscar proveedor anterior en Zeus</button><div data-zeus-supplier-results></div>
+      <button type="button" class="button secondary" data-find-zeus-suppliers>Buscar proveedor en el histórico contable</button><div data-zeus-supplier-results></div>
       <h3>Facturas pendientes del proveedor</h3><div class="table-wrap" data-pending></div>
-      <h3>Obligaciones anteriores registradas en Zeus</h3><label>Buscar factura histórica<input data-zeus-filter placeholder="Número, tipo o vencimiento" value="${esc(historicTerm)}"></label><div class="table-wrap" data-zeus-pending></div>
+      <h3>Obligaciones del histórico contable</h3><label>Buscar factura histórica<input data-zeus-filter placeholder="Número, tipo o vencimiento" value="${esc(historicTerm)}"></label><div class="table-wrap" data-zeus-pending></div>
       <div class="egreso-toolbar"><h3>Facturas y gastos</h3><button type="button" class="button secondary" data-invoice>Agregar factura</button><button type="button" class="button secondary" data-expense>Agregar gasto ocasional</button></div>
       <div class="table-wrap"><table><thead><tr><th>Tipo / factura</th><th>Concepto</th><th>Cuenta de gasto</th><th>Abono / valor</th><th></th></tr></thead><tbody data-lines></tbody></table></div>
       <p class="egreso-help">La cuenta de proveedor se toma de cada obligación. Los gastos directos no incluyen desglose de IVA ni retención: causa primero esas compras y selecciónalas como factura.</p>
@@ -89,11 +89,11 @@
     $e('[data-beneficiary]').onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();beneficiaryInput();}};
     $e('[data-zeus-filter]').oninput=e=>{historicTerm=e.target.value.trim().toLowerCase();renderHistoricalPending();};
     $e('[data-find-zeus-suppliers]').onclick=async()=>{
-      const term=$e('[data-beneficiary]').value.trim();if(term.length<3){notice('Escribe al menos tres letras o números para buscar en Zeus.',true);return;}
-      const token=generation,button=$e('[data-find-zeus-suppliers]');button.disabled=true;notice('Consultando proveedores en Zeus…');
+      const term=$e('[data-beneficiary]').value.trim();if(term.length<3){notice('Escribe al menos tres letras o números para buscar en el histórico.',true);return;}
+      const token=generation,button=$e('[data-find-zeus-suppliers]');button.disabled=true;notice('Consultando el histórico de proveedores…');
       try{
         const data=await apiRequest(url()+'/zeus-suppliers?q='+encodeURIComponent(term));if(!valid(token))return;
-        const area=$e('[data-zeus-supplier-results]');area.innerHTML=data.items.map(x=>`<button type="button" class="button secondary" data-link-zeus-supplier="${esc(x.identificacion)}">${esc(x.identificacion+' · '+x.nombre)}</button>`).join('')||'<small>Sin coincidencias en Zeus.</small>';
+        const area=$e('[data-zeus-supplier-results]');area.innerHTML=data.items.map(x=>`<button type="button" class="button secondary" data-link-zeus-supplier="${esc(x.identificacion)}">${esc(x.identificacion+' · '+x.nombre)}</button>`).join('')||'<small>Sin coincidencias en el histórico.</small>';
         area.querySelectorAll('[data-link-zeus-supplier]').forEach(item=>item.onclick=async()=>{
           item.disabled=true;try{
             const linked=await apiRequest(url()+'/zeus-suppliers/link',{method:'POST',body:JSON.stringify({identificacion:item.dataset.linkZeusSupplier})});if(!valid(token))return;
@@ -160,7 +160,7 @@
     $e('[data-pending]').innerHTML=`<table><thead><tr><th>Pagar</th><th>Factura</th><th>Vencimiento</th><th>Valor original</th><th>Saldo pendiente</th></tr></thead><tbody>${options.facturas.filter(x=>x.moneda.trim()===d.moneda).map(x=>`<tr><td><input type="checkbox" data-pick="${x.id}" aria-label="Pagar factura ${esc(x.numero)}" ${d.lineas.some(l=>l.documentoPorPagarId===x.id)?'checked':''}></td><td>${esc(x.numero)}</td><td>${esc(x.vence)}</td><td>${money(x.original,x.moneda)}</td><td>${money(x.saldo,x.moneda)}</td></tr>`).join('')||'<tr><td colspan="5">Selecciona un proveedor con facturas pendientes.</td></tr>'}</tbody></table>`;
     const historic=options.historicas||[];renderHistoricalPending();
     dialog.querySelectorAll('[data-pick]').forEach(box=>box.onchange=()=>{const inv=options.facturas.find(x=>x.id===Number(box.dataset.pick));d.lineas=d.lineas.filter(l=>l.documentoPorPagarId!==inv.id);if(box.checked)d.lineas.push({tipo:'FACTURA',documentoPorPagarId:inv.id,cuenta:'',concepto:'Abono factura '+inv.numero,valor:Math.floor(inv.saldo*100+1e-6)/100});dirty=true;renderLines();});
-    $e('[data-lines]').innerHTML=d.lineas.map((l,i)=>`<tr data-row="${i}"><td>${l.tipo==='FACTURA'?`<select data-factura required aria-label="Factura"><option value="">Selecciona factura…</option>${options.facturas.filter(x=>x.moneda.trim()===d.moneda).map(x=>`<option value="${x.id}" ${Number(l.documentoPorPagarId)===x.id?'selected':''}>${esc(x.numero+' · Saldo '+money(x.saldo,x.moneda))}</option>`).join('')}${l.documentoPorPagarId&&!options.facturas.some(x=>x.id===Number(l.documentoPorPagarId)&&x.moneda.trim()===d.moneda)?`<option value="${l.documentoPorPagarId}" selected>Obligación ${l.documentoPorPagarId}: revisar saldo / moneda</option>`:''}</select>`:l.tipo==='FACTURA_ZEUS'?esc('Zeus · '+l.obligacionZeus.numero+' · '+l.obligacionZeus.vencimiento):'Gasto ocasional'}</td>
+    $e('[data-lines]').innerHTML=d.lineas.map((l,i)=>`<tr data-row="${i}"><td>${l.tipo==='FACTURA'?`<select data-factura required aria-label="Factura"><option value="">Selecciona factura…</option>${options.facturas.filter(x=>x.moneda.trim()===d.moneda).map(x=>`<option value="${x.id}" ${Number(l.documentoPorPagarId)===x.id?'selected':''}>${esc(x.numero+' · Saldo '+money(x.saldo,x.moneda))}</option>`).join('')}${l.documentoPorPagarId&&!options.facturas.some(x=>x.id===Number(l.documentoPorPagarId)&&x.moneda.trim()===d.moneda)?`<option value="${l.documentoPorPagarId}" selected>Obligación ${l.documentoPorPagarId}: revisar saldo / moneda</option>`:''}</select>`:l.tipo==='FACTURA_ZEUS'?esc('Histórico · '+l.obligacionZeus.numero+' · '+l.obligacionZeus.vencimiento):'Gasto ocasional'}</td>
       <td><input data-concepto aria-label="Concepto de línea" maxlength="200" required value="${esc(l.concepto)}"></td><td>${l.tipo==='GASTO'?`<input data-cuenta aria-label="Cuenta del gasto" maxlength="20" value="${esc(l.cuenta)}">`:'De la obligación'}</td>
       <td><input data-valor aria-label="Abono o valor" type="number" step="0.01" min="0.01" max="${l.tipo==='FACTURA_ZEUS'?(historic.find(x=>JSON.stringify(x.clave)===JSON.stringify(l.obligacionZeus))?.saldo||0):1000000000000}" required value="${esc(l.valor)}"></td><td><button class="button secondary" type="button" data-remove aria-label="Quitar línea">Quitar</button></td></tr>`).join('');
     dialog.querySelectorAll('[data-row]').forEach(row=>{
@@ -177,7 +177,7 @@
     const historic=options.historicas||[],d=current.datos;
     const filtered=historic.map((item,index)=>({item,index})).filter(({item})=>!historicTerm||[item.clave.numero,item.clave.tipo,item.clave.vencimiento,item.clave.cuenta].some(value=>value.toLowerCase().includes(historicTerm)));
     const shown=filtered.slice(0,80);
-    area.innerHTML=historic.length?`<small>${filtered.length} cuota(s) · mostrando ${shown.length}. Escribe para acotar la búsqueda.</small><table><thead><tr><th>Pagar</th><th>Factura Zeus</th><th>Vencimiento</th><th>Cuenta</th><th>Saldo</th></tr></thead><tbody>${shown.map(({item:x,index:i})=>`<tr><td><input type="checkbox" data-zeus-pick="${i}" aria-label="Pagar factura histórica ${esc(x.clave.numero)}" ${d.lineas.some(l=>l.tipo==='FACTURA_ZEUS'&&JSON.stringify(l.obligacionZeus)===JSON.stringify(x.clave))?'checked':''}></td><td>${esc(x.clave.tipo+' '+x.clave.numero)}</td><td>${esc(x.clave.vencimiento)}</td><td>${esc(x.clave.cuenta)}</td><td>${money(x.saldo,'COP')}</td></tr>`).join('')}</tbody></table>`:'<p>Sin obligaciones históricas abiertas para este beneficiario.</p>';
+    area.innerHTML=historic.length?`<small>${filtered.length} cuota(s) · mostrando ${shown.length}. Escribe para acotar la búsqueda.</small><table><thead><tr><th>Pagar</th><th>Factura histórica</th><th>Vencimiento</th><th>Cuenta</th><th>Saldo</th></tr></thead><tbody>${shown.map(({item:x,index:i})=>`<tr><td><input type="checkbox" data-zeus-pick="${i}" aria-label="Pagar factura histórica ${esc(x.clave.numero)}" ${d.lineas.some(l=>l.tipo==='FACTURA_ZEUS'&&JSON.stringify(l.obligacionZeus)===JSON.stringify(x.clave))?'checked':''}></td><td>${esc(x.clave.tipo+' '+x.clave.numero)}</td><td>${esc(x.clave.vencimiento)}</td><td>${esc(x.clave.cuenta)}</td><td>${money(x.saldo,'COP')}</td></tr>`).join('')}</tbody></table>`:'<p>Sin obligaciones históricas abiertas para este beneficiario.</p>';
     area.querySelectorAll('[data-zeus-pick]').forEach(box=>box.onchange=()=>{const item=historic[Number(box.dataset.zeusPick)];d.lineas=d.lineas.filter(l=>!(l.tipo==='FACTURA_ZEUS'&&JSON.stringify(l.obligacionZeus)===JSON.stringify(item.clave)));if(box.checked)d.lineas.push({tipo:'FACTURA_ZEUS',documentoPorPagarId:null,obligacionZeus:item.clave,cuenta:'',concepto:'Abono factura '+item.clave.numero,valor:item.saldo});dirty=true;renderLines();});
   }
   function total(){const d=current.datos;try{$e('[data-total]').textContent='Total a pagar: '+money(d.lineas.reduce((s,l)=>s+Math.round(l.valor*100),0)/100,d.moneda);}catch{$e('[data-total]').textContent='Revisa la moneda';}}
@@ -212,7 +212,7 @@
       const data=await apiRequest(url()+'/options?terceroId='+encodeURIComponent(selected.id));if(!valid(token))return;
       current.beneficiario=selected;current.datos.terceroId=String(selected.id);$e('[name="terceroId"]').value=selected.id;
       current.datos.lineas=current.datos.lineas.filter(l=>l.tipo==='GASTO');dirty=true;
-      options.facturas=data.facturas;options.historicas=[];renderLines();$e('[data-options-note]').textContent='Consultando también la cartera histórica de Zeus…';notice('');
+      options.facturas=data.facturas;options.historicas=[];renderLines();$e('[data-options-note]').textContent='Consultando también la cartera histórica…';notice('');
       const historic=await apiRequest(url()+'/zeus-obligations?terceroId='+encodeURIComponent(selected.id));if(!valid(token))return;
       options.historicas=historic.items;renderLines();$e('[data-options-note]').textContent='';
     }catch(e){if(valid(token)){restore();notice('No se pudieron cargar las facturas: '+e.message,true);}}
@@ -228,7 +228,7 @@
     busy=true;$e('fieldset').disabled=true;notice('Validando y contabilizando egreso…');
     try{
       const result=await apiRequest(target,{method:current.id?'PUT':'POST',body:JSON.stringify(body)});if(!valid(token))return;
-      dirty=false;searchTerm='CE-'+result.id;await listing();notice('Egreso CE-'+result.id+' contabilizado en el ERP. Consulta aquí el resultado de Zeus. No vuelvas a registrar este pago.');
+      dirty=false;searchTerm='CE-'+result.id;await listing();notice('Egreso CE-'+result.id+' registrado en Nexo. Consulta aquí el estado contable. No vuelvas a registrar este pago.');
     }catch(e){if(valid(token))notice(e.message,true);}
     finally{busy=false;if(valid(token)&&$e('fieldset'))$e('fieldset').disabled=false;}
   }
@@ -244,9 +244,9 @@
     const token=0;
     root.innerHTML='<p data-notice role="status"></p><div data-content></div>';
     const notice=(text)=>{if(valid())$e('[data-notice]').textContent=text;};
-    notice('Consultando cuentas y medios de pago de Zeus…');
+    notice('Consultando cuentas contables y medios de pago…');
     try{const [{opts,saved},chart]=await Promise.all([apiRequest(url()+'/cash-configuration'),apiRequest(url()+'/cash-chart')]);if(!valid(token))return;
-      $e('[data-content]').innerHTML=`<fieldset><h3>Caja / banco por sucursal</h3><div class="egreso-grid"><label>Sucursal<select name="branch">${opts.sucursales.map(x=>`<option value="${x.id}">${esc(x.nombre)}</option>`).join('')}</select></label><label>Medio de pago<select name="method"><option>TRANSFERENCIA</option><option>EFECTIVO</option><option>CHEQUE</option></select></label><label class="egreso-wide">Cuenta en Zeus<select name="account"><option value="">Selecciona…</option>${chart.cuentas.map(x=>`<option value="${esc(x.codigo)}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label><label class="egreso-wide">Medio de pago en Zeus<select name="currency"><option value="">Selecciona…</option>${chart.medios.map(x=>`<option value="${esc(x.codigo)}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label></div></fieldset>`;
+      $e('[data-content]').innerHTML=`<fieldset><h3>Caja / banco por sucursal</h3><div class="egreso-grid"><label>Sucursal<select name="branch">${opts.sucursales.map(x=>`<option value="${x.id}">${esc(x.nombre)}</option>`).join('')}</select></label><label>Medio de pago<select name="method"><option>TRANSFERENCIA</option><option>EFECTIVO</option><option>CHEQUE</option></select></label><label class="egreso-wide">Cuenta contable<select name="account"><option value="">Selecciona…</option>${chart.cuentas.map(x=>`<option value="${esc(x.codigo)}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label><label class="egreso-wide">Medio de pago contable<select name="currency"><option value="">Selecciona…</option>${chart.medios.map(x=>`<option value="${esc(x.codigo)}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label></div></fieldset>`;
       const selected=()=>saved.find(x=>x.sucursalId===Number($e('[name="branch"]').value)&&x.medioPago===$e('[name="method"]').value);
       const changes=new Map(),key=()=>`${$e('[name="branch"]').value}:${$e('[name="method"]').value}`;
       const fill=()=>{const s=changes.get(key())||selected();$e('[name="account"]').value=s?.cuenta||'';$e('[name="currency"]').value=s?.monedaZeus||'';};
@@ -256,7 +256,7 @@
       root.prepareSave=()=>{
         if(!valid())throw new Error('Actualiza la configuración de la empresa.');
         const pending=[...changes.entries()];
-        for(const [,body] of pending)if(!body.sucursalId||!chart.cuentas.some(x=>x.codigo===body.cuenta)||!chart.medios.some(x=>x.codigo===body.monedaZeus))throw new Error('Completa la cuenta y el medio de pago Zeus de cada sucursal modificada.');
+        for(const [,body] of pending)if(!body.sucursalId||!chart.cuentas.some(x=>x.codigo===body.cuenta)||!chart.medios.some(x=>x.codigo===body.monedaZeus))throw new Error('Completa la cuenta y el medio de pago contable de cada sucursal modificada.');
         return async()=>{
           for(const [id,body] of pending){
             if(!valid())throw new Error('Cambió la empresa o la pantalla.');

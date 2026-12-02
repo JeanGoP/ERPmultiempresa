@@ -23,7 +23,7 @@ public sealed class ZeusPurchaseEntryReversalWorker(IServiceScopeFactory scopes,
                         var settings=await scope.ServiceProvider.GetRequiredService<ZeusRepository>().SettingsAsync(job.Company,deadline.Token);
                         var result=settings?.Configuracion.Habilitado==true
                             ?await scope.ServiceProvider.GetRequiredService<ZeusTransport>().SendAsync(job.Company,job.Snapshot,job.Key,deadline.Token)
-                            :new ZeusResult("RECHAZADO",Error:"Activa la integración Zeus de esta empresa y reintenta la reversión de entrada.");
+                            :new ZeusResult("RECHAZADO",Error:"Activa la integración contable de esta empresa y reintenta la reversión de entrada.");
                         using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(15));
                         await repository.FinishAsync(job,result,finish.Token);
                     }

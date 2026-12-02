@@ -19,19 +19,19 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
     public string Unprotect(long company,string encrypted)
     {
         try{return Protector(company).Unprotect(encrypted);}
-        catch(CryptographicException){throw new ArgumentException("No se puede descifrar la conexión Zeus. Restaura las claves del backend o vuelve a guardar la contraseña en Empresas.");}
+        catch(CryptographicException){throw new ArgumentException("No se puede descifrar la conexión contable. Restaura las claves del backend o vuelve a guardar la contraseña en Empresas.");}
     }
     private SqlConnectionStringBuilder? Legacy(long company)
     {
         var text=configuration[$"Zeus:Companies:{company}:ConnectionString"];
         if(string.IsNullOrWhiteSpace(text))return null;
-        try{return new(text);}catch(ArgumentException){throw new ArgumentException("La conexión privada heredada de Zeus tiene un formato inválido.");}
+        try{return new(text);}catch(ArgumentException){throw new ArgumentException("La conexión contable privada tiene un formato inválido.");}
     }
     public static void Validate(ZeusConnectionInput input)
     {
-        static void Text(string? s,int max){if(string.IsNullOrWhiteSpace(s)||s.Length>max||s.Any(char.IsControl))throw new ArgumentException("Completa servidor, base, usuario SQL y usuario contable de Zeus con valores válidos.");}
+        static void Text(string? s,int max){if(string.IsNullOrWhiteSpace(s)||s.Length>max||s.Any(char.IsControl))throw new ArgumentException("Completa servidor, base, usuario SQL y usuario contable con valores válidos.");}
         Text(input.Servidor,150);Text(input.BaseDatos,128);Text(input.UsuarioSql,128);Text(input.UsuarioContable,20);
-        if(input.Password?.Length>1024||input.Version<0||input.VersionConfiguracion<0)throw new ArgumentException("Datos de conexión Zeus inválidos.");
+        if(input.Password?.Length>1024||input.Version<0||input.VersionConfiguracion<0)throw new ArgumentException("Datos de conexión contable inválidos.");
     }
     private static SqlConnectionStringBuilder Builder(string server,string database,string user,string password,bool trust)=>new()
     {DataSource=server,InitialCatalog=database,UserID=user,Password=password,Encrypt=true,TrustServerCertificate=trust,ConnectTimeout=15,Enlist=false,ApplicationName="NexoERP.Zeus",PersistSecurityInfo=false};
@@ -73,25 +73,25 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
         await using var q=ZeusRepository.Command(c,"SELECT Version,Configuracion FROM core.ZeusConfiguracion WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E",company,tx);
         ZeusSettings? settings=null;int configVersion=0;
         await using(var r=await q.ExecuteReaderAsync(ct)){if(await r.ReadAsync(ct)){configVersion=r.GetInt32(0);settings=JsonSerializer.Deserialize<ZeusSettings>(r.GetString(1));}}
-        if(configVersion!=input.VersionConfiguracion)throw new ArgumentException("La configuración Zeus cambió. Cierra y vuelve a editar la empresa.");
+        if(configVersion!=input.VersionConfiguracion)throw new ArgumentException("La configuración contable cambió. Cierra y vuelve a editar la empresa.");
         q.CommandText="SELECT Servidor,BaseDatos,UsuarioSql,PasswordProtegido,Version FROM core.ZeusConexion WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E";
         string? encrypted=null;string? oldServer=null,oldDatabase=null,oldUser=null;int version=0;
         await using(var r=await q.ExecuteReaderAsync(ct)){if(await r.ReadAsync(ct)){oldServer=r.GetString(0);oldDatabase=r.GetString(1);oldUser=r.GetString(2);encrypted=r.GetString(3);version=r.GetInt32(4);}}
-        if(version!=input.Version)throw new ArgumentException("La conexión Zeus cambió. Cierra y vuelve a editar la empresa.");
+        if(version!=input.Version)throw new ArgumentException("La conexión contable cambió. Cierra y vuelve a editar la empresa.");
         var legacy=encrypted is null?Legacy(company):null;
         oldServer??=legacy?.DataSource;oldDatabase??=legacy?.InitialCatalog;oldUser??=legacy?.UserID;
         if(string.IsNullOrEmpty(input.Password))
         {
             if(!string.Equals(oldServer,input.Servidor.Trim(),StringComparison.OrdinalIgnoreCase)||!string.Equals(oldDatabase,input.BaseDatos.Trim(),StringComparison.OrdinalIgnoreCase)||!string.Equals(oldUser,input.UsuarioSql.Trim(),StringComparison.Ordinal))
                 throw new ArgumentException("Escribe la contraseña al cambiar servidor, base o usuario SQL.");
-            if(encrypted is null){if(string.IsNullOrEmpty(legacy?.Password))throw new ArgumentException("Escribe la contraseña SQL de Zeus.");encrypted=Protect(company,legacy.Password);}
+            if(encrypted is null){if(string.IsNullOrEmpty(legacy?.Password))throw new ArgumentException("Escribe la contraseña SQL de la conexión contable.");encrypted=Protect(company,legacy.Password);}
         }
         else encrypted=Protect(company,input.Password);
         q.CommandText="""
             IF EXISTS(SELECT 1 FROM core.ZeusEnvio WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E AND Estado IN('PENDIENTE','ENVIANDO','INCIERTO'))
               OR EXISTS(SELECT 1 FROM cxp.Egreso WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E AND ZeusEstado IN('PENDIENTE','ENVIANDO','INCIERTO'))
               OR EXISTS(SELECT 1 FROM core.ZeusProveedorEnvio WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E AND Estado IN('EN_COLA','ENVIANDO','INCIERTO'))
-              THROW 52041,'Resuelve los envios Zeus pendientes o inciertos antes de cambiar la conexion.',1;
+              THROW 52041,'Resuelve los envíos contables pendientes o inciertos antes de cambiar la conexión.',1;
             """;
         await q.ExecuteNonQueryAsync(ct);
         settings??=new(false,"","","","","","","",[],[]);

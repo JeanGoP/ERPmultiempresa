@@ -18,7 +18,7 @@ public sealed class CustomerZeusWorker(IServiceScopeFactory scopes,ILogger<Custo
                 await using(var cleanup=c.CreateCommand())
                 {
                     cleanup.CommandText="""
-                    UPDATE ven.ClientePerfil SET ZeusEstado='INCIERTO',ZeusMensaje=N'Envío interrumpido; verifica el tercero en Zeus antes de reintentar.',ZeusActualizadoEnUtc=SYSUTCDATETIME()
+                    UPDATE ven.ClientePerfil SET ZeusEstado='INCIERTO',ZeusMensaje=N'Envío interrumpido. Verifica el tercero en el sistema contable antes de reintentar.',ZeusActualizadoEnUtc=SYSUTCDATETIME()
                     WHERE ZeusEstado='ENVIANDO' AND ZeusActualizadoEnUtc<DATEADD(minute,-10,SYSUTCDATETIME());
                     """;
                     await cleanup.ExecuteNonQueryAsync(stoppingToken);
@@ -27,7 +27,7 @@ public sealed class CustomerZeusWorker(IServiceScopeFactory scopes,ILogger<Custo
                     ;WITH siguiente AS(SELECT TOP(1) * FROM ven.ClientePerfil WITH(UPDLOCK,READPAST,READCOMMITTEDLOCK)
                         WHERE ZeusEstado='PENDIENTE' ORDER BY ZeusActualizadoEnUtc)
                     UPDATE siguiente SET ZeusEstado='ENVIANDO',ZeusIntentos=ZeusIntentos+1,ZeusIntento=NEWID(),
-                        ZeusActualizadoEnUtc=SYSUTCDATETIME(),ZeusMensaje=N'Verificando tercero en Zeus.'
+                        ZeusActualizadoEnUtc=SYSUTCDATETIME(),ZeusMensaje=N'Verificando tercero en el sistema contable.'
                     OUTPUT inserted.EmpresaId,inserted.TerceroId,inserted.ZeusIntento;
                     """;
                 long company,id;Guid attempt;
@@ -47,11 +47,11 @@ public sealed class CustomerZeusWorker(IServiceScopeFactory scopes,ILogger<Custo
                     deadline.CancelAfter(TimeSpan.FromMinutes(3));
                     var customer=await customers.GetAsync(company,id,deadline.Token);
                     var config=await settings.SettingsAsync(company,deadline.Token);
-                    result=config is null?new("RECHAZADO","Configura la conexión Zeus de la empresa."):
+                    result=config is null?new("RECHAZADO","Configura la conexión contable de la empresa."):
                         await transport.EnsureCustomerThirdAsync(company,config.Configuracion,customer,deadline.Token);
                 }
                 catch(Exception e) when(e is SqlException or ArgumentException or InvalidOperationException or OperationCanceledException)
-                {result=new(e is OperationCanceledException?"INCIERTO":"RECHAZADO",e is SqlException?"No se pudo consultar Zeus o el ERP; revisa conexión y permisos.":e.Message);}
+                {result=new(e is OperationCanceledException?"INCIERTO":"RECHAZADO",e is SqlException?"No se pudo consultar la información para sincronizar el cliente. Revisa la conexión y los permisos.":e.Message);}
                 await using var finish=await connections.OpenAsync(company,false,CancellationToken.None);
                 await using var update=finish.CreateCommand();update.CommandText="""
                     UPDATE ven.ClientePerfil SET ZeusEstado=@State,ZeusMensaje=@Message,ZeusActualizadoEnUtc=SYSUTCDATETIME()

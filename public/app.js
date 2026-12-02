@@ -84,7 +84,7 @@ async function apiRequest(path, options = {}) {
   const response = await fetch(`/erp-api${path}`, { ...options, headers });
   const payload = await response.json().catch(() => null);
   const validationMessage=payload?.errors?Object.values(payload.errors).flat()[0]:null;
-  if (!response.ok) { const error=new Error(payload?.error || validationMessage || payload?.detail || payload?.title || `La API respondió ${response.status}.`);error.status=response.status;throw error; }
+  if (!response.ok) { const error=new Error(accountingDisplayText(payload?.error || validationMessage || payload?.detail || payload?.title || `La API respondió ${response.status}.`));error.status=response.status;throw error; }
   if(options.method==='POST'&&/\/receipts\/\d+\/post$/.test(path)&&payload?.zeus) receiptZeusNotice(path,payload.zeus);
   if (['POST', 'PUT', 'DELETE'].includes(options.method)) {
     const companyPath = path.match(/^\/api\/v1\/companies\/(\d+)\/([^?]+)/);
@@ -106,14 +106,14 @@ function receiptZeusNotice(path,status){
   const version=++receiptZeusNoticeVersion,company=state.erpSession?.company.id;
   let notice=document.querySelector('#receiptZeusStatus');
   if(!notice){notice=document.createElement('div');notice.id='receiptZeusStatus';notice.className='workflow-notice';notice.setAttribute('role','status');elements.errorBox.after(notice);}
-  const render=s=>{notice.textContent=s.mensaje;notice.hidden=false;notice.dataset.estado=s.estado;};render(status);
+  const render=s=>{notice.textContent=accountingDisplayText(s.mensaje);notice.hidden=false;notice.dataset.estado=s.estado;};render(status);
   const statusPath=path.replace('/receipts/','/zeus/receipts/').replace(/\/post$/,'/status');
   let attempts=0;
   const poll=async()=>{
     if(version!==receiptZeusNoticeVersion)return;
     if(company!==state.erpSession?.company.id){notice.hidden=true;return;}
     try{const next=await apiRequest(statusPath);if(version!==receiptZeusNoticeVersion||company!==state.erpSession?.company.id)return;render(next);if(['PENDIENTE','ENVIANDO'].includes(next.estado)&&++attempts<20)setTimeout(poll,3000);}
-    catch{if(version!==receiptZeusNoticeVersion||company!==state.erpSession?.company.id)return;notice.textContent='ERP contabilizado. No fue posible consultar el resultado de Zeus; revisa Seguimiento sin repetir la entrada.';}
+    catch{if(version!==receiptZeusNoticeVersion||company!==state.erpSession?.company.id)return;notice.textContent='Entrada registrada en Nexo. Consulta el estado contable en Seguimiento antes de repetir la entrada.';}
   };
   if(['PENDIENTE','ENVIANDO'].includes(status.estado))setTimeout(poll,2000);
 }
@@ -423,7 +423,7 @@ function setupCollapsibleNavigation() {
 }
 
 const masterViewConfig = {
-  clients: ['Clientes', 'Crea clientes en Nexo o sincroniza los existentes en Zeus. Los clientes nuevos se crean en Zeus al emitir su primera factura.', 'clientes'],
+  clients: ['Clientes', 'Crea clientes en Nexo o sincroniza los del catálogo contable. Los clientes nuevos se incorporan al catálogo al emitir su primera factura.', 'clientes'],
   suppliers: ['Proveedores', 'Terceros habilitados para compras.', 'proveedores'],
   articles: ['Artículos y servicios', 'Catálogo interno y controles de inventario.', 'artículos y servicios'],
   brands: ['Marcas', 'Marcas de esta empresa. Las referencias del catálogo permiten reconocerlas al leer el XML.', 'marcas'],
@@ -641,7 +641,7 @@ async function persistAnalyzedSupplier(invoice) {
   try {
     const supplier=await ensureApiSupplier(invoice);
     if(!elements.masterDataModule.hidden&&state.masterView==='suppliers')renderMasterView();
-    showSuccess(`Proveedor ${supplier.name} confirmado en SQL Server (ERP). Zeus: ${zeusSupplierSyncText(supplier)}. Consulta el estado en Maestros → Proveedores.`);
+    showSuccess(`Proveedor ${supplier.name} guardado en Nexo. Sincronización contable: ${zeusSupplierSyncText(supplier)}. Consulta el estado en Maestros → Proveedores.`);
   } catch(error) {
     showError(`El XML fue analizado, pero el proveedor no se guardó en la base de datos. ${error.message}`);
   }
@@ -743,7 +743,7 @@ function renderSupplierMasterTable(data,query) {
     supplier.identification,supplier.name,supplier.commercialName,supplier.address,supplier.city,
     supplier.department,supplier.country,supplier.phone,supplier.email
   ].join(' ')).includes(needle));
-  const table=document.createElement('table');const head=document.createElement('thead');head.innerHTML='<tr><th>Identificación</th><th>Proveedor</th><th>Ubicación</th><th>Contacto</th><th>Estado</th><th>Envío a Zeus</th><th>Acciones</th></tr>';const body=document.createElement('tbody');
+  const table=document.createElement('table');const head=document.createElement('thead');head.innerHTML='<tr><th>Identificación</th><th>Proveedor</th><th>Ubicación</th><th>Contacto</th><th>Estado</th><th>Sincronización contable</th><th>Acciones</th></tr>';const body=document.createElement('tbody');
   suppliers.forEach((supplier)=>{
     const row=document.createElement('tr');const values=[`${supplier.identificationType} ${supplier.identification}${supplier.verificationDigit?`-${supplier.verificationDigit}`:''}`,[supplier.name,supplier.commercialName].filter(Boolean).join(' · '),[supplier.address,supplier.city,supplier.department,supplier.country].filter(Boolean).join(' · ')||'—',[supplier.contactName,supplier.phone,supplier.email].filter(Boolean).join(' · ')||'—',activeLabel(supplier.active),zeusSupplierSyncText(supplier)];
     values.forEach((value)=>{const cell=document.createElement('td');cell.textContent=value;row.append(cell);});
@@ -785,22 +785,22 @@ function renderClientPager(){
 }
 function renderClientMasterTable(data) {
   const clients=data.clients||[];
-  const table=buildDataTable(['Identificación','Cliente','Ciudad','Contacto','Zeus','Acciones'],clients.map(x=>[
+  const table=buildDataTable(['Identificación','Cliente','Ciudad','Contacto','Sincronización contable','Acciones'],clients.map(x=>[
     `${x.identificationType} ${x.identification}`,x.name,x.city||'—',[x.phone,x.email].filter(Boolean).join(' · ')||'—',
-    `${x.zeusEstado||'PENDIENTE'}${x.zeusMensaje?` · ${x.zeusMensaje}`:''}`,'']));
+    `${accountingDisplayText(x.zeusEstado||'PENDIENTE')}${x.zeusMensaje?` · ${accountingDisplayText(x.zeusMensaje)}`:''}`,'']));
   table.querySelectorAll('tbody tr').forEach((row,index)=>{
     const client=clients[index];if(!client)return;
     const edit=document.createElement('button');edit.type='button';edit.className='button secondary';edit.textContent='Editar';
     edit.addEventListener('click',()=>openMasterForm(client));row.lastElementChild.append(edit);
     if(['RECHAZADO','INCIERTO'].includes(client.zeusEstado)){
-      const retry=document.createElement('button');retry.type='button';retry.className='button secondary';retry.textContent='Reintentar Zeus';
-      retry.addEventListener('click',async()=>{retry.disabled=true;try{await apiRequest(`/api/v1/companies/${state.erpSession.company.id}/master-data/clients/${client.id}/zeus/retry`,{method:'POST'});await loadClientMasterPage(clientPageState.page);showMasterNotice('Se verificará el tercero en Zeus; actualiza el estado en unos segundos.');}catch(error){showMasterNotice(error.message,true);}finally{retry.disabled=false;}});
+      const retry=document.createElement('button');retry.type='button';retry.className='button secondary';retry.textContent='Reintentar sincronización';
+      retry.addEventListener('click',async()=>{retry.disabled=true;try{await apiRequest(`/api/v1/companies/${state.erpSession.company.id}/master-data/clients/${client.id}/zeus/retry`,{method:'POST'});await loadClientMasterPage(clientPageState.page);showMasterNotice('Se verificará el tercero en el catálogo contable. Actualiza el estado en unos segundos.');}catch(error){showMasterNotice(error.message,true);}finally{retry.disabled=false;}});
       row.lastElementChild.append(retry);
     }
   });
   const refresh=document.createElement('button');refresh.type='button';refresh.className='button secondary';refresh.textContent='Actualizar estado de clientes';
   refresh.addEventListener('click',async()=>{refresh.disabled=true;try{await loadClientMasterPage(clientPageState.page);}finally{refresh.disabled=false;}});
-  const sync=document.createElement('button');sync.type='button';sync.className='button secondary';sync.textContent='Sincronizar clientes de Zeus';sync.disabled=customerZeusSyncRunning;
+  const sync=document.createElement('button');sync.type='button';sync.className='button secondary';sync.textContent='Sincronizar clientes del catálogo contable';sync.disabled=customerZeusSyncRunning;
   sync.addEventListener('click',async()=>{
     if(customerZeusSyncRunning)return;
     customerZeusSyncRunning=true;
@@ -812,9 +812,9 @@ function renderClientMasterTable(data) {
         const page=await apiRequest(`/api/v1/companies/${company}/master-data/clients/sync-zeus?cursor=${encodeURIComponent(cursor)}`,{method:'POST'});
         if(String(state.erpSession?.company?.id)!==String(company))throw new Error('Cambió la empresa durante la sincronización.');
         created+=page.creados;updated+=page.actualizados;skipped+=page.omitidos;processed+=page.procesados;reviewComplete=page.revisionCompleta;
-        if(page.hayMas&&(!page.cursor||page.cursor===cursor))throw new Error('Zeus no avanzó al siguiente lote.');
+        if(page.hayMas&&(!page.cursor||page.cursor===cursor))throw new Error('No se pudo avanzar al siguiente lote de clientes.');
         cursor=page.cursor||cursor;more=page.hayMas;
-        showMasterNotice(`Sincronizando clientes de Zeus: ${processed} revisados, ${created} nuevos, ${updated} con cambios, ${skipped} omitidos…`);
+        showMasterNotice(`Sincronizando clientes: ${processed} revisados, ${created} nuevos, ${updated} con cambios, ${skipped} omitidos…`);
       }
       await loadClientMasterPage(1);
       showMasterNotice(`Sincronización incremental: ${created} nuevos, ${updated} con cambios y ${skipped} omitidos de ${processed} revisados. ${reviewComplete?'La revisión de clientes existentes completó una vuelta.':'La revisión de clientes existentes continuará desde este punto en la próxima ejecución.'}`);
@@ -911,7 +911,7 @@ function renderSecurityUsers(){
 }
 function renderSecurityRoles(){
   const permissionById=new Map(state.securityData.permissions.map(x=>[String(x.permisoId),x]));const table=document.createElement('table');const head=document.createElement('thead');head.innerHTML='<tr><th>Rol</th><th>Código</th><th>Permisos</th><th>Acciones</th></tr>';const body=document.createElement('tbody');
-  state.securityData.roles.forEach(role=>{const row=document.createElement('tr');const name=document.createElement('td');name.textContent=role.nombre;const code=document.createElement('td');code.textContent=role.codigo;const permissions=document.createElement('td');permissions.textContent=role.permisoIds.length?`${role.permisoIds.length} · ${[...new Set(role.permisoIds.map(id=>permissionById.get(String(id))?.modulo).filter(Boolean))].join(', ')}`:'Sin permisos';const actions=document.createElement('td');actions.className='security-actions';if(state.erpSession.superAdmin)actions.append(securityAction('Editar permisos','edit-role',role.rolId));else actions.textContent='Solo superadministrador';row.append(name,code,permissions,actions);body.append(row);});table.append(head,body);elements.securityTable.replaceChildren(table);
+  state.securityData.roles.forEach(role=>{const row=document.createElement('tr');const name=document.createElement('td');name.textContent=role.nombre;const code=document.createElement('td');code.textContent=role.codigo;const permissions=document.createElement('td');permissions.textContent=role.permisoIds.length?`${role.permisoIds.length} · ${[...new Set(role.permisoIds.map(id=>permissionById.get(String(id))?.modulo).filter(Boolean).map(accountingDisplayText))].join(', ')}`:'Sin permisos';const actions=document.createElement('td');actions.className='security-actions';if(state.erpSession.superAdmin)actions.append(securityAction('Editar permisos','edit-role',role.rolId));else actions.textContent='Solo superadministrador';row.append(name,code,permissions,actions);body.append(row);});table.append(head,body);elements.securityTable.replaceChildren(table);
 }
 function renderSecurityView(){
   if(state.securityView==='companies'){renderCompanyMaster();return;}
@@ -934,7 +934,7 @@ async function openSecurityUser(user=null){
 }
 function fillRolePermissions(selected=[]){
   const chosen=new Set(selected.map(String));elements.securityRolePermissions.replaceChildren();const groups=Object.groupBy?Object.groupBy(state.securityData.permissions,x=>x.modulo):state.securityData.permissions.reduce((all,x)=>{(all[x.modulo]??=[]).push(x);return all;},{});
-  Object.entries(groups).forEach(([module,permissions])=>{const group=document.createElement('section');group.className='permission-group';const title=document.createElement('strong');title.textContent=module;const grid=document.createElement('div');grid.className='permission-group-grid';permissions.forEach(permission=>grid.append(securityCheckbox(permission.permisoId,permission.nombre,permission.codigo,chosen.has(String(permission.permisoId)),permission.esCritico)));group.append(title,grid);elements.securityRolePermissions.append(group);});
+  Object.entries(groups).forEach(([module,permissions])=>{const group=document.createElement('section');group.className='permission-group';const title=document.createElement('strong');title.textContent=accountingDisplayText(module);const grid=document.createElement('div');grid.className='permission-group-grid';permissions.forEach(permission=>grid.append(securityCheckbox(permission.permisoId,accountingDisplayText(permission.nombre),permission.codigo,chosen.has(String(permission.permisoId)),permission.esCritico)));group.append(title,grid);elements.securityRolePermissions.append(group);});
 }
 function openSecurityRole(role=null){state.securityEditingRoleId=role?.rolId||null;elements.securityRoleForm.reset();elements.securityRoleError.hidden=true;$('#securityRoleDialogTitle').textContent=role?'Editar rol':'Nuevo rol';elements.securityRoleForm.elements.codigo.value=role?.codigo||'';elements.securityRoleForm.elements.nombre.value=role?.nombre||'';fillRolePermissions(role?.permisoIds||[]);openErpDialog(elements.securityRoleDialog);}
 async function saveSecurityUser(event){
@@ -991,7 +991,7 @@ function renderSavedPurchaseDetail(){
   const status=document.createElement('div');status.className='workflow-status';status.innerHTML=`<span>Documento<strong>${entry.estado}</strong></span><span>Recepción<strong>${entry.recepcionEstado||'Sin preparar'}</strong></span>${serviceLines.length?`<span>Servicios<strong>${entry.causacionEstado||'Sin preparar'}</strong></span>`:''}<span>Pago<strong>${entry.condicionPago==='CREDITO'?`Crédito · ${entry.diasCredito} días`:'Contado'}</strong></span><span>Seriales<strong>${entry.unidadesSerializadas}</strong></span><span>XML<strong>${entry.xmlOriginalGuardado?'Guardado':'No aplica'}</strong></span>`;panel.append(status);
   panel.append(invoiceCard('Artículos y servicios',`${detail.lineas.length} líneas guardadas`,buildDataTable(['Línea','Artículo','Descripción','Clasificación','Cantidad','Unidad','Precio','Descuento','IVA','Retención','Total'],detail.lineas.map(x=>[x.numeroLinea,x.codigoArticulo||x.codigoExterno||'—',x.descripcion,x.clasificacion,x.cantidad,x.unidad||'—',manualCurrency(x.precioUnitario),manualCurrency(x.descuento),manualCurrency(x.impuesto),manualCurrency(x.retencion),manualCurrency(x.totalNeto)])),'saved-detail-lines'));
   const serialRows=savedPurchaseSerialRows(detail);panel.append(invoiceCard('Seriales de motos',serialRows.length?`${serialRows.length} unidades identificadas desde el borrador`:'Este documento no contiene unidades serializadas',serialRows.length?buildDataTable(['Línea','Artículo','Descripción','Moto #','Serial','Motor','Chasis','VIN','Color','Modelo'],serialRows):emptyMessage('No se guardaron seriales, motores, chasis o VIN.'),'serials-card saved-detail-serials'));
-  if(entry.estado==='RECHAZADO'||entry.estado==='REVERTIDO'||['CONTABILIZADA','REVERTIDA'].includes(entry.recepcionEstado)){const complete=document.createElement('p');complete.className='saved-detail-result';complete.textContent=entry.estado==='REVERTIDO'||entry.recepcionEstado==='REVERTIDA'?'Entrada revertida. Se conservan el documento, los seriales y sus movimientos para consulta. Usa Ver reversión para revisar el contrasiento en Zeus.':entry.estado==='RECHAZADO'?'Este borrador fue anulado y se conserva únicamente para auditoría.':`Entrada contabilizada${entry.recepcionNumero?` como ${entry.recepcionNumero}`:''}. Consulta sus bodegas actuales y antigüedad en Inventarios → Edad de artículos.`;panel.append(complete);if(entry.recepcionEstado==='CONTABILIZADA')appendInvoiceTransfer(panel,entry);return;}
+  if(entry.estado==='RECHAZADO'||entry.estado==='REVERTIDO'||['CONTABILIZADA','REVERTIDA'].includes(entry.recepcionEstado)){const complete=document.createElement('p');complete.className='saved-detail-result';complete.textContent=entry.estado==='REVERTIDO'||entry.recepcionEstado==='REVERTIDA'?'Entrada revertida. Se conservan el documento, los seriales y sus movimientos para consulta. Usa Ver reversión para revisar el contrasiento.':entry.estado==='RECHAZADO'?'Este borrador fue anulado y se conserva únicamente para auditoría.':`Entrada contabilizada${entry.recepcionNumero?` como ${entry.recepcionNumero}`:''}. Consulta sus bodegas actuales y antigüedad en Inventarios → Edad de artículos.`;panel.append(complete);if(entry.recepcionEstado==='CONTABILIZADA')appendInvoiceTransfer(panel,entry);return;}
   const actions=document.createElement('div');actions.className='saved-detail-actions';
   if(inventoryLines.length){
     const controls=document.createElement('div');controls.className='workflow-controls';const warehouse=document.createElement('select');warehouse.append(new Option('Selecciona bodega…',''));(state.apiContext?.warehouses||[]).forEach(x=>warehouse.add(new Option(`${x.codigo} · ${x.nombre}`,x.bodegaId)));const period=document.createElement('select');period.append(new Option('Selecciona periodo…',''));(state.apiContext?.periods||[]).forEach(x=>period.add(new Option(`${x.codigo} · ${x.estado}`,x.periodoInventarioId)));const date=document.createElement('input');date.type='date';date.value=accountingToday();const field=(text,input)=>{const label=document.createElement('label');label.className='workflow-field';const span=document.createElement('span');span.textContent=text;label.append(span,input);return label;};const invoiceDate=document.createElement('input');invoiceDate.type='date';invoiceDate.value=entry.fechaDocumento;invoiceDate.readOnly=true;const warehouseField=field('Bodega',warehouse);warehouseField.hidden=Boolean(entry.recepcionMercanciaId);controls.append(warehouseField,field('Fecha de factura',invoiceDate),field('Fecha contable',date));panel.append(controls);
@@ -1763,7 +1763,7 @@ function renderInventoryOperationPanel() {
     const destinationLabel = destinationName ? `la bodega ${destinationName}` : 'la bodega destino';
     savedHeading.textContent = `Traslado ${created.numero} completado`;
     savedMessage.textContent = `Mercancía disponible en ${destinationLabel}.`;
-    savedZeus.textContent = posted.zeus?.mensaje || '';
+    savedZeus.textContent = accountingDisplayText(posted.zeus?.mensaje || '');
     savedZeus.hidden = !posted.zeus?.mensaje;
     savedObservation.textContent = created.observacion ? `Observaciones: ${created.observacion}` : '';
     savedObservation.hidden = !created.observacion;
@@ -1903,7 +1903,7 @@ function setupMasterCityLookup(record=null) {
         const cities=await apiRequest(`/api/v1/companies/${company}/zeus/cities?q=${encodeURIComponent(query)}`);
         if(request!==sequence||!elements.masterRecordDialog.open||company!==state.erpSession?.company?.id)return;
         choices=cities;list.replaceChildren(...cities.map(city=>new Option(label(city),label(city))));
-      }catch(error){if(request===sequence){elements.masterFormError.textContent=`No se pudieron consultar las ciudades de Zeus: ${error.message}`;elements.masterFormError.hidden=false;}}
+      }catch(error){if(request===sequence){elements.masterFormError.textContent=`No se pudo consultar el catálogo de ciudades: ${error.message}`;elements.masterFormError.hidden=false;}}
     },250);
   });
 }
@@ -1913,10 +1913,10 @@ function openMasterForm(record=null) {
   elements.masterFormFields.replaceChildren(); elements.masterFormError.hidden=true;
   state.masterEditingBranchId=state.masterView==='branches'?record?.id||null:null;
   elements.masterDialogTitle.textContent=editingArticle?'Editar artículo':editingSupplier?'Editar proveedor':editingClient?'Editar cliente':`Nuevo: ${masterViewConfig[state.masterView][0]}`;
-  elements.masterDialogSubtitle.textContent=editingArticle?'Actualiza la información permitida del artículo.':editingSupplier?'Corrige o completa los datos fiscales, de ubicación y contacto del proveedor.':state.masterView==='clients'?'Se sincronizará el tercero en Zeus. El maestro CLIENTES se incorporará al flujo de la primera factura.':'Completa la información requerida.';
+  elements.masterDialogSubtitle.textContent=editingArticle?'Actualiza la información permitida del artículo.':editingSupplier?'Corrige o completa los datos fiscales, de ubicación y contacto del proveedor.':state.masterView==='clients'?'El tercero se sincronizará con el catálogo contable. Su registro de cliente se completará al emitir la primera factura.':'Completa la información requerida.';
   elements.masterRecordDialog.classList.toggle('person-master-dialog',state.masterView==='suppliers'||state.masterView==='clients');
   if(state.masterView==='suppliers'||state.masterView==='clients') {
-    addMasterHeading('1. Identificación',state.masterView==='clients'?'Datos del cliente tal como aparecerán en Zeus.':'Verifica los datos capturados del XML antes de guardarlos.');
+    addMasterHeading('1. Identificación',state.masterView==='clients'?'Datos de identificación del cliente para el catálogo contable.':'Verifica los datos capturados del XML antes de guardarlos.');
     const person=addMasterField('Tipo de persona *','personType','text',[['','Pendiente de confirmación'],['N','Persona natural'],['J','Persona jurídica']]);
     if(editingSupplier)person.value=resolvedSupplierPersonType({...editingSupplier,xmlFields:JSON.parse(editingSupplier.xmlData||'{}')});
     if(editingClient)person.value=editingClient.personType;
@@ -1929,8 +1929,8 @@ function openMasterForm(record=null) {
       addMasterField('Nombres (persona natural)','firstName','text',null,false,false);
       addMasterField('Apellidos (persona natural)','lastName','text',null,false,false);
     }
-    addMasterHeading('2. Ubicación',state.masterView==='clients'?'Selecciona la ciudad de Zeus; los códigos se completan solos.':'Dirección y división política del proveedor.');
-    addMasterField('Buscar ciudad en Zeus *','cityLookup','search',null,true);
+    addMasterHeading('2. Ubicación',state.masterView==='clients'?'Selecciona una ciudad del catálogo para completar sus códigos.':'Dirección y división política del proveedor.');
+    addMasterField('Buscar ciudad *','cityLookup','search',null,true);
     addMasterField('Dirección','address','text',null,true,false);
     const cityCode=addMasterField('Código DANE ciudad','cityCode','text',null,false,false);
     const city=addMasterField('Ciudad','city','text',null,false,false);
@@ -1938,7 +1938,7 @@ function openMasterForm(record=null) {
     const department=addMasterField('Departamento','department','text',null,false,false);
     const countryCode=addMasterField('Código país','countryCode','text',null,false,false);
     const country=addMasterField('País','country','text',null,false,false);
-    const division=addMasterField('División política Zeus','divisionPoliticaZeus','text',null,false,false);
+    const division=addMasterField('División política','divisionPoliticaZeus','text',null,false,false);
     division.readOnly=true;
     [cityCode,city,departmentCode,department,countryCode,country].forEach(field=>field.readOnly=true);
     addMasterField('Código postal','postalCode','text',null,false,false);
@@ -1951,16 +1951,16 @@ function openMasterForm(record=null) {
     addMasterField('Código régimen fiscal','taxSchemeCode','text',null,false,false);
     addMasterField('Régimen fiscal','taxSchemeName','text',null,false,false);
     if(state.masterView==='clients'){
-      addMasterHeading('4. Clasificación Zeus','Se utilizará al crear el maestro CLIENTES con la primera factura.');
-      const seller=addMasterField('Vendedor en Zeus *','seller','text',[['','Cargando vendedores…']]);
-      const kind=addMasterField('Tipo de cliente en Zeus *','clientType','text',[['','Cargando tipos…']]);
+      addMasterHeading('4. Clasificación del cliente','Se utilizará al emitir la primera factura.');
+      const seller=addMasterField('Vendedor *','seller','text',[['','Cargando vendedores…']]);
+      const kind=addMasterField('Tipo de cliente *','clientType','text',[['','Cargando tipos…']]);
       const company=state.erpSession.company.id;
       void apiRequest(`/api/v1/companies/${company}/zeus/client-catalogs`).then(result=>{
         if(company!==state.erpSession?.company?.id||state.masterView!=='clients'||!elements.masterRecordDialog.open)return;
         seller.replaceChildren(new Option('Selecciona vendedor…',''),...(result.vendedores||[]).map(x=>new Option(`${x.codigo} · ${x.nombre||'Sin nombre'}`,x.codigo)));
         kind.replaceChildren(new Option('Selecciona tipo…',''),...(result.tipos||[]).map(x=>new Option(x.codigo,x.codigo)));
         seller.value=editingClient?.seller||'';kind.value=editingClient?.clientType||'';
-      }).catch(error=>{elements.masterFormError.textContent=`No se pudieron cargar vendedor y tipo de cliente de Zeus: ${error.message}`;elements.masterFormError.hidden=false;});
+      }).catch(error=>{elements.masterFormError.textContent=`No se pudieron cargar los vendedores y tipos de cliente: ${error.message}`;elements.masterFormError.hidden=false;});
     }
   }
   else if(state.masterView==='brands') { const name=addMasterField('Nombre de la marca *','name','text',null,true);name.maxLength=100;name.value=record?.nombre||'';addMasterCheck('Activa para reconocimiento','active',record?.activa??true);if(record?.id)elements.masterDialogTitle.textContent='Editar marca'; }
@@ -2030,13 +2030,13 @@ async function saveMasterRecord(event) {
     if(state.masterView==='suppliers'){
       const lookup=elements.masterRecordForm.elements.cityLookup;
       if(!values.cityCode||lookup.dataset.selectedCode!==values.cityCode)
-        throw new Error('Selecciona una ciudad de las opciones de Zeus antes de guardar el proveedor.');
+        throw new Error('Selecciona una ciudad del catálogo antes de guardar el proveedor.');
       const current=findById(data.suppliers,state.masterEditingSupplierId);path='suppliers';payload=supplierApiPayload({identificationType:values.identificationType,identification:values.identification,name:values.name,verificationDigit:values.verificationDigit,commercialName:values.commercialName,taxResponsibility:values.taxResponsibility,taxSchemeCode:values.taxSchemeCode,cityCode:values.cityCode,city:values.city,departmentCode:values.departmentCode,department:values.department,postalCode:values.postalCode,countryCode:values.countryCode,country:values.country,contactName:values.contactName,phone:values.phone,email:values.email,website:values.website,xmlData:current?.xmlData||null});}
     else if(state.masterView==='clients'){
       if(!['N','J'].includes(values.personType))throw new Error('Selecciona el tipo de persona del cliente.');
       if(!values.cityCode||elements.masterRecordForm.elements.cityLookup.dataset.selectedCode!==values.cityCode)
-        throw new Error('Selecciona una ciudad de las opciones de Zeus antes de guardar.');
-      if(!values.seller||!values.clientType)throw new Error('Selecciona vendedor y tipo de cliente del catálogo de Zeus.');
+        throw new Error('Selecciona una ciudad del catálogo antes de guardar.');
+      if(!values.seller||!values.clientType)throw new Error('Selecciona vendedor y tipo de cliente del catálogo contable.');
       if(values.personType==='N'&&(!values.firstName?.trim()||!values.lastName?.trim()))throw new Error('Completa nombres y apellidos de la persona natural.');
       path='clients';payload={...supplierApiPayload({identificationType:values.identificationType,identification:values.identification,name:values.name,verificationDigit:values.verificationDigit,commercialName:values.commercialName,taxResponsibility:values.taxResponsibility,taxSchemeCode:values.taxSchemeCode,taxSchemeName:values.taxSchemeName,address:values.address,cityCode:values.cityCode,city:values.city,departmentCode:values.departmentCode,department:values.department,postalCode:values.postalCode,countryCode:values.countryCode,country:values.country,contactName:values.contactName,phone:values.phone,email:values.email,website:values.website}),tipoPersona:values.personType,nombre1:values.firstName?.trim()||null,apellido1:values.lastName?.trim()||null,vendedorZeus:values.seller,tipoClienteZeus:values.clientType};
     }
@@ -2053,7 +2053,7 @@ async function saveMasterRecord(event) {
       payload.datosXmlJson=JSON.stringify(fields);
     }
     const editingArticle=state.masterView==='articles'&&state.masterEditingArticleId;const editingSupplier=state.masterView==='suppliers'&&state.masterEditingSupplierId;const editingClient=state.masterView==='clients'&&state.masterEditingClientId;const endpoint=editingArticle?`${base}/articles/${editingArticle}`:editingSupplier?`${base}/suppliers/${editingSupplier}`:editingClient?`${base}/clients/${editingClient}`:`${base}/${path}`;
-    await apiRequest(endpoint,{method:editingArticle||editingSupplier||editingClient?'PUT':'POST',body:JSON.stringify(payload)});state.masterEditingArticleId=null;state.masterEditingSupplierId=null;state.masterEditingClientId=null;await loadApiCompanyContext();closeErpDialog(elements.masterRecordDialog);renderMasterView();showMasterNotice(editingArticle?'Artículo actualizado correctamente.':editingSupplier?'Proveedor actualizado correctamente.':editingClient?'Cliente actualizado correctamente.':state.masterView==='clients'?'Cliente guardado en ERP. Consulta el estado de su tercero en Zeus en este maestro.':'Registro guardado correctamente.');if(state.invoice)renderInvoice();
+    await apiRequest(endpoint,{method:editingArticle||editingSupplier||editingClient?'PUT':'POST',body:JSON.stringify(payload)});state.masterEditingArticleId=null;state.masterEditingSupplierId=null;state.masterEditingClientId=null;await loadApiCompanyContext();closeErpDialog(elements.masterRecordDialog);renderMasterView();showMasterNotice(editingArticle?'Artículo actualizado correctamente.':editingSupplier?'Proveedor actualizado correctamente.':editingClient?'Cliente actualizado correctamente.':state.masterView==='clients'?'Cliente guardado en Nexo. Consulta aquí el estado de la sincronización contable.':'Registro guardado correctamente.');if(state.invoice)renderInvoice();
   } catch(error) { elements.masterFormError.textContent=error.message||'No fue posible guardar el registro.'; elements.masterFormError.hidden=false; }
 }
 
@@ -3025,7 +3025,7 @@ function renderInvoice() {
     ['Proveedor', invoice.supplier.name || 'No informado'],
     ['Identificación proveedor', `${invoice.supplier.identificationType||'Tipo pendiente'} ${invoice.supplier.identification||'No informada'}`],
     ['Tipo de persona', ({J:'Persona jurídica',N:'Persona natural'})[resolvedSupplierPersonType(invoice.supplier)]||'Pendiente de confirmación'],
-    ['División política Zeus', supplierPoliticalDivision(invoice.supplier)||'Pendiente: revisar país y código de ciudad'],
+    ['División política', supplierPoliticalDivision(invoice.supplier)||'Pendiente: revisar país y código de ciudad'],
     ['Fecha', invoice.issueDate || 'No informada'],
     ['Vencimiento', invoice.dueDate || 'No informado'],
   ].forEach(([label, value]) => {

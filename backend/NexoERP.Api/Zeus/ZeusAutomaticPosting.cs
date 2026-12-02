@@ -15,16 +15,16 @@ public sealed partial class ZeusRepository
         if(await q.ExecuteScalarAsync(ct) as string!="CONTABILIZADA")throw new ArgumentException("La entrada debe estar contabilizada en esta empresa.");
         q.CommandText="SELECT Estado FROM core.ZeusEnvio WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E AND RecepcionMercanciaId=@R";
         var state=await q.ExecuteScalarAsync(ct) as string;
-        if(state is "PENDIENTE" or "ENVIANDO" or "CONTABILIZADO" or "INCIERTO")return new(state,"ERP contabilizado. Zeus: "+state+". Consulta Seguimiento; no repitas la entrada.");
+        if(state is "PENDIENTE" or "ENVIANDO" or "CONTABILIZADO" or "INCIERTO")return new(state,"Entrada registrada en Nexo. Contabilización: "+state+". Revisa el comprobante en Seguimiento.");
         q.CommandText="SELECT Configuracion FROM core.ZeusConfiguracion WITH(HOLDLOCK) WHERE EmpresaId=@E";
         var configuration=await q.ExecuteScalarAsync(ct) as string;
-        if(configuration is null)return new("NO_CONFIGURADO","ERP contabilizado. Zeus no tiene configuración para esta empresa; no se envió el comprobante.");
+        if(configuration is null)return new("NO_CONFIGURADO","Entrada registrada en Nexo. Configura la integración contable para enviar el comprobante.");
         Add(q,"@U",user);
         q.CommandText="IF NOT EXISTS(SELECT 1 FROM core.ZeusEnvio WHERE EmpresaId=@E AND RecepcionMercanciaId=@R) INSERT core.ZeusEnvio(EmpresaId,RecepcionMercanciaId) VALUES(@E,@R);";await q.ExecuteNonQueryAsync(ct);
         ZeusSnapshot snapshot;
         try
         {
-            if(!JsonSerializer.Deserialize<ZeusSettings>(configuration)!.Habilitado)throw new ArgumentException("El envío contable a Zeus está deshabilitado para esta empresa.");
+            if(!JsonSerializer.Deserialize<ZeusSettings>(configuration)!.Habilitado)throw new ArgumentException("Habilita la integración contable para enviar comprobantes de esta empresa.");
             q.CommandText="""
                 SELECT d.XmlOriginal,COALESCE((SELECT SUM(l.Retencion) FROM comp.DocumentoProveedorLinea l WHERE l.EmpresaId=d.EmpresaId AND l.DocumentoProveedorId=d.DocumentoProveedorId),0)
                 FROM inv.RecepcionMercancia r JOIN comp.DocumentoProveedor d ON d.EmpresaId=r.EmpresaId AND d.DocumentoProveedorId=r.DocumentoProveedorId WHERE r.EmpresaId=@E AND r.RecepcionMercanciaId=@R;
@@ -43,7 +43,7 @@ public sealed partial class ZeusRepository
         catch(ArgumentException e)
         {
             q.CommandText="UPDATE core.ZeusEnvio SET Estado='REQUIERE_REVISION',Error=@Error,ActualizadoEnUtc=SYSUTCDATETIME() WHERE EmpresaId=@E AND RecepcionMercanciaId=@R";Add(q,"@Error",e.Message);await q.ExecuteNonQueryAsync(ct);
-            return new("REQUIERE_REVISION","ERP contabilizado; Zeus pendiente de corregir: "+e.Message);
+            return new("REQUIERE_REVISION","Entrada registrada en Nexo. Corrige el comprobante contable. "+e.Message);
         }
         q.CommandText="""
             UPDATE core.ZeusEnvio SET Estado='PENDIENTE',Snapshot=@J,AprobadoPor=@U,Error=NULL,ActualizadoEnUtc=SYSUTCDATETIME() WHERE EmpresaId=@E AND RecepcionMercanciaId=@R;
@@ -51,7 +51,7 @@ public sealed partial class ZeusRepository
             VALUES(@E,@U,'ZEUS_ENCOLAR_ENTRADA','inv.RecepcionMercancia',CONVERT(nvarchar(100),@R),@J,'ZEUS');
             """;
         Add(q,"@J",SerializeSnapshot(snapshot));await q.ExecuteNonQueryAsync(ct);
-        return new("PENDIENTE","ERP contabilizado. Envío a Zeus registrado automáticamente; consulta su resultado en Seguimiento.");
+        return new("PENDIENTE","Entrada registrada en Nexo. Envío contable en cola. Consulta su resultado en Seguimiento.");
     }
     public async Task<ZeusPostingStatus> RetryAutomaticAsync(long company,long receipt,long user,CancellationToken ct)
     {
@@ -64,8 +64,8 @@ public sealed partial class ZeusRepository
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var q=Command(c,"SELECT Estado,Error,Fuente,Documento FROM core.ZeusEnvio WHERE EmpresaId=@E AND RecepcionMercanciaId=@R",company);Add(q,"@R",receipt);
         await using var r=await q.ExecuteReaderAsync(ct);
-        if(!await r.ReadAsync(ct))return new("SIN_ENVIO","No hay envío a Zeus registrado para esta entrada.");
-        return new(r.GetString(0),r.IsDBNull(1)?$"Zeus: {r.GetString(0)}. Comprobante: {(r.IsDBNull(2)?"":r.GetString(2))} {(r.IsDBNull(3)?"":r.GetString(3))}":r.GetString(1));
+        if(!await r.ReadAsync(ct))return new("SIN_ENVIO","No hay envío al sistema contable registrado para esta entrada.");
+        return new(r.GetString(0),r.IsDBNull(1)?$"Contabilización: {r.GetString(0)}. Comprobante: {(r.IsDBNull(2)?"":r.GetString(2))} {(r.IsDBNull(3)?"":r.GetString(3))}":r.GetString(1));
     }
     internal async Task<bool> SupplierStillSendingAsync(long company,long supplier,CancellationToken ct)
     {

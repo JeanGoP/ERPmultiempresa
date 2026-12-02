@@ -78,8 +78,8 @@ async function openInvoiceTransfer(entry){
           const pending = posting.filter(item => item.estado==='PENDIENTE').length;
           const review = posting.filter(item => item.estado==='REQUIERE_REVISION').length;
           const messages = [result.traslados ? 'Factura trasladada. Se conservaron su origen, edad y cuenta por pagar.' : 'Toda la mercancía ya se encuentra en la bodega destino.'];
-          if (pending) messages.push(`Envíos a Zeus registrados: ${pending}.`);
-          if (review) messages.push(`Traslados por revisar en Seguimiento Zeus: ${review}.`);
+          if (pending) messages.push(`Envíos contables registrados: ${pending}.`);
+          if (review) messages.push(`Traslados por revisar en Seguimiento contable: ${review}.`);
           showSuccess(messages.join(' '));
         }
         dialog.close();

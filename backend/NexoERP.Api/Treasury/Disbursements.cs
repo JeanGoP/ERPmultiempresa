@@ -48,7 +48,7 @@ public sealed class DisbursementRepository(TenantConnectionFactory connections)
         if(lines.Where(l=>l.Tipo=="FACTURA").GroupBy(l=>l.DocumentoPorPagarId).Any(g=>g.Count()>1))
             throw new ArgumentException("Una factura no puede repetirse en el egreso.");
         if(lines.Where(l=>l.Tipo=="FACTURA_ZEUS").GroupBy(l=>l.ObligacionZeus).Any(g=>g.Count()>1))
-            throw new ArgumentException("Una cuota histórica de Zeus no puede repetirse en el egreso.");
+            throw new ArgumentException("Una cuota histórica no puede repetirse en el egreso.");
         if(lines.Sum(l=>l.Valor)>1000000000000m)
             throw new ArgumentException("El total del borrador no puede superar un billón.");
         return input with{Moneda=currency,BancoCaja=Text(input.BancoCaja,100,"banco o caja",false),

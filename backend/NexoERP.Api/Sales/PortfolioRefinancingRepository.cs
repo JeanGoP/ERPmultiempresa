@@ -127,18 +127,18 @@ public sealed class PortfolioRefinancingRepository(TenantConnectionFactory conne
         await using(var r=await q.ExecuteReaderAsync(ct))
         {
             if(!await r.ReadAsync(ct)||r.GetString(4)!="CONTABILIZADO"||r.GetString(5)!="LIBRE"||r.GetDecimal(3)<=0||r.IsDBNull(6)||r.IsDBNull(7))
-                throw new ArgumentException("La factura debe tener saldo, estar confirmada en Zeus y no tener otra refinanciación en proceso.");
+                throw new ArgumentException("La factura debe tener saldo, estar confirmada en contabilidad y no tener otra refinanciación en proceso.");
             branch=r.GetInt64(0);client=r.GetInt64(1);invoiceDate=r.GetDateTime(2);balance=r.GetDecimal(3);
-            original=JsonSerializer.Deserialize<ZeusSnapshot>(r.GetString(6))??throw new ArgumentException("La factura no tiene comprobante Zeus válido.");
+            original=JsonSerializer.Deserialize<ZeusSnapshot>(r.GetString(6))??throw new ArgumentException("La factura no tiene comprobante contable válido.");
             document=r.GetString(7).Trim();version=r.GetInt32(8);invoiceNumber=r.GetString(9);branchName=r.GetString(10);
         }
         if(input.FechaContable.ToDateTime(TimeOnly.MinValue)<invoiceDate)
             throw new ArgumentException("La nota no puede tener fecha anterior a la factura.");
         if(original.ClienteDocumento is not { Tipo:"FACTURA" } customer ||
            string.IsNullOrWhiteSpace(customer.CuentaCliente)||original.Origen.ProveedorId!=client)
-            throw new ArgumentException("La factura no tiene referencia de cartera verificable en Zeus.");
+            throw new ArgumentException("La factura no tiene referencia de cartera verificable en el sistema contable.");
         if(customer.FacturaUsaConsecutivoZeus && (document.Length!=10||!document.StartsWith(original.Configuracion.Serie,StringComparison.Ordinal)||!document[2..].All(char.IsDigit)))
-            throw new ArgumentException("El consecutivo de la factura no coincide con Zeus.");
+            throw new ArgumentException("El consecutivo de la factura no coincide con el sistema contable.");
         var actualInvoice=customer.FacturaUsaConsecutivoZeus
             ?customer.CarteraConsecutivoCompleto?document:document[2..]
             :original.Origen.Factura;
@@ -160,36 +160,36 @@ public sealed class PortfolioRefinancingRepository(TenantConnectionFactory conne
             WHERE a.EmpresaId=@E AND a.FacturaVentaId=@Invoice AND (r.ZeusEstado NOT IN('CONTABILIZADO','REVERTIDO') OR r.ReversionEstado IN('PENDIENTE','ENVIANDO','INCIERTO'))
             """;
         if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=0)
-            throw new ArgumentException("Hay recaudos de esta factura sin confirmar en Zeus. Concílialos antes de refinanciar.");
+            throw new ArgumentException("Hay recaudos de esta factura sin confirmar en el sistema contable. Concílialos antes de refinanciar.");
         var increment=newBalance-balance;
         if(increment<0)throw new ArgumentException("La reducción de deuda requiere una cuenta y autorización de condonación; esta nota solo permite reprogramar o incrementar el saldo.");
         if(increment>0&&(string.IsNullOrWhiteSpace(input.CuentaIngresoZeus)||input.CuentaIngresoZeus.Length>16))
-            throw new ArgumentException("Selecciona la cuenta de ingreso Zeus para el incremento de financiación.");
-        if(input.CentroCostoZeus?.Length>16)throw new ArgumentException("Centro de costo Zeus demasiado largo.");
+            throw new ArgumentException("Selecciona la cuenta de ingreso para el incremento de financiación.");
+        if(input.CentroCostoZeus?.Length>16)throw new ArgumentException("Centro de costo contable demasiado largo.");
         q.CommandText="SELECT COUNT(*) FROM core.PeriodoInventario WHERE EmpresaId=@E AND Estado IN('ABIERTO','REABIERTO') AND @Date BETWEEN FechaInicio AND FechaFin";
         ZeusRepository.Add(q,"@Date",input.FechaContable.ToDateTime(TimeOnly.MinValue));
         if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("Abre el período de la fecha contable antes de crear la nota.");
         q.CommandText="SELECT Configuracion FROM core.ZeusConfiguracion WHERE EmpresaId=@E";
-        var current=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura Zeus para la empresa."))!;
+        var current=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura la integración contable para la empresa."))!;
         if(!current.Habilitado||current.ServidorEsperado!=original.Configuracion.ServidorEsperado||current.BaseEsperada!=original.Configuracion.BaseEsperada)
-            throw new ArgumentException("La factura pertenece a otro destino Zeus o la integración está deshabilitada.");
+            throw new ArgumentException("La factura pertenece a otro destino contable o la integración está deshabilitada.");
         if(!(current.FuentesAutomaticas??[]).Any(x=>x.Movimiento=="NOTA_CARTERA"&&x.SucursalId==branch))
-            throw new ArgumentException("Configura una fuente de nota de cartera para esta sucursal en Integración Zeus.");
+            throw new ArgumentException("Configura una fuente de nota de cartera para esta sucursal en Integración contable.");
         var route=ZeusRouting.Resolve(current,branch,"NOTA_CARTERA",branchName);
         if(increment>0)
         {
             var chart=await zeus.ChartAsync(company,route,ct);
             if(!chart.Any(x=>x.Codigo==input.CuentaIngresoZeus&&x.Codigo.StartsWith("4",StringComparison.Ordinal)))
-                throw new ArgumentException("Selecciona una cuenta de ingreso clase 4 habilitada y de detalle en Zeus.");
+                throw new ArgumentException("Selecciona una cuenta de ingreso clase 4 habilitada y de detalle.");
             var dims=await zeus.AccountingDimensionsAsync(company,route,ct);
             if(dims.CuentasRequierenCentroCosto.Contains(input.CuentaIngresoZeus!,StringComparer.OrdinalIgnoreCase)&&
                !dims.CentrosCosto.Any(x=>x.Codigo==input.CentroCostoZeus))
-                throw new ArgumentException("Esta cuenta de ingreso requiere un centro de costo Zeus habilitado y de detalle.");
+                throw new ArgumentException("Esta cuenta de ingreso requiere un centro de costo contable habilitado y de detalle.");
             if(!string.IsNullOrWhiteSpace(input.CentroCostoZeus)&&!dims.CentrosCosto.Any(x=>x.Codigo==input.CentroCostoZeus))
-                throw new ArgumentException("Selecciona un centro de costo Zeus válido.");
+                throw new ArgumentException("Selecciona un centro de costo contable válido.");
         }
         var receivableMovement=original.Movimientos.FirstOrDefault(m=>m.Regla.Concepto=="CLIENTE")
-            ??throw new ArgumentException("La factura no conserva su movimiento original de cartera en Zeus.");
+            ??throw new ArgumentException("La factura no conserva su movimiento original de cartera en el sistema contable.");
         if(receivableMovement.Regla.Cuenta!=customer.CuentaCliente)
             throw new ArgumentException("La cuenta de cartera del comprobante no coincide con la factura guardada.");
         var receivable=receivableMovement.Regla with{Concepto="CLIENTE"};

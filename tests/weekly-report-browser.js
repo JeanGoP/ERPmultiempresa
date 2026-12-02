@@ -9,6 +9,7 @@ const {chromium}=require('playwright');
     await page.evaluate(sample=>{
       window.state={erpSession:{company:{id:3,name:'EMPRESA DE PRUEBA',nit:'001234-5'}}};window.elements={breadcrumbCurrent:document.querySelector('#current')};window.editAllowed=true;window.hasPermission=permission=>permission!=='INFORMES.SEMANAL.EDITAR'||editAllowed;window.hideWorkspaces=()=>document.querySelector('#weeklyReportModule').hidden=true;
       window.calls=[];window.pending=[];window.slow=false;window.saved=null;window.failSave=false;window.failRead=false;window.fixture=sample;window.downloads=[];
+      sample.fuentes.find(source=>source.origen==='ZEUS_CARTERA').mensaje='Saldo confirmado en Zeus.';
       window.apiRequest=async(url,options={})=>{
         calls.push({url,method:options.method||'GET'});
         if(options.method==='PUT'){window.saved=JSON.parse(options.body);if(failSave)throw new Error('Los datos cambiaron. Consulta nuevamente antes de guardar.');for(const key of ['metas','capturas','centros','cuentasCartera','gruposProveedor'])fixture[key]=saved[key];fixture.version++;return {version:fixture.version};}
@@ -23,8 +24,9 @@ const {chromium}=require('playwright');
       };
       window.download=(name,blob)=>downloads.push({name,blob});
     },fixture());
-    for(const file of ['customer-money-input.js','payment-report-excel.js','kardex-excel.js','weekly-report.js'])await page.addScriptTag({path:path.join(base,'public',file)});
+    for(const file of ['accounting-display-text.js','customer-money-input.js','payment-report-excel.js','kardex-excel.js','weekly-report.js'])await page.addScriptTag({path:path.join(base,'public',file)});
     await page.click('#weeklyReportNav');await page.waitForFunction(()=>!document.querySelector('#weeklyReportExcel').disabled);assert.equal(await page.locator('#weeklyReportSources .weekly-source').count(),6);assert.equal(await page.locator('.weekly-section').count(),10);
+    assert.equal(await page.locator('#weeklyReportSources [title="Saldo confirmado en el sistema contable."]').count(),1);
     const month=page.locator('#weeklyReportForm [name="mes"]'),cutoff=page.locator('#weeklyReportForm [name="corte"]');await month.fill('2026-09');await month.dispatchEvent('change');await cutoff.fill('2026-09-12');await cutoff.dispatchEvent('change');await page.waitForFunction(()=>!document.querySelector('#weeklyReportExcel').disabled&&calls.at(-1).url.includes('corte=2026-09-12'));
     assert.equal(await cutoff.getAttribute('max'),'2026-09-30');const currentMax=await month.getAttribute('max');assert.ok(currentMax>='2026-09');
     assert.match(await page.locator('#weeklyReportProviders').innerText(),/334,56/);assert.match(await page.locator('#weeklyReportOthers').innerText(),/Sin clasificar/);assert.match(await page.locator('#weeklyReportDeclared').innerText(),/Pendiente/);assert.equal(await page.locator('#weeklyReportModule img').count(),0);
@@ -56,7 +58,7 @@ const {chromium}=require('playwright');
     await page.click('#weeklyReportExcel');await page.waitForFunction(()=>downloads.length===1);assert.match(await page.evaluate(()=>downloads[0].name),/corte-2026-09-11\.xlsx$/);assert.ok(await page.evaluate(()=>downloads[0].blob.size)>20000);
     await page.evaluate(()=>{const create=document.createElement.bind(document);document.createElement=(name,...args)=>{const node=create(name,...args);if(name==='iframe')node.addEventListener('load',()=>node.contentWindow.print=()=>window.printed=node.contentDocument.body.innerText,{once:true});return node;};});await page.click('#weeklyReportPrint');await page.waitForFunction(()=>window.printed);assert.match(await page.evaluate(()=>printed),/Detalle semanal de motos/);await page.locator('iframe').evaluateAll(nodes=>nodes.forEach(node=>node.remove()));
     await page.evaluate(()=>window.failRead=true);await page.getByRole('button',{name:'Consultar',exact:true}).click();
-    await page.waitForFunction(()=>document.querySelector('#weeklyReportStatus').textContent.includes('observaciones sobre Zeus'));
+    await page.waitForFunction(()=>document.querySelector('#weeklyReportStatus').textContent.includes('observaciones contables'));
     assert.match(await page.locator('#weeklyReportMotos').innerText(),/3\.570,00/);
     assert.equal(await page.locator('#weeklyReportSources .weekly-source').filter({hasText:'Pendiente'}).count(),4);
     await page.evaluate(()=>window.failRead=false);await page.getByRole('button',{name:'Consultar',exact:true}).click();

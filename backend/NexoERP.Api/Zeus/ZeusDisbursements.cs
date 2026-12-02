@@ -27,7 +27,7 @@ public sealed partial class ZeusTransport : IDisbursementCheck
         if(snapshot.Proveedor.CodigoProveedor==snapshot.Proveedor.CodigoTercero)
         {
             var supplier=await SupplierExists(c,null,snapshot.Proveedor.CodigoProveedor,ct);
-            if(!supplier.Third||!supplier.Supplier)throw new ArgumentException("Envía primero el proveedor a Zeus desde su maestro.");
+            if(!supplier.Third||!supplier.Supplier)throw new ArgumentException("Sincroniza primero el proveedor desde su maestro.");
         }
         await CheckPayment(c,null,snapshot,ct);
     }
@@ -35,13 +35,13 @@ public sealed partial class ZeusTransport : IDisbursementCheck
     {
         var payment=s.Egreso!;
         if(payment is null||s.Movimientos.Sum(m=>m.Valor)!=0)throw new ArgumentException("Egreso sin balance contable válido.");
-        var account=(await CashAccounts(c,tx,ct)).SingleOrDefault(a=>a.Codigo==payment.CuentaSalida)??throw new ArgumentException("Cuenta de caja/banco no habilitada en Zeus.");
-        if(account.Banco!=payment.Banco)throw new ArgumentException("El banco asociado a la cuenta cambió en Zeus; revisa la configuración.");
+        var account=(await CashAccounts(c,tx,ct)).SingleOrDefault(a=>a.Codigo==payment.CuentaSalida)??throw new ArgumentException("Cuenta de caja/banco no habilitada en el catálogo contable.");
+        if(account.Banco!=payment.Banco)throw new ArgumentException("El banco asociado a la cuenta cambió. Revisa la configuración contable.");
         await using var q=c.CreateCommand();q.Transaction=tx;
         q.CommandText="SELECT COUNT(*) FROM dbo.FUENTES WHERE IDFUENTE=@F AND IDTIPDOC='003' AND Deshabilitado=0";q.Parameters.AddWithValue("@F",s.Configuracion.Fuente);
-        if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("La fuente de la sucursal no es un comprobante de egreso habilitado en Zeus (tipo 003).");
+        if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("La fuente de la sucursal no es un comprobante de egreso habilitado en el catálogo contable (tipo 003).");
         q.CommandText="SELECT SIMONEDA FROM dbo.MONEDAS WHERE IDMONEDA=@M AND Deshabilitado=0";q.Parameters.AddWithValue("@M",payment.MonedaZeus);
-        var kind=await q.ExecuteScalarAsync(ct);if(kind is null)throw new ArgumentException("El medio de pago configurado no está habilitado en Zeus.");
+        var kind=await q.ExecuteScalarAsync(ct);if(kind is null)throw new ArgumentException("El medio de pago configurado no está habilitado en el catálogo contable.");
         if(Convert.ToInt32(kind) is not(0 or 1)&&string.IsNullOrWhiteSpace(payment.Referencia))throw new ArgumentException("Ingresa la referencia de transferencia o el número de cheque.");
         foreach(var movement in s.Movimientos)
         {
@@ -70,7 +70,7 @@ public sealed partial class ZeusTransport : IDisbursementCheck
             q.Parameters.AddWithValue("@Ref",invoice.Referencia);
             var balance=await q.ExecuteScalarAsync(ct);
             if(balance is null or DBNull||Convert.ToDecimal(balance)<invoice.Valor)
-                throw new ArgumentException($"El saldo de la cuota {invoice.Numero} cambió en Zeus. Actualiza antes de pagar.");
+                throw new ArgumentException($"El saldo de la cuota {invoice.Numero} cambió en el sistema contable. Actualiza antes de pagar.");
         }
         return s with{Egreso=payment with{IndicadorSalida=account.Indicador,CuentaBancaria=account.CuentaBancaria}};
     }
@@ -81,7 +81,7 @@ public sealed partial class ZeusTransport : IDisbursementCheck
             await using var q=c.CreateCommand();q.Transaction=tx;q.CommandText="SELECT SUM(VALORTRA) FROM dbo.TRANSAC WHERE IDFUENTE=@F AND NUMDOCTRA=@N AND CODICTA=@A AND CLIPRV=@P AND NITTRA=@T AND TIPOFAC=@Type AND NUMEFAC=@Invoice AND ISNULL(REFEFAC,'')=@Ref AND BU=@Bu AND CONVERT(date,VENCEFAC)=@Due AND INDCPITRA='3' AND STATUSTRA IN('AC','XA')";
             foreach(var p in new (string,object)[]{("@F",s.Configuracion.Fuente),("@N",number),("@A",invoice.Cuenta),("@P",s.Proveedor.CodigoProveedor),("@T",s.Proveedor.CodigoTercero),("@Type",invoice.Tipo),("@Invoice",invoice.Numero),("@Ref",invoice.Referencia),("@Bu",invoice.UnidadNegocio)})q.Parameters.AddWithValue(p.Item1,p.Item2);
             q.Parameters.Add("@Due",SqlDbType.Date).Value=invoice.Vencimiento.Date;
-            var value=await q.ExecuteScalarAsync(ct);if(value is null or DBNull||Convert.ToDecimal(value)!=invoice.Valor)throw new InvalidOperationException($"Zeus no confirmó la aplicación exacta a la factura {invoice.Numero}.");
+            var value=await q.ExecuteScalarAsync(ct);if(value is null or DBNull||Convert.ToDecimal(value)!=invoice.Valor)throw new InvalidOperationException($"El sistema contable no confirmó la aplicación exacta a la factura {invoice.Numero}.");
         }
     }
 }

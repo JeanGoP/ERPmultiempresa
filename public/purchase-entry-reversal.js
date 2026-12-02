@@ -44,7 +44,7 @@
       const info=document.createElement('section');info.className='purchase-reversal-result';
       const title=document.createElement('h3');title.textContent=mixed?'Factura mixta revertida en Nexo':'Entrada revertida en Nexo';
       const details=document.createElement('p');details.textContent=[data.fechaContable&&`Fecha: ${labelDate(data.fechaContable)}`,data.motivo&&`Motivo: ${data.motivo}`].filter(Boolean).join(' · ');
-      const zeus=document.createElement('p');zeus.textContent=data.zeus?.mensaje||'Consulta el estado del contrasiento en Zeus.';
+      const zeus=document.createElement('p');zeus.textContent=accountingDisplayText(data.zeus?.mensaje)||'Consulta el estado contable del contrasiento.';
       zeus.dataset.reversalZeus=data.zeus?.estado||'';
       const refresh=document.createElement('button');refresh.type='button';refresh.className='button secondary';refresh.textContent='Actualizar estado';
       refresh.addEventListener('click',()=>void load());
@@ -60,10 +60,10 @@
       if(['RECHAZADO','INCIERTO'].includes(data.zeus?.estado)){
         const reconcile=data.zeus.estado==='INCIERTO',action=document.createElement('button');
         action.type='button';action.className='button secondary';
-        action.textContent=reconcile?'Conciliar en Zeus sin reenviar':'Reintentar solo Zeus';
+        action.textContent=reconcile?'Conciliar comprobante':'Reintentar contabilización';
         action.addEventListener('click',async()=>{
           if(posting||!current())return;posting=true;action.disabled=refresh.disabled=close.disabled=true;
-          message(reconcile?'Verificando el comprobante en Zeus…':'Registrando el reintento del contrasiento…');
+          message(reconcile?'Verificando el comprobante contable…':'Registrando el reintento del contrasiento…');
           try{
             const next=await apiRequest(`${base(company,entry.documentoProveedorId)}/reversal/${reconcile?'reconcile':'retry'}`,{method:'POST',body:'{}'});
             if(current())result(next);
@@ -76,7 +76,7 @@
     }
 
     function form(status={}){
-      content.innerHTML=`<p class="purchase-reversal-explanation">${mixed?'Se revertirá la factura completa: mercancía, servicios contabilizados y cuenta por pagar. Los procesos pendientes se cancelarán. Se conservarán las cuentas, impuestos y centros de costo originales.':'Se registrarán los movimientos contrarios de inventario, seriales y cuenta por pagar.'} Si la factura ya está contabilizada en Zeus, se enviará su contrasiento conservando el comprobante original.</p>
+      content.innerHTML=`<p class="purchase-reversal-explanation">${mixed?'Se revertirá la factura completa: mercancía, servicios contabilizados y cuenta por pagar. Los procesos pendientes se cancelarán. Se conservarán las cuentas, impuestos y centros de costo originales.':'Se registrarán los movimientos contrarios de inventario, seriales y cuenta por pagar.'} Si la factura ya está contabilizada, se enviará su contrasiento conservando el comprobante original.</p>
         <form><div class="purchase-reversal-date"><label>Fecha contable<input name="fecha" type="date" required></label><p data-reversal-period></p></div>
         <label>Motivo de la reversión<textarea name="motivo" rows="3" minlength="10" maxlength="500" required placeholder="Describe el error que deseas corregir"></textarea></label>
         <p class="purchase-reversal-limit">La operación se bloqueará si la mercancía ya fue vendida, trasladada o utilizada, o si la factura tiene pagos o procesos que deban resolverse antes.</p>

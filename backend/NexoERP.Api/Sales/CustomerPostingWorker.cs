@@ -13,13 +13,13 @@ public sealed class CustomerPostingQueue(TenantConnectionFactory connections)
     {
         await using var c=await connections.OpenAsync(null,true,ct);
         await using var q=c.CreateCommand();q.CommandText="""
-            UPDATE ven.FacturaVenta SET ZeusEstado='INCIERTO',ZeusError=N'Envío interrumpido. Conciliar en Zeus antes de reintentar.',ZeusActualizadoEnUtc=SYSUTCDATETIME()
+            UPDATE ven.FacturaVenta SET ZeusEstado='INCIERTO',ZeusError=N'Envío interrumpido. Conciliar en el sistema contable antes de reintentar.',ZeusActualizadoEnUtc=SYSUTCDATETIME()
             WHERE ZeusEstado='ENVIANDO' AND ZeusActualizadoEnUtc<DATEADD(minute,-10,SYSUTCDATETIME());
-            UPDATE cxc.ReciboCaja SET ZeusEstado='INCIERTO',ZeusError=N'Envío interrumpido. Conciliar en Zeus antes de reintentar.',ZeusActualizadoEnUtc=SYSUTCDATETIME()
+            UPDATE cxc.ReciboCaja SET ZeusEstado='INCIERTO',ZeusError=N'Envío interrumpido. Conciliar en el sistema contable antes de reintentar.',ZeusActualizadoEnUtc=SYSUTCDATETIME()
             WHERE ZeusEstado='ENVIANDO' AND ZeusActualizadoEnUtc<DATEADD(minute,-10,SYSUTCDATETIME());
-            UPDATE cxc.ReciboCaja SET ReversionEstado='INCIERTO',ReversionError=N'Envío de reversión interrumpido. Conciliar en Zeus antes de reintentar.',ReversionActualizadoEnUtc=SYSUTCDATETIME()
+            UPDATE cxc.ReciboCaja SET ReversionEstado='INCIERTO',ReversionError=N'Envío de reversión interrumpido. Conciliar en el sistema contable antes de reintentar.',ReversionActualizadoEnUtc=SYSUTCDATETIME()
             WHERE ReversionEstado='ENVIANDO' AND ReversionActualizadoEnUtc<DATEADD(minute,-10,SYSUTCDATETIME());
-            UPDATE ven.RefinanciacionCartera SET ZeusEstado='INCIERTO',ZeusError=N'Envío interrumpido. Conciliar en Zeus antes de reintentar.',ZeusActualizadoEnUtc=SYSUTCDATETIME()
+            UPDATE ven.RefinanciacionCartera SET ZeusEstado='INCIERTO',ZeusError=N'Envío interrumpido. Conciliar en el sistema contable antes de reintentar.',ZeusActualizadoEnUtc=SYSUTCDATETIME()
             WHERE ZeusEstado='ENVIANDO' AND ZeusActualizadoEnUtc<DATEADD(minute,-10,SYSUTCDATETIME());
             UPDATE f SET RefinanciacionEstado='INCIERTO' FROM ven.FacturaVenta f
             JOIN ven.RefinanciacionCartera n ON n.EmpresaId=f.EmpresaId AND n.FacturaVentaId=f.FacturaVentaId
@@ -84,7 +84,7 @@ public sealed class CustomerPostingQueue(TenantConnectionFactory connections)
         await using(var r=await q.ExecuteReaderAsync(ct))
         {
             if(!await r.ReadAsync(ct)||r.GetString(1)!="CONTABILIZADO"||r.GetString(2) is not("ENVIANDO" or "INCIERTO"))
-                throw new InvalidOperationException("El recibo o su reversión cambiaron antes de confirmar Zeus.");
+                throw new InvalidOperationException("El recibo o su reversión cambiaron antes de confirmar la contabilización.");
             type=r.GetString(0);user=r.GetInt64(4);
         }
         if(result.Estado=="CONTABILIZADO")
@@ -154,9 +154,9 @@ public sealed class CustomerPostingQueue(TenantConnectionFactory connections)
             snapshot=JsonSerializer.Deserialize<ZeusSnapshot>(r.GetString(0))!;branch=r.GetInt64(1);branchName=r.GetString(2);
         }
         q.CommandText="SELECT Configuracion FROM core.ZeusConfiguracion WITH(HOLDLOCK) WHERE EmpresaId=@E";
-        var current=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura Zeus."))!;
+        var current=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura la integración contable."))!;
         if(!current.Habilitado||current.ServidorEsperado!=snapshot.Configuracion.ServidorEsperado||current.BaseEsperada!=snapshot.Configuracion.BaseEsperada)
-            throw new ArgumentException("El destino Zeus cambió o está deshabilitado.");
+            throw new ArgumentException("El destino contable cambió o está deshabilitado.");
         if(!(current.FuentesAutomaticas??[]).Any(x=>x.Movimiento=="RECIBO_CAJA"&&x.SucursalId==branch))
             throw new ArgumentException("Configura la fuente de recibos de esta sucursal.");
         var route=ZeusRouting.Resolve(current,branch,"RECIBO_CAJA",branchName);
@@ -194,7 +194,7 @@ public sealed class CustomerPostingQueue(TenantConnectionFactory connections)
         long invoice;decimal oldBalance,newBalance,increase;PortfolioOldInstallment[] oldPlan;PortfolioInstallment[] newPlan;
         await using(var r=await q.ExecuteReaderAsync(ct))
         {
-            if(!await r.ReadAsync(ct)||r.GetString(6) is not("ENVIANDO" or "INCIERTO"))throw new ArgumentException("La nota cambió de estado antes de confirmar Zeus.");
+            if(!await r.ReadAsync(ct)||r.GetString(6) is not("ENVIANDO" or "INCIERTO"))throw new ArgumentException("La nota cambió de estado antes de confirmar la contabilización.");
             invoice=r.GetInt64(0);oldBalance=r.GetDecimal(1);newBalance=r.GetDecimal(2);increase=r.GetDecimal(3);
             oldPlan=JsonSerializer.Deserialize<PortfolioOldInstallment[]>(r.GetString(4))!;
             newPlan=JsonSerializer.Deserialize<PortfolioInstallment[]>(r.GetString(5))!;
@@ -227,7 +227,7 @@ public sealed class CustomerPostingQueue(TenantConnectionFactory connections)
             }
             q.CommandText="UPDATE ven.FacturaVenta SET SaldoPendiente=@New,RefinanciacionAdicional=RefinanciacionAdicional+@Increase,PlanVersion=PlanVersion+1,Vencimiento=@First,Cuotas=@Count,FrecuenciaCuotas='PERSONALIZADA',RefinanciacionEstado='LIBRE' WHERE EmpresaId=@E AND FacturaVentaId=@Invoice AND SaldoPendiente=@Old";
             ZeusRepository.Add(q,"@New",newBalance);ZeusRepository.Add(q,"@Increase",increase);ZeusRepository.Add(q,"@First",newPlan[0].Vencimiento.ToDateTime(TimeOnly.MinValue));ZeusRepository.Add(q,"@Count",newPlan.Length);ZeusRepository.Add(q,"@Old",oldBalance);
-            if(await q.ExecuteNonQueryAsync(ct)!=1)throw new InvalidOperationException("No se pudo activar el nuevo plan tras confirmar Zeus.");
+            if(await q.ExecuteNonQueryAsync(ct)!=1)throw new InvalidOperationException("No se pudo activar el nuevo plan después de confirmar la contabilización.");
         }
         else if(result.Estado=="INCIERTO")
         {
@@ -255,9 +255,9 @@ public sealed class CustomerPostingQueue(TenantConnectionFactory connections)
             branch=r.GetInt64(1);branchName=r.GetString(2);
         }
         q.CommandText="SELECT Configuracion FROM core.ZeusConfiguracion WITH(HOLDLOCK) WHERE EmpresaId=@E";
-        var current=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura Zeus para esta empresa."))!;
+        var current=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura la integración contable para esta empresa."))!;
         if(!current.Habilitado||current.ServidorEsperado!=snapshot.Configuracion.ServidorEsperado||current.BaseEsperada!=snapshot.Configuracion.BaseEsperada)
-            throw new ArgumentException("El destino Zeus cambió o está deshabilitado. No se puede reintentar el comprobante anterior.");
+            throw new ArgumentException("El destino contable cambió o está deshabilitado. No se puede reintentar el comprobante anterior.");
         var movement=type switch{"RECIBO"=>"RECIBO_CAJA","NOTA"=>"NOTA_CARTERA",_=>"FACTURACION"};
         if(!(current.FuentesAutomaticas??[]).Any(x=>x.Movimiento==movement&&x.SucursalId==branch))
             throw new ArgumentException($"Configura la fuente {movement} de esta sucursal antes de reintentar.");
@@ -283,7 +283,7 @@ public sealed class CustomerPostingQueue(TenantConnectionFactory connections)
     public async Task MarkCustomerCreatedAsync(long company,long customerId,CancellationToken ct)
     {
         await using var c=await connections.OpenAsync(company,false,ct);
-        await using var q=ZeusRepository.Command(c,"UPDATE ven.ClientePerfil SET ZeusEstado='CLIENTE',ZeusMensaje=N'Cliente confirmado en Zeus al emitir la primera factura.',ZeusActualizadoEnUtc=SYSUTCDATETIME() WHERE EmpresaId=@E AND TerceroId=@Id AND ZeusEstado IN('TERCERO','CLIENTE')",company);
+        await using var q=ZeusRepository.Command(c,"UPDATE ven.ClientePerfil SET ZeusEstado='CLIENTE',ZeusMensaje=N'Cliente confirmado en contabilidad al emitir la primera factura.',ZeusActualizadoEnUtc=SYSUTCDATETIME() WHERE EmpresaId=@E AND TerceroId=@Id AND ZeusEstado IN('TERCERO','CLIENTE')",company);
         ZeusRepository.Add(q,"@Id",customerId);await q.ExecuteNonQueryAsync(ct);
     }
     public async Task<ZeusResult> ReconcileAsync(long company,string type,long id,ZeusTransport transport,CancellationToken ct)
@@ -329,7 +329,7 @@ public sealed class CustomerPostingWorker(IServiceScopeFactory scopes,IConfigura
                         ZeusResult result;
                         var current=await scope.ServiceProvider.GetRequiredService<ZeusRepository>().SettingsAsync(job.EmpresaId,deadline.Token);
                         if(current?.Configuracion.Habilitado!=true||current.Configuracion.ServidorEsperado!=job.Snapshot.Configuracion.ServidorEsperado||current.Configuracion.BaseEsperada!=job.Snapshot.Configuracion.BaseEsperada)
-                            result=new("RECHAZADO",Error:"Integración deshabilitada o destino Zeus modificado; no se envió.");
+                            result=new("RECHAZADO",Error:"El comprobante quedó sin enviar. Revisa si el destino contable cambió o si la integración está deshabilitada.");
                         else
                         {
                             result=new("PENDIENTE");

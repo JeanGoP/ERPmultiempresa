@@ -1,4 +1,4 @@
-/* Autocompletado de los catálogos contables de la empresa activa en Zeus. */
+/* Autocompletado de los catálogos contables de la empresa activa. */
 (() => {
   function create(form){
   if(!form)return null;
@@ -23,7 +23,7 @@
     const query=picker.input.value.trim(),id=company();
     if(!id||!query||document.activeElement!==picker.input||picker.field.hidden)return;
     picker.controller=new AbortController();const sequence=++picker.sequence;
-    showMessage(picker,form.dataset.lookupBase?'Buscando en Nexo…':'Buscando en Zeus…');
+    showMessage(picker,form.dataset.lookupBase?'Buscando en Nexo…':'Buscando en el catálogo contable…');
     const current=()=>sequence===picker.sequence&&company()===id&&document.activeElement===picker.input&&!picker.field.hidden;
     try{
       const data=await apiRequest(`/api/v1/companies/${id}${form.dataset.lookupBase||'/accounting-reports/lookups'}/${picker.catalog}?q=${encodeURIComponent(query)}`,{cache:'no-store',signal:picker.controller.signal});

@@ -39,8 +39,8 @@ vm.runInContext(app.slice(app.indexOf('function setupMasterCityLookup'),app.inde
   assert.match(salesModule,/zeus\/cities[\s\S]*RequireErpPermission\("MAESTROS\.CLIENTE\.ADMINISTRAR","MAESTROS\.PROVEEDOR\.ADMINISTRAR"\)/);
   assert.match(permissions,/foreach\(var permission in permissions\)/);
   assert.match(app,/state\.masterView==='suppliers'\|\|state\.masterView==='clients'\)setupMasterCityLookup\(editingSupplier\|\|editingClient\)/);
-  assert.match(app,/Selecciona una ciudad de las opciones de Zeus antes de guardar el proveedor/);
+  assert.match(app,/Selecciona una ciudad del catálogo antes de guardar el proveedor/);
   assert.match(app,/payload\.direccion=values\.address\|\|null/);
-  assert.match(app,/Selecciona una ciudad de las opciones de Zeus antes de guardar/);
-  console.log('Clientes y proveedores: ciudad Zeus completa códigos y no conserva una selección editada manualmente.');
+  assert.match(app,/Selecciona una ciudad del catálogo antes de guardar/);
+  console.log('Clientes y proveedores: el catálogo de ciudades completa códigos y no conserva una selección editada manualmente.');
 })().catch(error=>{console.error(error);process.exitCode=1;});

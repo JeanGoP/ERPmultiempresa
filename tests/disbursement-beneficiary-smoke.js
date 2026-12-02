@@ -47,11 +47,12 @@ vm.runInContext(source.slice(source.indexOf('  function beneficiaryOptions(){'),
   assert.equal(ctx.current.datos.terceroId,'1');assert.equal(ctx.options.facturas[0].id,10);
   assert.equal(ctx.current.datos.lineas.length,2,'Un error no borra los abonos');
   assert.match(ctx.message,/sin conexión/);assert.equal(ctx.busy,false);
-  ctx.apiRequest=async url=>{requests.push(url);return {facturas:[{id:20}]};};
+  const previousRequests=requests.length;
+  ctx.apiRequest=async url=>{requests.push(url);return url.includes('/zeus-obligations?')?{items:[]}:{facturas:[{id:20}]};};
   await ctx.changeSupplier(b);assert.equal(ctx.current.datos.terceroId,'2');
-  assert.match(requests.at(-1),/options\?terceroId=2$/);
+  assert.deepEqual(requests.slice(previousRequests),['/company/1/options?terceroId=2','/company/1/zeus-obligations?terceroId=2']);
   assert.equal(ctx.options.facturas[0].id,20);assert.equal(ctx.current.datos.lineas.length,1);
-  assert.equal(ctx.current.datos.lineas[0].tipo,'GASTO');assert.equal(renders,1);
+  assert.equal(ctx.current.datos.lineas[0].tipo,'GASTO');assert.equal(renders,2);
   ctx.apiRequest=()=>new Promise(resolve=>{resolveLookup=resolve;});
   parts['[data-beneficiary]'].value='otra empresa';ctx.beneficiaryInput();const stale=timer();
   ctx.generation++;resolveLookup({beneficiarios:[],masBeneficiarios:false});await stale;

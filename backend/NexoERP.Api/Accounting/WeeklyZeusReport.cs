@@ -30,7 +30,7 @@ public sealed class WeeklyZeusReport(AccountingReports accounting)
     public static void Validate(DateOnly from,DateOnly to)
     {
         if(from>to||from.Year<2000||to.Year>2100||to.DayNumber-from.DayNumber>366)
-            throw new ArgumentException("Selecciona fechas válidas dentro de un período máximo de un año para la información semanal de Zeus.");
+            throw new ArgumentException("Selecciona fechas válidas dentro de un período máximo de un año para la información contable semanal.");
     }
 
     public async Task<WeeklyZeusResult> GetAsync(long company,DateOnly from,DateOnly to,CancellationToken ct)
@@ -69,14 +69,14 @@ public sealed class WeeklyZeusReport(AccountingReports accounting)
         }
         catch(SqlException error) when(error.Number==52780)
         {
-            throw new ArgumentException("La información de Zeus supera 30.000 registros en una sección. Reduce el período del reporte semanal.",error);
+            throw new ArgumentException("La información contable supera 30.000 registros en una sección. Reduce el período del reporte semanal.",error);
         }
     }
 
     private static readonly string[] Limitations=[
-        "Los saldos se reconstruyen desde TRANSAC activo (AC/XA) por fecha contable con el historial y las reversiones que conserva Zeus. Pueden diferir del auxiliar mensual de cartera de Zeus (FACTURAS_BU).",
+        "Los saldos se calculan con los movimientos activos y las reversiones hasta la fecha de corte. Pueden diferir del auxiliar mensual de cartera.",
         "Pagos: aplicaciones a proveedores de egresos 003 y de otros comprobantes con movimiento neto de caja o bancos de signo contrario en el mismo día y documento. Recaudos: aplicaciones de ingresos 001. Los importes de cartera pueden incluir retenciones, descuentos o compensaciones.",
-        "El recaudo llamado capital corresponde a cuentas de control de clientes (indicador 2), sin las líneas separadas de mora; Zeus no permite separar una financiación incluida dentro de la propia obligación.",
+        "El recaudo de capital toma las cuentas de control de clientes (indicador 2). Excluye las líneas de mora y puede incluir financiación registrada dentro de la obligación.",
         "La cartera inicial y final suma saldos deudores por obligación. Un centro sólo se atribuye si existe un origen deudor con centro único, sin cargos de origen vacíos ni otros centros contradictorios; el resto conserva su cuenta para parametrización explícita.",
         "La deuda de proveedores suma saldos acreedores por obligación sin compensarlos con anticipos o saldos deudores de otras facturas. Los importes sin documento o vencimiento válido se señalan por separado.",
         "Próximo vencimiento es la primera fecha documentada igual o posterior al corte; PorVencer es el saldo de esa fecha. Si no existe, ambos son nulos. Las obligaciones atrasadas se informan en Vencido.",
@@ -177,7 +177,7 @@ public sealed class WeeklyZeusReport(AccountingReports accounting)
         IF (SELECT COUNT_BIG(*) FROM #WPayments)>@Limite OR (SELECT COUNT_BIG(*) FROM #WDebts)>@Limite
           OR (SELECT COUNT_BIG(*) FROM #WLiquidity)>@Limite OR (SELECT COUNT_BIG(*) FROM #WLiquidityMovements)>@Limite
           OR (SELECT COUNT_BIG(*) FROM #WCollections)>@Limite OR (SELECT COUNT_BIG(*) FROM #WPortfolio)>@Limite
-          THROW 52780,'La información semanal de Zeus excede el límite por sección.',1;
+          THROW 52780,'La información contable semanal excede el límite por sección.',1;
 
         SELECT (SELECT COUNT_BIG(*) FROM #WMov WHERE Fecha IS NULL),
           (SELECT COUNT_BIG(*) FROM #WPaymentLines WHERE NitProveedor=''),

@@ -108,7 +108,7 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
             {
                 var previous=JsonSerializer.Deserialize<ZeusSnapshot>(saved)!.Configuracion;
                 if(previous.ServidorEsperado!=settings.ServidorEsperado||previous.BaseEsperada!=settings.BaseEsperada)
-                    throw new ArgumentException("El destino Zeus del documento cambió. Requiere conciliación antes de reenviar.");
+                    throw new ArgumentException("El destino contable del documento cambió. Requiere conciliación antes de reenviar.");
                 settings=settings with{Fuente=previous.Fuente,Serie=previous.Serie,SucursalOperacion=previous.SucursalOperacion,UnidadNegocio=previous.UnidadNegocio,TipoFactura=previous.TipoFactura};
             }
             else
@@ -143,7 +143,7 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
             {
                 var identification=r.GetString(11);
                 if(string.IsNullOrWhiteSpace(identification)||identification.Length>10||identification.Any(c=>!char.IsAsciiLetterOrDigit(c)))
-                    throw new ArgumentException("Revisa la identificación del proveedor: Zeus requiere máximo 10 caracteres, sin espacios, puntos ni guiones.");
+                    throw new ArgumentException("La identificación del proveedor admite hasta 10 caracteres sin espacios, puntos ni guiones.");
                 settings=settings with{Proveedores=[..settings.Proveedores,new(supplier,identification,identification)]};
             }
             if(r.GetString(7).Trim()!="COP" || r.GetDecimal(8)!=0)
@@ -188,7 +188,7 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
             {
                 if(r.IsDBNull(1))throw new ArgumentException($"Configura las cuentas de la bodega {r.GetInt64(0)} antes de preparar el comprobante.");
                 if(!string.Equals(r.GetString(2),settings.ServidorEsperado,StringComparison.OrdinalIgnoreCase)||!string.Equals(r.GetString(3),settings.BaseEsperada,StringComparison.OrdinalIgnoreCase))
-                    throw new ArgumentException("El destino Zeus cambió. Revisa y guarda nuevamente las cuentas de las bodegas.");
+                    throw new ArgumentException("El destino contable cambió. Revisa y guarda nuevamente las cuentas de las bodegas.");
                 var accounts=JsonSerializer.Deserialize<ZeusWarehouseAccounts>(r.GetString(1))!;
                 lines[index]=lines[index] with{BodegaId=r.GetInt64(0),CuentaInventario=accounts.Inventario,CuentaIvaCompras=accounts.IvaCompras};index++;
             }
@@ -210,7 +210,7 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var tx=(SqlTransaction)await c.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         var snapshot=await BuildAsync(c,tx,company,receipt,new(input.Impuestos,input.Retenciones),ct,user);
-        if(!snapshot.Configuracion.Habilitado) throw new ArgumentException("El envío a Zeus está desactivado para esta empresa.");
+        if(!snapshot.Configuracion.Habilitado) throw new ArgumentException("El envío al sistema contable está desactivado para esta empresa.");
         if(input.Huella!=Fingerprint(snapshot)) throw new ArgumentException("La vista previa cambió; revísala y aprueba su nueva huella.");
         await using var q=Command(c,"""
             DECLARE @Id bigint,@Estado varchar(25),@Anterior nvarchar(max);
@@ -220,7 +220,7 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
                 IF @Anterior<>@J THROW 51703,'La entrada ya tiene un envio con otro comprobante.',1;
                 SELECT @Id; RETURN;
             END;
-            IF @Estado='INCIERTO' THROW 51704,'Resultado incierto: requiere conciliacion con Zeus, no se permite reenviar.',1;
+            IF @Estado='INCIERTO' THROW 51704,'El resultado del envío está pendiente de confirmar. Concilia el comprobante antes de reenviar.',1;
             IF @Id IS NULL
             BEGIN
                 INSERT core.ZeusEnvio(EmpresaId,RecepcionMercanciaId) VALUES(@E,@R);

@@ -16,7 +16,7 @@ public sealed class ZeusSupplierSync(TenantConnectionFactory connections,ZeusRep
             IF NOT EXISTS(SELECT 1 FROM core.ZeusProveedorEnvio WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E AND TerceroId=@T)
             BEGIN
                 INSERT core.ZeusProveedorEnvio(EmpresaId,TerceroId,SolicitadoPor,Servidor,BaseDatos,Mensaje)
-                SELECT @E,@T,@U,JSON_VALUE(c.Configuracion,'$.ServidorEsperado'),JSON_VALUE(c.Configuracion,'$.BaseEsperada'),N'Proveedor guardado en ERP. En cola para verificar o crear en Zeus.'
+                SELECT @E,@T,@U,JSON_VALUE(c.Configuracion,'$.ServidorEsperado'),JSON_VALUE(c.Configuracion,'$.BaseEsperada'),N'Proveedor guardado en Nexo. En cola para verificar o crear en el sistema contable.'
                 FROM (SELECT 1 n) seed LEFT JOIN core.ZeusConfiguracion c ON c.EmpresaId=@E;
                 INSERT audit.Evento(EmpresaId,UsuarioId,Operacion,Entidad,EntidadId,AplicacionOrigen)
                 VALUES(@E,@U,'ZEUS_PROVEEDOR_ENCOLAR','ter.Tercero',CONVERT(nvarchar(100),@T),'XML');
@@ -29,10 +29,10 @@ public sealed class ZeusSupplierSync(TenantConnectionFactory connections,ZeusRep
         await using var c=await connections.OpenAsync(null,true,ct);
         await using var q=c.CreateCommand();q.CommandText="""
             SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
-            UPDATE core.ZeusProveedorEnvio SET Estado='INCIERTO',Mensaje=N'El envío se interrumpió. Consulta el proveedor en Zeus antes de reintentar.',ActualizadoEnUtc=SYSUTCDATETIME()
+            UPDATE core.ZeusProveedorEnvio SET Estado='INCIERTO',Mensaje=N'El envío se interrumpió. Consulta el proveedor en el sistema contable antes de reintentar.',ActualizadoEnUtc=SYSUTCDATETIME()
             WHERE Estado='ENVIANDO' AND ActualizadoEnUtc<DATEADD(minute,-10,SYSUTCDATETIME());
             ;WITH siguiente AS(SELECT TOP(1) * FROM core.ZeusProveedorEnvio WITH(UPDLOCK,READPAST,READCOMMITTEDLOCK) WHERE Estado='EN_COLA' ORDER BY ActualizadoEnUtc)
-            UPDATE siguiente SET Estado='ENVIANDO',Intentos=Intentos+1,Intento=NEWID(),ActualizadoEnUtc=SYSUTCDATETIME(),Mensaje=N'Verificando y creando proveedor en Zeus.'
+            UPDATE siguiente SET Estado='ENVIANDO',Intentos=Intentos+1,Intento=NEWID(),ActualizadoEnUtc=SYSUTCDATETIME(),Mensaje=N'Verificando y creando proveedor en el sistema contable.'
             OUTPUT inserted.EmpresaId,inserted.TerceroId,inserted.Intento,inserted.Servidor,inserted.BaseDatos;
             """;
         await using var r=await q.ExecuteReaderAsync(ct);
@@ -77,15 +77,15 @@ public sealed class ZeusSupplierSync(TenantConnectionFactory connections,ZeusRep
         try
         {
             var config=await settings.SettingsAsync(job.EmpresaId,ct);
-            if(config is null)return new("PENDIENTE","","Configura la conexión y cuenta general de Zeus de esta empresa; luego usa Enviar a Zeus.");
+            if(config is null)return new("PENDIENTE","","Configura la conexión y la cuenta general de esta empresa. Luego sincroniza el proveedor desde su maestro.");
             if(!string.Equals(config.Configuracion.ServidorEsperado,job.Servidor,StringComparison.OrdinalIgnoreCase)||!string.Equals(config.Configuracion.BaseEsperada,job.BaseDatos,StringComparison.OrdinalIgnoreCase))
-                return new("PENDIENTE","","El destino de Zeus cambió o no estaba configurado al importar. Revisa y usa Enviar a Zeus.");
+                return new("PENDIENTE","","El destino contable cambió o no estaba configurado al importar. Revisa la configuración y sincroniza el proveedor desde su maestro.");
             var supplier=(await masters.GetSuppliersAsync(job.EmpresaId,ct)).SingleOrDefault(s=>s.TerceroId==job.TerceroId);
             if(supplier is null||!supplier.Activo)return new("PENDIENTE","","El proveedor no existe o está inactivo en el ERP.");
             return await transport.SendSupplierAsync(job.EmpresaId,config.Configuracion,supplier,new(),ct);
         }
         catch(ArgumentException e){return new("PENDIENTE","",e.Message);}
-        catch(SqlException e){return new("PENDIENTE","",$"No se pudo consultar o conectar con los maestros. SQL {e.Number}. Revisa la configuración y usa Enviar a Zeus.");}
+        catch(SqlException e){return new("PENDIENTE","",$"No se pudo consultar o conectar con los maestros. SQL {e.Number}. Revisa la configuración y sincroniza el proveedor desde su maestro.");}
         catch(OperationCanceledException){return new("INCIERTO","","La operación se interrumpió. Consulta el proveedor antes de repetir.");}
     }
 }

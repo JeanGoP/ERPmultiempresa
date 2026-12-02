@@ -99,16 +99,16 @@ public sealed class CustomerRepository(TenantConnectionFactory connections)
         if(string.IsNullOrWhiteSpace(input.NumeroIdentificacion)||string.IsNullOrWhiteSpace(input.RazonSocial))
             throw new ArgumentException("Identificación y nombre del cliente son obligatorios.");
         if(input.NumeroIdentificacion.Trim().Length>10||input.NumeroIdentificacion.Any(c=>!char.IsAsciiLetterOrDigit(c)))
-            throw new ArgumentException("La identificación de Zeus admite máximo 10 letras o dígitos sin separadores.");
+            throw new ArgumentException("El sistema contable admite identificaciones de hasta 10 letras o dígitos sin separadores.");
         if(input.TipoIdentificacion is "NIT" && input.TipoPersona!="J"||input.TipoIdentificacion is "CC" && input.TipoPersona!="N")
             throw new ArgumentException("NIT corresponde a persona jurídica y CC a persona natural.");
         if(string.IsNullOrWhiteSpace(input.VendedorZeus)||string.IsNullOrWhiteSpace(input.TipoClienteZeus))
-            throw new ArgumentException("Selecciona vendedor y tipo de cliente de Zeus.");
+            throw new ArgumentException("Selecciona vendedor y tipo de cliente del sistema contable.");
         if(input.TipoPersona=="N"&&(string.IsNullOrWhiteSpace(input.Nombre1)||string.IsNullOrWhiteSpace(input.Apellido1)))
             throw new ArgumentException("Completa nombres y apellidos de la persona natural.");
         if(input.PaisCodigo?.Trim().ToUpperInvariant() is not ("CO" or "COL" or "57")||
             input.CiudadCodigo?.Length!=5||!input.CiudadCodigo.All(char.IsAsciiDigit))
-            throw new ArgumentException("Selecciona Colombia y escribe el código DANE de cinco dígitos para Zeus.");
+            throw new ArgumentException("Selecciona Colombia y escribe el código DANE de cinco dígitos para el sistema contable.");
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var q=c.CreateCommand();q.CommandType=CommandType.StoredProcedure;q.CommandText="ter.usp_GuardarCliente";
         void Add(string name,SqlDbType type,object? value,int? size=null){var p=q.Parameters.Add(name,type);if(size.HasValue)p.Size=size.Value;p.Value=value??DBNull.Value;}
@@ -140,7 +140,7 @@ public sealed class CustomerRepository(TenantConnectionFactory connections)
         Add("@TipoClienteZeus",SqlDbType.VarChar,input.TipoClienteZeus,3);
         Add("@UsuarioId",SqlDbType.BigInt,user);
         await using var r=await q.ExecuteReaderAsync(ct);
-        if(!await r.ReadAsync(ct))throw new InvalidOperationException("Zeus no recibió el cliente porque el ERP no confirmó el maestro.");
+        if(!await r.ReadAsync(ct))throw new InvalidOperationException("El cliente quedó pendiente de sincronizar. Verifica que esté guardado en Nexo.");
         return new{id=r.GetInt64(0),creado=r.GetBoolean(1),zeusEstado="PENDIENTE"};
     }
 }

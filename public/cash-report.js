@@ -1,4 +1,4 @@
-/* Caja se consulta exclusivamente en el libro de Zeus; no se suman recibos locales. */
+/* El reporte de caja consulta los comprobantes del libro contable. */
 (() => {
   const root=document.querySelector('#cashReportModule'),nav=document.querySelector('#cashReportNav'),form=document.querySelector('#cashReportForm');
   if(!root||!nav||!form)return;
@@ -22,13 +22,13 @@
     get('Rows').innerHTML=data.movimientos.length?data.movimientos.map(row=>`<tr><td>${day(row.fecha)}</td><td>${esc(row.fuente)} · ${esc(row.documento)}<small>${esc(row.nombreFuente)}</small></td><td>${esc(row.cuenta)}<small>${esc(row.nombreCuenta)}</small></td><td>${esc(row.tercero||row.nit||'Sin tercero')}<small>${esc(row.descripcion)}</small>${row.referencia?`<small>Ref. ${esc(row.referencia)}</small>`:''}</td><td>${esc(row.centroCosto||'Sin centro')}<small>${esc(row.unidadNegocio)}</small></td><td class="number">${money(row.ingreso)}</td><td class="number">${money(row.egreso)}</td><td class="number">${money(row.saldo)}</td></tr>`).join(''):'<tr><td colspan="8" class="cash-report-empty">No hay movimientos en el período seleccionado.</td></tr>';
     get('Count').textContent=`${data.resumen.movimientos.toLocaleString('es-CO')} movimientos · Saldo acumulado por cuenta de caja`;
     get('Page').textContent=`Página ${data.pagina} de ${data.totalPaginas} · ${data.tamanoPagina} movimientos por página`;
-    message(`Zeus · ${day(data.desde)} al ${day(data.hasta)} · Actualizado ${new Date(data.generadoEnUtc).toLocaleTimeString('es-CO',{timeZone:'America/Bogota',hour:'2-digit',minute:'2-digit'})}`);
+    message(`Contabilidad · ${day(data.desde)} al ${day(data.hasta)} · Actualizado ${new Date(data.generadoEnUtc).toLocaleTimeString('es-CO',{timeZone:'America/Bogota',hour:'2-digit',minute:'2-digit'})}`);
   }
   async function load(page=1){
     clearTimeout(timer);controller?.abort();const current=++version,id=companyId();
     stale=true;busy=false;buttons();
     if(!id||!form.reportValidity())return;
-    controller=new AbortController();busy=true;buttons();message('Consultando movimientos y saldos en Zeus…');
+    controller=new AbortController();busy=true;buttons();message('Consultando movimientos y saldos de caja…');
     const query=parameters();query.set('pagina',page);
     try{
       const data=await apiRequest(`/api/v1/companies/${id}/cash-report?${query}`,{cache:'no-store',signal:controller.signal});
@@ -56,7 +56,7 @@
     const id=companyId();if(company===id&&report){buttons();return;}
     reset();company=id;
     const today=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Bogota'});form.elements.hasta.value=today;form.elements.desde.value=today.slice(0,8)+'01';
-    const current=++version,optionsRequest=optionsVersion;message('Cargando cuentas de caja de Zeus…');
+    const current=++version,optionsRequest=optionsVersion;message('Cargando cuentas de caja…');
     try{
       const options=await apiRequest(`/api/v1/companies/${id}/cash-report/options`,{cache:'no-store'});
       if(optionsRequest!==optionsVersion||companyId()!==id)return;
@@ -68,7 +68,7 @@
   nav.addEventListener('click',show);window.resetCashReport=reset;
   function context(data){return {name:state.erpSession?.company?.name||document.querySelector('#companyName').textContent,nit:state.erpSession?.company?.nit||document.querySelector('#companyNit')?.textContent||'',cash:form.elements.cuenta.selectedOptions[0].textContent,center:form.elements.centro.selectedOptions[0].textContent};}
   function exportModel(data,scope){
-    const columns=[['Fecha','date',14],['Tipo','text',20],['Fuente','text',12],['Documento','text',18],['Cuenta','text',18],['Nombre cuenta','text',30],['NIT','text',20],['Tercero','text',35],['Descripción','text',42],['Referencia','text',24],['Centro de costo','text',20],['Unidad de negocio','text',22],['Usuario Zeus','text',20],['Ingreso','money',23,true],['Egreso','money',23,true],['Saldo de caja','money',23]].map(([label,type,width,total=false])=>({label,type,width,total}));
+    const columns=[['Fecha','date',14],['Tipo','text',20],['Fuente','text',12],['Documento','text',18],['Cuenta','text',18],['Nombre cuenta','text',30],['NIT','text',20],['Tercero','text',35],['Descripción','text',42],['Referencia','text',24],['Centro de costo','text',20],['Unidad de negocio','text',22],['Usuario contable','text',20],['Ingreso','money',23,true],['Egreso','money',23,true],['Saldo de caja','money',23]].map(([label,type,width,total=false])=>({label,type,width,total}));
     const rows=[];
     for(const account of data.cuentas){
       rows.push([data.desde,'SALDO INICIAL','','',account.cuenta,account.nombre,'','','','','','','',0,0,account.saldoInicial]);
@@ -76,11 +76,11 @@
       rows.push([data.hasta,'SALDO FINAL','','',account.cuenta,account.nombre,'','','','','','','',0,0,account.saldoFinal]);
     }
     const summary=data.resumen;
-    return {view:'cash',title:'Reporte de Caja · Zeus',sheetName:'Caja',company:{name:scope.name,nit:scope.nit,currency:'local de Zeus'},generatedAt:data.generadoEnUtc,columns,rows,totals:{13:summary.ingresos,14:summary.egresos},contextRows:['REPORTE DE CAJA · ZEUS',scope.name,`NIT ${scope.nit} · Valores en moneda local de Zeus`,`Desde ${data.desde} · Hasta ${data.hasta}`,`Caja: ${scope.cash} · Centro: ${scope.center}`,`Inicial: ${money(summary.saldoInicial)} · Ingresos: ${money(summary.ingresos)} · Egresos: ${money(summary.egresos)} · Final: ${money(summary.saldoFinal)}`,`${summary.movimientos} movimientos · Incluye saldos por cuenta y todo el detalle filtrado`,`Generado ${new Date(data.generadoEnUtc).toLocaleString('es-CO',{timeZone:'America/Bogota'})}`]};
+    return {view:'cash',title:'Reporte de Caja · Nexo ERP',sheetName:'Caja',company:{name:scope.name,nit:scope.nit,currency:'Moneda local'},generatedAt:data.generadoEnUtc,columns,rows,totals:{13:summary.ingresos,14:summary.egresos},contextRows:['REPORTE DE CAJA · NEXO ERP',scope.name,`NIT ${scope.nit} · Valores en moneda local de la empresa`,`Desde ${data.desde} · Hasta ${data.hasta}`,`Caja: ${scope.cash} · Centro: ${scope.center}`,`Inicial: ${money(summary.saldoInicial)} · Ingresos: ${money(summary.ingresos)} · Egresos: ${money(summary.egresos)} · Final: ${money(summary.saldoFinal)}`,`${summary.movimientos} movimientos · Incluye saldos por cuenta y todo el detalle filtrado`,`Generado ${new Date(data.generadoEnUtc).toLocaleString('es-CO',{timeZone:'America/Bogota'})}`]};
   }
   function printHtml(data,scope){
     const headers=['Fecha','Documento','Cuenta','Tercero / concepto','Centro / unidad','Ingreso','Egreso','Saldo de caja'];
-    return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Reporte de Caja · ${esc(scope.name)}</title><style>@page{size:letter landscape;margin:10mm}body{font:10px Arial,sans-serif;color:#173d31}h1{font-size:21px;margin:6px 0}h2{font-size:12px;margin:17px 0 7px}p{margin:5px 0}table{border-collapse:collapse;width:100%;margin-top:8px}th,td{padding:5px;border-bottom:1px solid #dce5df;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eaf2ee}thead{display:table-header-group}tr{break-inside:avoid}.number{text-align:right;white-space:nowrap}small{display:block;color:#63766c;margin-top:2px}.summary{display:flex;gap:25px;margin:15px 0}.summary strong{display:block;font-size:15px;margin-top:4px}</style></head><body><p>${esc(scope.name)} · NIT ${esc(scope.nit)}</p><h1>Reporte de Caja</h1><p>${day(data.desde)} al ${day(data.hasta)} · ${esc(scope.cash)} · ${esc(scope.center)}</p><p>Fuente: Zeus · Moneda local · Generado ${esc(new Date(data.generadoEnUtc).toLocaleString('es-CO',{timeZone:'America/Bogota'}))}</p><div class="summary">${[['Saldo inicial','saldoInicial'],['Ingresos','ingresos'],['Egresos','egresos'],['Saldo final','saldoFinal']].map(([label,key])=>`<div>${label}<strong>${money(data.resumen[key])}</strong></div>`).join('')}</div><h2>Saldos por caja</h2><table><thead><tr><th>Cuenta</th><th>Nombre</th><th>Saldo inicial</th><th>Ingresos</th><th>Egresos</th><th>Saldo final</th></tr></thead><tbody>${data.cuentas.map(row=>`<tr><td>${esc(row.cuenta)}</td><td>${esc(row.nombre)}</td>${['saldoInicial','ingresos','egresos','saldoFinal'].map(key=>`<td class="number">${money(row[key])}</td>`).join('')}</tr>`).join('')}</tbody></table><h2>${data.resumen.movimientos} movimientos de caja</h2><table><thead><tr>${headers.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${data.movimientos.map(row=>`<tr><td>${day(row.fecha)}</td><td>${esc(row.fuente)} · ${esc(row.documento)}</td><td>${esc(row.cuenta)}</td><td>${esc(row.tercero||row.nit)}<small>${esc(row.descripcion)}</small>${row.referencia?`<small>Ref. ${esc(row.referencia)}</small>`:''}</td><td>${esc(row.centroCosto||'Sin centro')}<small>${esc(row.unidadNegocio)}</small></td>${['ingreso','egreso','saldo'].map(key=>`<td class="number">${money(row[key])}</td>`).join('')}</tr>`).join('')||'<tr><td colspan="8">Sin movimientos en el período.</td></tr>'}</tbody></table></body></html>`;
+    return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Reporte de Caja · ${esc(scope.name)}</title><style>@page{size:letter landscape;margin:10mm}body{font:10px Arial,sans-serif;color:#173d31}h1{font-size:21px;margin:6px 0}h2{font-size:12px;margin:17px 0 7px}p{margin:5px 0}table{border-collapse:collapse;width:100%;margin-top:8px}th,td{padding:5px;border-bottom:1px solid #dce5df;text-align:left;vertical-align:top;overflow-wrap:anywhere}th{background:#eaf2ee}thead{display:table-header-group}tr{break-inside:avoid}.number{text-align:right;white-space:nowrap}small{display:block;color:#63766c;margin-top:2px}.summary{display:flex;gap:25px;margin:15px 0}.summary strong{display:block;font-size:15px;margin-top:4px}</style></head><body><p>${esc(scope.name)} · NIT ${esc(scope.nit)}</p><h1>Reporte de Caja</h1><p>${day(data.desde)} al ${day(data.hasta)} · ${esc(scope.cash)} · ${esc(scope.center)}</p><p>Nexo ERP · Moneda local · Generado ${esc(new Date(data.generadoEnUtc).toLocaleString('es-CO',{timeZone:'America/Bogota'}))}</p><div class="summary">${[['Saldo inicial','saldoInicial'],['Ingresos','ingresos'],['Egresos','egresos'],['Saldo final','saldoFinal']].map(([label,key])=>`<div>${label}<strong>${money(data.resumen[key])}</strong></div>`).join('')}</div><h2>Saldos por caja</h2><table><thead><tr><th>Cuenta</th><th>Nombre</th><th>Saldo inicial</th><th>Ingresos</th><th>Egresos</th><th>Saldo final</th></tr></thead><tbody>${data.cuentas.map(row=>`<tr><td>${esc(row.cuenta)}</td><td>${esc(row.nombre)}</td>${['saldoInicial','ingresos','egresos','saldoFinal'].map(key=>`<td class="number">${money(row[key])}</td>`).join('')}</tr>`).join('')}</tbody></table><h2>${data.resumen.movimientos} movimientos de caja</h2><table><thead><tr>${headers.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${data.movimientos.map(row=>`<tr><td>${day(row.fecha)}</td><td>${esc(row.fuente)} · ${esc(row.documento)}</td><td>${esc(row.cuenta)}</td><td>${esc(row.tercero||row.nit)}<small>${esc(row.descripcion)}</small>${row.referencia?`<small>Ref. ${esc(row.referencia)}</small>`:''}</td><td>${esc(row.centroCosto||'Sin centro')}<small>${esc(row.unidadNegocio)}</small></td>${['ingreso','egreso','saldo'].map(key=>`<td class="number">${money(row[key])}</td>`).join('')}</tr>`).join('')||'<tr><td colspan="8">Sin movimientos en el período.</td></tr>'}</tbody></table></body></html>`;
   }
   async function exportAll(kind){
     if(!report||stale||busy||exporting||companyId()!==company)return;
@@ -88,7 +88,7 @@
     try{
       const data=await apiRequest(`/api/v1/companies/${id}/cash-report?${query}`,{cache:'no-store'});
       if(current!==version||companyId()!==id)return;
-      if(kind==='excel')download(`caja-zeus-${data.desde}-${data.hasta}.xlsx`,window.kardexExcel.workbook(exportModel(data,scope)),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      if(kind==='excel')download(`reporte-caja-${data.desde}-${data.hasta}.xlsx`,window.kardexExcel.workbook(exportModel(data,scope)),'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
       else{
         const frame=document.createElement('iframe');frame.title='Impresión de Caja';frame.style.cssText='position:fixed;width:1px;height:1px;right:0;bottom:0;border:0';
         frame.onload=()=>{frame.contentWindow.addEventListener('afterprint',()=>frame.remove(),{once:true});frame.contentWindow.focus();frame.contentWindow.print();setTimeout(()=>frame.remove(),90000);};

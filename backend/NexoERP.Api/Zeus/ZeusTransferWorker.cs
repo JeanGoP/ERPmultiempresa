@@ -12,7 +12,7 @@ public sealed partial class ZeusRepository
     {
         await using var connection = await connections.OpenAsync(company, false, ct);
         return await ReadTransferStatusAsync(connection,null,company,transfer,ct)
-            ?? new("SIN_ENVIO", "No hay envío a Zeus registrado para este traslado.");
+            ?? new("SIN_ENVIO", "No hay envío al sistema contable registrado para este traslado.");
     }
 
     internal static async Task<ZeusPostingStatus?> ReadTransferStatusAsync(SqlConnection connection,SqlTransaction? transaction,
@@ -27,12 +27,14 @@ public sealed partial class ZeusRepository
         if (!await row.ReadAsync(ct)) return null;
 
         var state = row.GetString(0);
+        var error = row.IsDBNull(1) ? null : row.GetString(1);
         var message = state switch
         {
-            "PENDIENTE" => "Traslado recibido en Nexo. Pendiente de contabilizar en Zeus.",
-            "ENVIANDO" => "Traslado recibido en Nexo. Enviando comprobante a Zeus.",
-            "CONTABILIZADO" when !row.IsDBNull(2) && !row.IsDBNull(3) => $"Traslado contabilizado en Zeus. Comprobante {row.GetString(2)} {row.GetString(3)}.",
-            _ => row.IsDBNull(1) ? $"Estado del comprobante en Zeus: {state}." : row.GetString(1)
+            "PENDIENTE" => "Traslado recibido en Nexo. Pendiente de contabilizar.",
+            "ENVIANDO" => "Traslado recibido en Nexo. Enviando comprobante al sistema contable.",
+            "CONTABILIZADO" when !row.IsDBNull(2) && !row.IsDBNull(3) => $"Traslado contabilizado. Comprobante {row.GetString(2)} {row.GetString(3)}.",
+            _ when error == WaitingForOriginalTransfer => WaitingForOriginalTransferMessage,
+            _ => error ?? $"Estado del comprobante: {state}."
         };
         return new(state, message);
     }
@@ -53,7 +55,7 @@ public sealed partial class ZeusRepository
             """;
         var state = await query.ExecuteScalarAsync(ct) as string;
         if (state is not ("REQUIERE_REVISION" or "RECHAZADO"))
-            throw new ArgumentException("Solo se puede reintentar un traslado rechazado o pendiente de corregir en Zeus.");
+            throw new ArgumentException("Solo se puede reintentar un traslado rechazado o pendiente de corregir en el sistema contable.");
 
         var status = await EnqueueTransferAsync(connection, transaction, company, transfer, user, ct);
         await transaction.CommitAsync(ct);
@@ -96,7 +98,7 @@ public sealed partial class ZeusRepository
         query.CommandText = """
             SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
             UPDATE core.ZeusTrasladoEnvio
-            SET Estado='INCIERTO',Error=N'Envío interrumpido. Concilia en Zeus antes de reenviar.',ActualizadoEnUtc=SYSUTCDATETIME()
+            SET Estado='INCIERTO',Error=N'Envío interrumpido. Concilia en el sistema contable antes de reenviar.',ActualizadoEnUtc=SYSUTCDATETIME()
             WHERE Estado='ENVIANDO' AND ActualizadoEnUtc<DATEADD(minute,-15,SYSUTCDATETIME());
             ;WITH siguiente AS (
                 SELECT TOP(1) * FROM core.ZeusTrasladoEnvio WITH(UPDLOCK,READPAST,READCOMMITTEDLOCK)
@@ -172,7 +174,7 @@ public sealed class ZeusTransferWorker(IServiceScopeFactory scopes, IConfigurati
                         var transport = scope.ServiceProvider.GetRequiredService<ZeusTransport>();
                         var result = settings?.Configuracion.Habilitado == true
                             ? await transport.SendAsync(job.Company, job.Snapshot, job.Key, deadline.Token)
-                            : new ZeusResult("RECHAZADO", Error:"Activa la integración Zeus de esta empresa y reintenta el comprobante.");
+                            : new ZeusResult("RECHAZADO", Error:"Activa la integración contable de esta empresa y reintenta el comprobante.");
                         using var finish = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                         await repository.FinishTransferAsync(job, result, finish.Token);
                     }

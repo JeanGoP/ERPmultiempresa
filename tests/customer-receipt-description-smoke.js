@@ -35,7 +35,7 @@ context.syncReceiptConcept();
 assert.equal(form.elements.concepto.value,'Descripción pactada con el cliente');
 form.elements.concepto.value='';context.applications=[];
 context.zeusApplications=[{facturaVentaId:0,valor:100,obligacionZeus:{numero:'0000000086',vencimiento:'2026/09/05'}}];
-context.syncReceiptConcept();assert.match(form.elements.concepto.value,/factura Zeus 0000000086/);
+context.syncReceiptConcept();assert.match(form.elements.concepto.value,/factura histórica 0000000086/);
 
 const electro={id:8,numero:'FV-8',cuotaId:201,numeroCuota:1,tipoCuota:'ORDINARIA',vence:'2026-11-20',saldo:800000,
   claseCartera:'OTROS',articulos:[{nombre:'Nevera',cantidad:1,unidades:[]},{nombre:'Lavadora',cantidad:1,unidades:[]}]};

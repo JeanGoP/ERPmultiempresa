@@ -72,19 +72,19 @@ public sealed class PurchaseEntryReversalRepository(TenantConnectionFactory conn
                 }
             }
             if(state is "ENVIANDO" or "INCIERTO")
-                throw new ArgumentException("La entrada tiene un envío en curso o incierto en Zeus. Concilia el comprobante original antes de revertir.");
+                throw new ArgumentException("La entrada tiene un envío en curso o incierto en el sistema contable. Concilia el comprobante original antes de revertir.");
             if(state=="CONTABILIZADO")
             {
                 ZeusSnapshot? original;
                 try{original=originalJson is null?null:JsonSerializer.Deserialize<ZeusSnapshot>(originalJson);}
-                catch(JsonException){throw new ArgumentException("El comprobante original de Zeus no conserva datos válidos para su reversión.");}
+                catch(JsonException){throw new ArgumentException("El comprobante contable original no conserva datos válidos para su reversión.");}
                 if(original is null||original.Origen.RecepcionId!=receipt||source is null||number is null)
-                    throw new ArgumentException("La entrada no conserva el comprobante original confirmado de Zeus.");
+                    throw new ArgumentException("La entrada no conserva el comprobante contable original confirmado.");
                 ZeusPurchaseEntryReversalPolicy.EnsureFullInvoice(original,receipt,supplier,invoice,total);
                 reversal=ZeusPurchaseEntryReversalPolicy.Build(original,originalKey,source,number,input.FechaContable,reason!);
                 try{reversal=await transport.CheckPurchaseEntryReversalAsync(company,reversal,ct);}
-                catch(SqlException){throw new ArgumentException("No se pudo comprobar el comprobante y el saldo exacto de la factura en Zeus. La entrada no fue revertida.");}
-                catch(InvalidOperationException error){throw new ArgumentException("El comprobante original de Zeus requiere revisión. "+error.Message);}
+                catch(SqlException){throw new ArgumentException("No se pudo verificar el comprobante y el saldo exacto de la factura en el sistema contable. La entrada no fue revertida.");}
+                catch(InvalidOperationException error){throw new ArgumentException("El comprobante contable original requiere revisión. "+error.Message);}
             }
             else if(state is null or "PENDIENTE" or "REQUIERE_REVISION" or "RECHAZADO" or "CANCELADO")
             {
@@ -97,7 +97,7 @@ public sealed class PurchaseEntryReversalRepository(TenantConnectionFactory conn
                     """;
                 await command.ExecuteNonQueryAsync(ct);
             }
-            else throw new ArgumentException("Revisa el estado del comprobante original en Zeus antes de revertir la entrada.");
+            else throw new ArgumentException("Revisa el estado del comprobante original en el sistema contable antes de revertir la entrada.");
         }
 
         var operation=await ReverseLocalAsync(connection,transaction,company,receipt,input,user,reason!,ct);
@@ -185,12 +185,12 @@ public sealed class PurchaseEntryReversalRepository(TenantConnectionFactory conn
         var state=Optional(6)??"SIN_REVERSIÓN";
         var source=Optional(8);var number=Optional(9);
         var message=state switch{
-            "SIN_ENVIO"=>"Entrada revertida en Nexo. El envío original no estaba confirmado en Zeus y fue cancelado; no se generó contrasiento.",
-            "PENDIENTE"=>"Entrada revertida en Nexo. Contrasiento pendiente de contabilizar en Zeus.",
-            "ENVIANDO"=>"Entrada revertida en Nexo. Enviando el contrasiento a Zeus.",
-            "CONTABILIZADO"=>$"Entrada revertida en Nexo y en Zeus. Comprobante {source} {number}.",
+            "SIN_ENVIO"=>"Entrada revertida en Nexo. El envío original estaba pendiente de confirmación y se canceló sin generar contrasiento.",
+            "PENDIENTE"=>"Entrada revertida en Nexo. Contrasiento pendiente de contabilizar.",
+            "ENVIANDO"=>"Entrada revertida en Nexo. Enviando el contrasiento al sistema contable.",
+            "CONTABILIZADO"=>$"Entrada revertida en Nexo y contabilizada. Comprobante {source} {number}.",
             "SIN_REVERSIÓN"=>"La entrada aún no tiene una reversión registrada.",
-            _=>Optional(7)??$"Reversión en Nexo registrada. Zeus: {state}."
+            _=>Optional(7)??$"Reversión en Nexo registrada. Contabilización: {state}."
         };
         return new(reader.GetInt64(0),reader.IsDBNull(1)?null:reader.GetInt64(1),reader.IsDBNull(2)?null:reader.GetInt64(2),
             Optional(3)??"SIN_REVERSIÓN",reader.IsDBNull(4)?null:DateOnly.FromDateTime(reader.GetDateTime(4)),Optional(5),
@@ -265,7 +265,7 @@ public sealed class PurchaseEntryReversalRepository(TenantConnectionFactory conn
         await using var command=connection.CreateCommand();
         command.CommandText="""
             UPDATE inv.ReversionEntradaMercancia SET ZeusEstado='INCIERTO',
-                ZeusError=N'Envío interrumpido. Concilia la reversión en Zeus antes de reenviar.',ZeusActualizadoEnUtc=SYSUTCDATETIME()
+                ZeusError=N'Envío interrumpido. Concilia la reversión en el sistema contable antes de reenviar.',ZeusActualizadoEnUtc=SYSUTCDATETIME()
             WHERE ZeusEstado='ENVIANDO' AND ZeusActualizadoEnUtc<DATEADD(minute,-15,SYSUTCDATETIME());
             ;WITH job AS(
                 SELECT TOP(1) * FROM inv.ReversionEntradaMercancia WITH(UPDLOCK,READPAST,READCOMMITTEDLOCK)

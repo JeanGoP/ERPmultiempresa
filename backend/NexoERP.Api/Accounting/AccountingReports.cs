@@ -47,11 +47,11 @@ public sealed class AccountingReports(TenantConnectionFactory connections,ZeusCo
         if(kind=="mayor"&&account.Length==0)throw new ArgumentException("Para el libro mayor selecciona una cuenta o prefijo de cuenta.");
         var (title,sql)=kind switch
         {
-            "balance"=>("Balance de prueba · Zeus",BalanceSql("1,2,3,4,5,6,7,8,9")),
-            "situacion"=>("Situación financiera · Zeus",BalanceSql("1,2,3")),
-            "resultados"=>("Resultados del período · Zeus",BalanceSql("4,5,6,7")),
-            "patrimonio"=>("Movimientos de patrimonio · Zeus",BalanceSql("3")),
-            "efectivo"=>("Efectivo y bancos · Zeus",BalanceSql("11")),
+            "balance"=>("Balance de prueba",BalanceSql("1,2,3,4,5,6,7,8,9")),
+            "situacion"=>("Situación financiera",BalanceSql("1,2,3")),
+            "resultados"=>("Resultados del período",BalanceSql("4,5,6,7")),
+            "patrimonio"=>("Movimientos de patrimonio",BalanceSql("3")),
+            "efectivo"=>("Efectivo y bancos",BalanceSql("11")),
             "diario"=>("Libro diario",DetailSql),
             "mayor"=>("Libro mayor por cuenta",DetailSql),
             "terceros"=>("Auxiliar por tercero",ThirdPartySql),
@@ -59,8 +59,8 @@ public sealed class AccountingReports(TenantConnectionFactory connections,ZeusCo
             "centros"=>("Movimientos por centro de costo",CostCenterSql),
             "comprobantes"=>("Relación de comprobantes",DocumentSql),
             "cuentas"=>("Cuentas usadas en los asientos",AccountsSql),
-            "cxc"=>("Cartera vigente de clientes · Zeus",PortfolioSql(false)),
-            "cxp"=>("Cartera vigente de proveedores · Zeus",PortfolioSql(true)),
+            "cxc"=>("Cartera vigente de clientes",PortfolioSql(false)),
+            "cxp"=>("Cartera vigente de proveedores",PortfolioSql(true)),
             "inventario"=>("Inventario Nexo valorizado al corte",string.Empty),
             _=>throw new ArgumentException("Selecciona un informe contable válido.")
         };
@@ -105,12 +105,12 @@ public sealed class AccountingReports(TenantConnectionFactory connections,ZeusCo
     internal async Task<SqlConnection> OpenZeusAsync(long company,CancellationToken ct)
     {
         var secret=await zeusConnections.ResolveAsync(company,ct);
-        if(string.IsNullOrWhiteSpace(secret))throw new ArgumentException("Configura la conexión Zeus de esta empresa para consultar informes contables.");
+        if(string.IsNullOrWhiteSpace(secret))throw new ArgumentException("Configura la conexión contable de esta empresa para consultar informes contables.");
         var builder=new SqlConnectionStringBuilder(secret){ApplicationName="NexoERP.Informes.Zeus",ConnectTimeout=15,Enlist=false};
         var settings=(await zeusRepository.SettingsAsync(company,ct))?.Configuracion;
         if(settings is null||!string.Equals(builder.DataSource,settings.ServidorEsperado,StringComparison.OrdinalIgnoreCase)
             ||!string.Equals(builder.InitialCatalog,settings.BaseEsperada,StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("La conexión Zeus no coincide con el destino configurado para esta empresa.");
+            throw new ArgumentException("La conexión contable no coincide con el destino configurado para esta empresa.");
         var connection=new SqlConnection(builder.ConnectionString);
         try{await connection.OpenAsync(ct);return connection;}catch{await connection.DisposeAsync();throw;}
     }
@@ -262,7 +262,7 @@ public static class AccountingReportsModule
         {
             try{return Results.Ok(new{items=await reports.SearchAsync(empresaId,tipo,q,ct)});}
             catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
-            catch(SqlException){return Results.Json(new{error="No se pudo buscar en Zeus. Revisa la conexión de esta empresa y vuelve a intentar."},statusCode:502);}
+            catch(SqlException){return Results.Json(new{error="No se pudo buscar en el sistema contable. Revisa la conexión de esta empresa y vuelve a intentar."},statusCode:502);}
         }).RequireErpPermission(AccountingReports.Permission);
         app.MapGet("/api/v1/companies/{empresaId:long}/accounting-reports/{tipo}",async(
             long empresaId,string tipo,DateOnly? desde,DateOnly? hasta,string? cuenta,string? tercero,string? centro,bool? terceroExacto,
@@ -275,7 +275,7 @@ public static class AccountingReportsModule
                 return Results.Ok(await reports.GetAsync(empresaId,tipo,start,end,cuenta,tercero,centro,ct,terceroExacto??false));
             }
             catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
-            catch(SqlException){return Results.Json(new{error="No se pudo consultar el libro contable de Zeus. Revisa la conexión de la empresa y vuelve a intentar."},statusCode:502);}
+            catch(SqlException){return Results.Json(new{error="No se pudo consultar el libro contable. Revisa la conexión de la empresa y vuelve a intentar."},statusCode:502);}
         }).RequireErpPermission(AccountingReports.Permission);
     }
 }

@@ -22,12 +22,12 @@ public sealed class CashReport(ZeusConnectionStore connections,ZeusRepository se
     private async Task<SqlConnection> OpenAsync(long company,CancellationToken ct)
     {
         var secret=await connections.ResolveAsync(company,ct);
-        if(string.IsNullOrWhiteSpace(secret))throw new ArgumentException("Configura la conexión Zeus de esta empresa para consultar Caja.");
+        if(string.IsNullOrWhiteSpace(secret))throw new ArgumentException("Configura la conexión contable de esta empresa para consultar Caja.");
         var builder=new SqlConnectionStringBuilder(secret){ApplicationName="NexoERP.InformeCaja.Zeus",ConnectTimeout=15,Enlist=false};
         var expected=(await settings.SettingsAsync(company,ct))?.Configuracion;
         if(expected is null||!string.Equals(builder.DataSource,expected.ServidorEsperado,StringComparison.OrdinalIgnoreCase)
             ||!string.Equals(builder.InitialCatalog,expected.BaseEsperada,StringComparison.OrdinalIgnoreCase))
-            throw new ArgumentException("La conexión Zeus no coincide con el destino configurado para esta empresa.");
+            throw new ArgumentException("La conexión contable no coincide con el destino configurado para esta empresa.");
         var connection=new SqlConnection(builder.ConnectionString);
         try{await connection.OpenAsync(ct);return connection;}catch{await connection.DisposeAsync();throw;}
     }
@@ -54,7 +54,7 @@ public sealed class CashReport(ZeusConnectionStore connections,ZeusRepository se
         if(from>to||from.Year<2000||to.Year>2100||to.DayNumber-from.DayNumber>366)
             throw new ArgumentException("Selecciona fechas válidas dentro de un período máximo de un año.");
         if(account.Length>16||(account.Length>0&&(!account.StartsWith("1105",StringComparison.Ordinal)||!account.All(char.IsAsciiDigit))))
-            throw new ArgumentException("Selecciona una cuenta de caja de Zeus (1105).");
+            throw new ArgumentException("Selecciona una cuenta de caja del sistema contable (1105).");
         if(center.Length>16||center.Any(char.IsControl)||page<1)
             throw new ArgumentException("Los filtros de Caja no son válidos.");
     }
@@ -140,7 +140,7 @@ public static class CashReportModule
         {
             try{return Results.Ok(await report.OptionsAsync(empresaId,ct));}
             catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
-            catch(SqlException){return Results.Json(new{error="No se pudieron leer las cuentas de caja en Zeus. Revisa la conexión de esta empresa."},statusCode:502);}
+            catch(SqlException){return Results.Json(new{error="No se pudieron leer las cuentas de caja en el sistema contable. Revisa la conexión de esta empresa."},statusCode:502);}
         }).RequireErpPermission(AccountingReports.Permission);
         group.MapGet("",async(long empresaId,DateOnly? desde,DateOnly? hasta,string? cuenta,string? centro,int? pagina,bool? exportar,CashReport report,CancellationToken ct)=>
         {
@@ -150,7 +150,7 @@ public static class CashReportModule
                 return Results.Ok(await report.GetAsync(empresaId,desde??new DateOnly(end.Year,end.Month,1),end,cuenta,centro,pagina??1,exportar??false,ct));
             }
             catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
-            catch(SqlException){return Results.Json(new{error="No se pudo consultar Caja en Zeus. Revisa la conexión de esta empresa y vuelve a intentar."},statusCode:502);}
+            catch(SqlException){return Results.Json(new{error="No se pudo consultar Caja en el sistema contable. Revisa la conexión de esta empresa y vuelve a intentar."},statusCode:502);}
         }).RequireErpPermission(AccountingReports.Permission);
     }
 }

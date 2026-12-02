@@ -98,7 +98,7 @@ public sealed class WeeklyManagementReport(WeeklyReportConfiguration configurati
         catch (Exception error) when (error is SqlException or InvalidOperationException)
         {
             logger.LogWarning("Consulta semanal de Zeus no disponible para empresa {EmpresaId}: {Tipo}.", company, error.GetType().Name);
-            return (null, "Zeus no está disponible para esta empresa. Verifica la conexión y vuelve a consultar.");
+            return (null, "La conexión contable de esta empresa no está disponible. Verifica la conexión y vuelve a consultar.");
         }
     }
 
@@ -152,14 +152,14 @@ public sealed class WeeklyManagementReport(WeeklyReportConfiguration configurati
         WeeklyReportWeek[] weeks, Dictionary<DateOnly, int> weekByDate, List<WeeklyReportRow> rows,
         List<WeeklyReportSupplier> suppliers, List<WeeklyReportSource> sources, List<string> notes)
     {
-        sources.Add(new(SupplierSource, true, "Pagos aplicados a obligaciones de proveedores y saldos al corte en Zeus."));
-        sources.Add(new(TreasurySource, true, "Saldos contables de caja y bancos en Zeus."));
-        sources.Add(new(PortfolioSource, true, "Cartera inicial y recaudos de capital identificados en Zeus."));
+        sources.Add(new(SupplierSource, true, "Pagos aplicados a obligaciones de proveedores y saldos al corte en el sistema contable."));
+        sources.Add(new(TreasurySource, true, "Saldos contables de caja y bancos."));
+        sources.Add(new(PortfolioSource, true, "Cartera inicial y recaudos de capital identificados en el sistema contable."));
         notes.AddRange(accounting.Limitaciones);
         if (accounting.Calidad.FechasInvalidas > 0)
-            notes.Add($"Zeus tiene {accounting.Calidad.FechasInvalidas} movimientos con fecha inválida pendientes de revisar.");
+            notes.Add($"Revisa {accounting.Calidad.FechasInvalidas} movimientos contables con fecha inválida.");
         if (accounting.Calidad.PagosSinProveedor > 0)
-            notes.Add($"Zeus tiene {accounting.Calidad.PagosSinProveedor} movimientos de pago sin NIT de proveedor.");
+            notes.Add($"Revisa {accounting.Calidad.PagosSinProveedor} movimientos de pago sin NIT de proveedor.");
         var bySupplier = mappings.GruposProveedor.ToDictionary(row => row.Nit, row => row.Grupo, StringComparer.OrdinalIgnoreCase);
         foreach (var payment in accounting.PagosProveedor)
         {
@@ -207,7 +207,7 @@ public sealed class WeeklyManagementReport(WeeklyReportConfiguration configurati
             .Concat(accounting.Cartera.Where(row => row.CentroAtribuible).Select(row => row.Centro))
             .Where(center => PointFor(center) is null).Distinct().Order(StringComparer.Ordinal).Take(15).ToArray();
         if (centersWithoutPoint.Length > 0)
-            notes.Add($"Centros Zeus sin punto de venta (hasta 15): {string.Join(", ", centersWithoutPoint)}.");
+            notes.Add($"Hasta 15 centros de costo sin punto de venta · {string.Join(", ", centersWithoutPoint)}.");
     }
 
     private static string SupplierKey(string nit, string code) => string.IsNullOrWhiteSpace(nit) ? $"P:{code}" : nit;
