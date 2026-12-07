@@ -435,7 +435,7 @@ const masterViewConfig = {
   articles: ['Artículos y servicios', 'Catálogo interno y controles de inventario.', 'artículos y servicios'],
   brands: ['Marcas', 'Marcas de esta empresa. Las referencias del catálogo permiten reconocerlas al leer el XML.', 'marcas'],
   units: ['Unidades de medida', 'Unidades base, de compra y de venta.', 'unidades'],
-  warehouses: ['Bodegas', 'Depósitos y uso opcional de ubicaciones.', 'bodegas'],
+  warehouses: ['Bodegas', 'Catálogo de la base de inventario conectada.', 'bodegas'],
   branches: ['Sucursales', 'Puntos o sucursales de esta empresa.', 'sucursales'],
   mappings: ['Homologación XML', 'Relación entre códigos del proveedor y artículos internos.', 'homologaciones'],
 };
@@ -447,7 +447,7 @@ const clientPageState={page:1,total:0,size:25};
 const articlePageState={page:1,size:20};
 function pendingApiMasterDataFor(companyId) {
   const key=String(companyId||'sin-empresa');
-  if(!pendingApiMasterData[key])pendingApiMasterData[key]={clients:[],suppliers:[],units:[],articles:[],brands:[],warehouses:[],mappings:[]};
+  if(!pendingApiMasterData[key])pendingApiMasterData[key]={clients:[],suppliers:[],units:[],articles:[],brands:[],mappings:[]};
   return pendingApiMasterData[key];
 }
 
@@ -581,6 +581,47 @@ async function refreshArticleMaster() {
   }
 }
 
+let companyContextRequestVersion=0;
+
+async function loadWarehouseCatalog(companyId, signal) {
+  try {
+    return await apiRequest(`/api/v1/companies/${companyId}/inventory/warehouse-catalog`, {cache:'no-store',signal});
+  } catch {
+    return {estado:'NO_DISPONIBLE',items:[]};
+  }
+}
+
+function availableWarehouseRows(catalog) {
+  return catalog?.estado==='DISPONIBLE'?(catalog.items||[]).filter(row=>row.activa&&Number(row.bodegaId)>0&&Number(row.sucursalId)>0):[];
+}
+
+function setWarehouseCatalog(context, catalog) {
+  context.warehouseCatalog=catalog;
+  context.warehouses=availableWarehouseRows(catalog);
+}
+
+function warehouseCatalogMessage(catalog, forSelection=false) {
+  if(!catalog)return 'Cargando las bodegas del inventario conectado…';
+  if(catalog.estado==='SIN_CONFIGURAR')return 'Configura la conexión a la base de inventario de esta empresa en Integraciones.';
+  if(catalog.estado!=='DISPONIBLE')return 'No se pudieron consultar las bodegas. Revisa la conexión a la base de inventario en Integraciones.';
+  if(!catalog.items?.length)return 'La base de inventario conectada no tiene bodegas.';
+  if(forSelection&&!catalog.items.some(row=>row.activa))return 'La base de inventario conectada no tiene bodegas activas.';
+  return forSelection?'Vincula una bodega activa a una sucursal desde Maestros → Bodegas.':'';
+}
+
+async function refreshWarehouseCatalog() {
+  const context=state.apiContext,company=state.erpSession?.company;
+  if(!context||!company)return false;
+  const catalog=await loadWarehouseCatalog(company.id);
+  if(context!==state.apiContext||company!==state.erpSession?.company)return false;
+  setWarehouseCatalog(context,catalog);
+  renderManualReferenceOptions();
+  if(!elements.inventoryModule.hidden){populateInventoryWarehouses();void refreshInventory();}
+  if(!elements.purchaseModule.hidden&&state.invoice)renderInvoice();
+  if(state.masterView==='warehouses'&&!elements.masterDataModule.hidden)renderMasterView();
+  return catalog.estado==='DISPONIBLE';
+}
+
 async function loadApiCompanyContext() {
   if(state.runtimeMode!=='api'||!state.erpSession?.company?.id||!apiToken()) return;
   clientPageRequestVersion++;
@@ -593,29 +634,31 @@ async function loadApiCompanyContext() {
   window.resetWeeklyReport?.();
   window.resetCollectionsReport?.();
   const companyId=state.erpSession.company.id; const base=`/api/v1/companies/${companyId}`;
+  const token=apiToken(),requestVersion=++companyContextRequestVersion;
+  const current=()=>requestVersion===companyContextRequestVersion&&String(state.erpSession?.company?.id)===String(companyId)&&apiToken()===token;
   const clientQuery=state.masterView==='clients'?elements.masterSearch.value.trim():'';
   try {
-    const [suppliers,units,articles,mappings,warehouses,periods,accountingPeriods,accounts,companies,permissions,brands,branches,clients]=await Promise.all([
+    const [suppliers,units,articles,mappings,warehouseCatalog,periods,accountingPeriods,accounts,companies,permissions,brands,branches,clients]=await Promise.all([
       apiRequest(`${base}/master-data/suppliers`),apiRequest(`${base}/master-data/units`),apiRequest(`${base}/master-data/articles`, {cache:'no-store'}),
-      apiRequest(`${base}/master-data/item-mappings`),apiRequest(`${base}/warehouses`),apiRequest(`${base}/inventory-periods`),
+      apiRequest(`${base}/master-data/item-mappings`),loadWarehouseCatalog(companyId),apiRequest(`${base}/inventory-periods`),
       apiRequest(`${base}/accounting-periods`),apiRequest(`${base}/accounting-accounts`),apiRequest('/api/v1/companies'),apiRequest(`${base}/permissions`),
       apiRequest(`${base}/master-data/brands`).then(rows=>({rows,error:null})).catch(error=>({rows:[],error:error.message})),
       apiRequest(`${base}/master-data/branches`).then(rows=>({rows,error:null})).catch(error=>({rows:[],error:error.message})),
       apiRequest(`${base}/master-data/clients?pagina=1&q=${encodeURIComponent(clientQuery)}`).then(page=>({page,error:null})).catch(error=>({page:{items:[],total:0,pagina:1,tamano:25},error:error.message})),
     ]);
-    if(String(state.erpSession?.company?.id)!==String(companyId))return;
+    if(!current())return;
     clientPageState.page=clients.page.pagina;clientPageState.total=clients.page.total;clientPageState.size=clients.page.tamano;
     renderCompanyOptions(companies);configureSuperAdminCompanyPanel(Boolean(state.erpSession?.superAdmin),companies.length>0);
-    state.apiContext={ warehouses,periods,accountingPeriods,accounts,permissions,permissionCodes:new Set(permissions.map(permissionCode)),masterData:{
+    state.apiContext={ periods,accountingPeriods,accounts,permissions,permissionCodes:new Set(permissions.map(permissionCode)),masterData:{
       brands:brands.rows,brandsError:brands.error,
       branches:branches.rows,branchesError:branches.error,
       clients:clients.page.items.map(apiClientToMaster),clientsPage:clients.page,clientsError:clients.error,
       suppliers:suppliers.map(x=>({id:x.terceroId,identificationType:x.tipoIdentificacion,identification:x.numeroIdentificacion,verificationDigit:x.digitoVerificacion||'',name:x.razonSocial,commercialName:x.nombreComercial||'',taxResponsibility:x.codigoResponsabilidadFiscal||'',taxSchemeCode:x.regimenFiscalCodigo||'',taxSchemeName:x.regimenFiscalNombre||'',address:x.direccion||'',cityCode:x.ciudadCodigo||'',city:x.ciudad||'',departmentCode:x.departamentoCodigo||'',department:x.departamento||'',postalCode:x.codigoPostal||'',countryCode:x.paisCodigo||'',country:x.pais||'',contactName:x.contactoNombre||'',phone:x.telefono||'',email:x.correo||'',website:x.sitioWeb||'',xmlData:x.datosXmlJson||null,zeusEstado:x.zeusEstado,zeusMensaje:x.zeusMensaje,active:x.activo})),
       units:units.map(x=>({id:x.unidadMedidaId,code:x.codigo,name:x.nombre,symbol:x.simbolo,active:x.activa})),
       articles:articles.map(apiArticleToMaster),
-      warehouses:warehouses.map(x=>({id:x.bodegaId,code:x.codigo,name:x.nombre,locations:x.usaUbicaciones,transit:x.esTransito,sucursalId:x.sucursalId,active:true})),
       mappings:mappings.map(x=>({id:x.homologacionArticuloProveedorId,supplierId:x.terceroId,externalCode:x.codigoExterno,externalDescription:x.descripcionExterna||'',articleId:x.articuloId,unitId:null,factor:x.factorAUnidadBase,active:x.activa})),
     }};
+    setWarehouseCatalog(state.apiContext,warehouseCatalog);
     applyAccessControls();
     const homeWasVisible = !document.querySelector('#homeDashboardModule').hidden;
     routeToDefaultWorkspace(false);
@@ -626,7 +669,7 @@ async function loadApiCompanyContext() {
     if(!elements.manualWorkspace.hidden)syncManualSupplierFromNit();
     if(!elements.inventoryModule.hidden){populateInventoryWarehouses();void refreshInventory();}
     if(state.invoice){state.invoice.brandRecognition=null;renderInvoice();}
-  } catch(error) { showError(`No fue posible cargar los datos de la empresa. ${error.message}`); }
+  } catch(error) { if(current())showError(`No fue posible cargar los datos de la empresa. ${error.message}`); }
 }
 
 async function ensureApiSupplier(invoice) {
@@ -662,8 +705,9 @@ function supplierApiPayload(supplier) {
 function renderManualReferenceOptions() {
   if(!elements.manualWarehouse||!elements.manualPeriod) return;
   const currentWarehouse=elements.manualWarehouse.value; const currentPeriod=elements.manualPeriod.value;
-  elements.manualWarehouse.replaceChildren(new Option('Seleccionar bodega',''));
-  const warehouses=state.runtimeMode==='api'&&state.apiContext?state.apiContext.warehouses:getCompanyMasterData().data.warehouses.map(x=>({bodegaId:x.id,codigo:x.code,nombre:x.name}));
+  const warehouses=state.apiContext?.warehouses||[];
+  elements.manualWarehouse.replaceChildren(new Option(warehouses.length?'Seleccionar bodega':'Sin bodegas disponibles',''));
+  elements.manualWarehouse.title=warehouses.length?'':warehouseCatalogMessage(state.apiContext?.warehouseCatalog,true);
   warehouses.forEach(x=>elements.manualWarehouse.add(new Option(`${x.codigo} · ${x.nombre}`,x.bodegaId)));
   if([...elements.manualWarehouse.options].some(x=>x.value===currentWarehouse)) elements.manualWarehouse.value=currentWarehouse;
   elements.manualPeriod.replaceChildren(new Option('Seleccionar periodo',''));
@@ -675,7 +719,7 @@ function renderManualReferenceOptions() {
 function renderMasterStats(data) {
   const definitions = [
     ['clients', data.clientsPage?.total??(data.clients||[]).length, 'Clientes'], ['suppliers', data.suppliers.length, 'Proveedores'], ['articles', data.articles.length, 'Artículos'], ['units', data.units.length, 'Unidades'],
-    ['warehouses', data.warehouses.length, 'Bodegas'], ['mappings', data.mappings.length, 'Homologaciones'],
+    ['warehouses', state.apiContext?.warehouseCatalog?.items?.length||0, 'Bodegas'], ['mappings', data.mappings.length, 'Homologaciones'],
   ];
   elements.masterStats.replaceChildren();
   definitions.filter(([view])=>isMasterViewAllowed(view)).forEach(([view,count,label]) => {
@@ -689,7 +733,6 @@ function masterRows(view,data) {
   if(view==='suppliers') return { headers:['Identificación','Razón social','Tipo','Estado'], rows:data.suppliers.map(x=>[x.identification,x.name,x.identificationType,activeLabel(x.active)]) };
   if(view==='units') return { headers:['Código','Nombre','Símbolo','Estado'], rows:data.units.map(x=>[x.code,x.name,x.symbol,activeLabel(x.active)]) };
   if(view==='articles') return { headers:['Código','Descripción','Tipo','Unidad base','Conversión de compra','Controles','Estado'], rows:data.articles.map(x=>[x.code,x.description,x.type,findById(data.units,x.unitId)?.code||'—',x.purchaseUnitId?`1 ${findById(data.units,x.purchaseUnitId)?.code||''} = ${x.purchaseFactor||1} ${findById(data.units,x.unitId)?.code||''}`:'Unidad base',[x.inventory?'Inventario':'Sin inventario',x.serial?'Serial':'',x.lot?'Lote':'',x.expiry?'Vencimiento':''].filter(Boolean).join(' · '),activeLabel(x.active)]) };
-  if(view==='warehouses') return { headers:['Código','Nombre','Ubicaciones','Tránsito','Estado'], rows:data.warehouses.map(x=>[x.code,x.name,x.locations?'Sí':'No',x.transit?'Sí':'No',activeLabel(x.active)]) };
   return { headers:['Proveedor','Código externo','Descripción externa','Artículo interno','Unidad','Factor'], rows:data.mappings.map(x=>[findById(data.suppliers,x.supplierId)?.name||'—',x.externalCode,x.externalDescription||'',`${findById(data.articles,x.articleId)?.code||'—'} · ${findById(data.articles,x.articleId)?.description||''}`,findById(data.units,x.unitId)?.code||'Base',x.factor]) };
 }
 
@@ -865,9 +908,33 @@ function renderMasterView() {
   }
   if(state.masterView==='articles'){renderArticleMasterPage(data,query);return;}
   if(state.masterView==='warehouses'){
-    const warehouses=data.warehouses.filter(x=>!query||`${x.code} ${x.name}`.toLocaleLowerCase('es-CO').includes(query));
-    const table=buildDataTable(['Código','Nombre','Sucursal','Ubicaciones','Tránsito','Estado','Acciones'],warehouses.map(x=>[x.code,x.name,(data.branches||[]).find(b=>b.id===x.sucursalId)?.nombre||'Pendiente de asignar',x.locations?'Sí':'No',x.transit?'Sí':'No',activeLabel(x.active),'']));
-    table.querySelectorAll('tbody tr').forEach((row,index)=>{const warehouse=warehouses[index];if(!warehouse)return;const edit=document.createElement('button');edit.type='button';edit.className='button secondary';edit.textContent='Editar';edit.onclick=()=>openMasterForm(warehouse);row.lastElementChild.append(edit);if(hasPermission('SEGURIDAD.PERMISOS.ADMINISTRAR'))row.lastElementChild.append(warehouseAccountsButton(warehouse));});
+    elements.addMasterRecord.textContent='Actualizar catálogo';
+    elements.addMasterRecord.disabled=!state.apiContext;
+    const catalog=state.apiContext?.warehouseCatalog;
+    const message=warehouseCatalogMessage(catalog);
+    if(message){
+      elements.masterTable.replaceChildren(emptyMessage(message));
+      elements.masterCount.textContent=catalog?.estado==='DISPONIBLE'?'0 bodegas':'';
+      return;
+    }
+    elements.masterViewSubtitle.textContent='El alta de bodegas se realiza en la base de inventario conectada. Vincúlalas a una sucursal para usarlas en Nexo.';
+    const warehouses=catalog.items.filter(x=>!query||foldSupplierSearch(`${x.codigo} ${x.nombre}`).includes(foldSupplierSearch(query)));
+    const table=buildDataTable(['Código','Nombre','Sucursal','Ubicaciones','Tránsito','Estado','Acciones'],warehouses.map(x=>[
+      x.codigo,x.nombre,(data.branches||[]).find(b=>String(b.id)===String(x.sucursalId))?.nombre||'—',
+      x.bodegaId?(x.usaUbicaciones?'Sí':'No'):'—',x.bodegaId?(x.esTransito?'Sí':'No'):'—',
+      !x.activa?'Inactiva':!x.bodegaId?'Pendiente de vincular':!x.sucursalId?'Pendiente de sucursal':'Vinculada',''
+    ]));
+    table.querySelectorAll('tbody tr').forEach((row,index)=>{
+      const warehouse=warehouses[index];
+      if(!warehouse?.activa)return;
+      const edit=document.createElement('button');
+      edit.type='button';edit.className='button secondary';edit.textContent=!warehouse.bodegaId?'Vincular':warehouse.sucursalId?'Editar vínculo':'Asignar sucursal';
+      edit.onclick=()=>openMasterForm(warehouse);
+      row.lastElementChild.append(edit);
+      if(warehouse.bodegaId&&hasPermission('SEGURIDAD.PERMISOS.ADMINISTRAR')){
+        row.lastElementChild.append(warehouseAccountsButton({id:warehouse.bodegaId,code:warehouse.codigo,name:warehouse.nombre}));
+      }
+    });
     elements.masterTable.replaceChildren(table);elements.masterCount.textContent=`${warehouses.length} bodegas`;return;
   }
   if(state.masterView==='brands'){
@@ -1171,7 +1238,7 @@ function renderUnitKardexStats(rows,unitId){
     card.append(strong,span);return card;
   }));
 }
-function populateInventoryWarehouses(){const current=elements.inventoryWarehouse.value;elements.inventoryWarehouse.replaceChildren(new Option('Todas las bodegas',''));const warehouses=state.apiContext?.warehouses||getCompanyMasterData().data.warehouses.map(x=>({bodegaId:x.id,codigo:x.code,nombre:x.name}));warehouses.forEach(x=>elements.inventoryWarehouse.add(new Option(`${x.codigo} · ${x.nombre}`,x.bodegaId)));elements.inventoryWarehouse.value=[...elements.inventoryWarehouse.options].some(x=>x.value===current)?current:'';}
+function populateInventoryWarehouses(){const current=elements.inventoryWarehouse.value;elements.inventoryWarehouse.replaceChildren(new Option('Todas las bodegas',''));const warehouses=state.apiContext?.warehouses||[];warehouses.forEach(x=>elements.inventoryWarehouse.add(new Option(`${x.codigo} · ${x.nombre}`,x.bodegaId)));elements.inventoryWarehouse.value=[...elements.inventoryWarehouse.options].some(x=>x.value===current)?current:'';}
 function renderWarehouseReceiptStats(rows){const totals=rows.reduce((all,x)=>({units:all.units+x.unidadesSerializadas,reviewed:all.reviewed+x.revisadas,ok:all.ok+x.recibidasConforme,issues:all.issues+x.recibidasConNovedad+x.noRecibidas}),{units:0,reviewed:0,ok:0,issues:0});const cards=[['Recepciones pendientes',rows.length],['Motos en revisión',totals.units],['Checks guardados',totals.reviewed],['Con novedad / no recibidas',totals.issues]];elements.inventoryStats.replaceChildren();cards.forEach(([label,value])=>{const card=document.createElement('article');const strong=document.createElement('strong');strong.textContent=value;const span=document.createElement('span');span.textContent=label;card.append(strong,span);elements.inventoryStats.append(card);});}
 function renderWarehouseReceipts(rows){const table=document.createElement('table');table.className='warehouse-receipts-table';const head=document.createElement('thead');head.innerHTML='<tr><th>Recepción</th><th>Documento</th><th>Proveedor</th><th>Bodega</th><th>Fecha</th><th>Motos</th><th>Revisión</th><th></th></tr>';const body=document.createElement('tbody');rows.forEach(entry=>{const row=document.createElement('tr');const receipt=document.createElement('td');receipt.className='saved-document-identity';const strong=document.createElement('strong');strong.textContent=entry.numero;const small=document.createElement('small');small.textContent=entry.estado;receipt.append(strong,small);const documentCell=document.createElement('td');documentCell.textContent=`${entry.tipoDocumento} ${entry.numeroDocumento}`;const supplier=document.createElement('td');supplier.textContent=entry.proveedor;const warehouse=document.createElement('td');warehouse.textContent=entry.bodega;const date=document.createElement('td');date.textContent=entry.fechaContable;const units=document.createElement('td');units.textContent=entry.unidadesSerializadas;const review=document.createElement('td');review.textContent=`${entry.revisadas}/${entry.unidadesSerializadas} · ${entry.recibidasConNovedad+entry.noRecibidas} novedad`;const action=document.createElement('td');const open=document.createElement('button');open.type='button';open.className='button secondary';open.dataset.warehouseReceiptId=entry.recepcionMercanciaId;open.textContent='Revisar';action.append(open);row.append(receipt,documentCell,supplier,warehouse,date,units,review,action);body.append(row);});if(!rows.length){const row=document.createElement('tr');const cell=document.createElement('td');cell.colSpan=8;cell.className='empty';cell.textContent='No hay recepciones pendientes para estos filtros.';row.append(cell);body.append(row);}table.append(head,body);elements.inventoryTable.replaceChildren(table);renderWarehouseReceiptStats(rows);elements.inventoryStatus.textContent=`${rows.length} recepción(es) pendiente(s)`;}
 async function refreshWarehouseReceiving(request=++inventoryRefreshVersion){
@@ -1916,6 +1983,7 @@ function setupMasterCityLookup(record=null) {
 }
 
 function openMasterForm(record=null) {
+  if(state.masterView==='warehouses'&&!record?.activa)return;
   const data=getCompanyMasterData().data; const editingArticle=state.masterView==='articles'&&record?.id!=null?record:null;const editingSupplier=state.masterView==='suppliers'&&record?.id!=null?record:null;const editingClient=state.masterView==='clients'&&record?.id!=null?record:null;state.masterEditingArticleId=editingArticle?.id||null;state.masterEditingSupplierId=editingSupplier?.id||null;state.masterEditingClientId=editingClient?.id||null;state.masterEditingBrandId=state.masterView==='brands'?record?.id||null:null;
   elements.masterFormFields.replaceChildren(); elements.masterFormError.hidden=true;
   state.masterEditingBranchId=state.masterView==='branches'?record?.id||null:null;
@@ -1974,7 +2042,16 @@ function openMasterForm(record=null) {
   else if(state.masterView==='branches') {const code=addMasterField('Código *','code');code.maxLength=20;code.value=record?.codigo||'';const name=addMasterField('Nombre *','name','text',null,true);name.maxLength=80;name.value=record?.nombre||'';addMasterCheck('Activa','active',record?.activa??true);if(record?.id)elements.masterDialogTitle.textContent='Editar sucursal';}
   else if(state.masterView==='units') { addMasterField('Código *','code'); addMasterField('Símbolo *','symbol'); addMasterField('Nombre *','name','text',null,true); }
   else if(state.masterView==='articles') { addMasterField('Código interno *','code'); addMasterField('Tipo *','type','text',[['INVENTARIO','Artículo inventariable'],['SERVICIO','Servicio'],['ACTIVO_FIJO','Activo fijo'],['CONCEPTO','Concepto de costo']]); addMasterField('Descripción *','description','text',null,true); addMasterField('Unidad base *','unitId','text',data.units.map(x=>[x.id,`${x.code} · ${x.name}`])); addMasterField('Unidad de compra','purchaseUnitId','text',[['','Igual a la unidad base'],...data.units.map(x=>[x.id,`${x.code} · ${x.name}`])],false,false); const purchaseFactor=addMasterField('Factor a unidad base','purchaseFactor','number',null,false,false); purchaseFactor.min='0.0000000001'; purchaseFactor.step='0.0000000001'; purchaseFactor.value='1'; const iva=addMasterField('IVA de venta % (0 = no grava)','ivaVenta','number',null,false,false);iva.min='0';iva.max='100';iva.step='0.0001';iva.placeholder='Pendiente de clasificar'; const listPrice=addMasterField('Precio de lista con IVA','precioListaConIva','number',null,false,false);listPrice.min='0.01';listPrice.step='0.01';listPrice.placeholder='Opcional por ahora'; addMasterCheck('Maneja inventario','inventory',true); addMasterCheck('Maneja serial / motor / chasis','serial'); addMasterCheck('Maneja lote','lot'); addMasterCheck('Requiere vencimiento','expiry'); }
-  else if(state.masterView==='warehouses') { const code=addMasterField('Código *','code');code.value=record?.code||'';code.readOnly=Boolean(record?.id);const name=addMasterField('Nombre *','name');name.value=record?.name||'';const branch=addMasterField('Sucursal *','sucursalId','text',[['','Selecciona sucursal…'],...(data.branches||[]).filter(x=>x.activa).map(x=>[x.id,`${x.codigo} · ${x.nombre}`])]);branch.value=String(record?.sucursalId||'');addMasterCheck('Usa ubicaciones','locations',record?.locations||false); addMasterCheck('Es bodega de tránsito','transit',record?.transit||false);if(record?.id)elements.masterDialogTitle.textContent='Editar bodega'; }
+  else if(state.masterView==='warehouses') {
+    const code=addMasterField('Código','code');code.value=record.codigo;code.readOnly=true;
+    const name=addMasterField('Nombre','name');name.value=record.nombre;name.readOnly=true;
+    const branch=addMasterField('Sucursal *','sucursalId','text',[['','Selecciona sucursal…'],...(data.branches||[]).filter(x=>x.activa).map(x=>[x.id,`${x.codigo} · ${x.nombre}`])]);
+    branch.value=String(record.sucursalId||'');
+    addMasterCheck('Usa ubicaciones','locations',record.usaUbicaciones);
+    addMasterCheck('Es bodega de tránsito','transit',record.esTransito);
+    elements.masterDialogTitle.textContent=record.bodegaId?'Editar vínculo de bodega':'Vincular bodega';
+    elements.masterDialogSubtitle.textContent='Elige la sucursal que usará esta bodega en Nexo.';
+  }
   else { addMasterField('Proveedor *','supplierId','text',data.suppliers.map(x=>[x.id,`${x.identification} · ${x.name}`]),true); addMasterField('Código externo *','externalCode'); addMasterField('Descripción externa','externalDescription','text',null,true,false); addMasterField('Artículo interno *','articleId','text',data.articles.map(x=>[x.id,`${x.code} · ${x.description}`]),true); addMasterField('Unidad','unitId','text',[['','Unidad base'],...data.units.map(x=>[x.id,`${x.code} · ${x.name}`])],false,false); const factor=addMasterField('Factor a unidad base *','factor','number'); factor.min='0.0000000001'; factor.step='0.0000000001'; factor.value='1'; }
   if(state.masterView==='articles'){
     addMasterField('Tipo de inventario','inventoryFamily','text',[['SIN_CLASIFICAR','Sin clasificar'],['MOTO','Motos'],['ELECTRO','Electrodomésticos'],['REPUESTO','Repuestos'],['OTRO','Otros']]);
@@ -2024,6 +2101,27 @@ async function saveMasterRecord(event) {
   const checkbox=(name)=>elements.masterRecordForm.elements[name]?.checked||false;
   try {
     const base=`/api/v1/companies/${state.erpSession.company.id}/master-data`;let path;let payload;
+    if(state.masterView==='warehouses'){
+      const company=state.erpSession.company,submit=elements.masterRecordForm.querySelector('[type="submit"]');
+      if(submit.disabled)return;
+      submit.disabled=true;
+      try{
+        await apiRequest(`/api/v1/companies/${company.id}/inventory/warehouse-catalog/link`,{method:'POST',body:JSON.stringify({
+          codigo:values.code,sucursalId:Number(values.sucursalId),usaUbicaciones:checkbox('locations'),esTransito:checkbox('transit')
+        })});
+        if(company!==state.erpSession?.company)return;
+        closeErpDialog(elements.masterRecordDialog);
+        const refreshed=await refreshWarehouseCatalog();
+        if(company!==state.erpSession?.company||state.masterView!=='warehouses')return;
+        showMasterNotice(refreshed?'Vínculo de bodega guardado.':'Vínculo guardado. Vuelve a actualizar el catálogo para verlo.');
+        window.notifySaleCatalogChange?.(company.id);
+      }catch(error){
+        if(company===state.erpSession?.company)throw error;
+      }finally{
+        submit.disabled=false;
+      }
+      return;
+    }
     if(state.masterView==='branches'){
       const id=state.masterEditingBranchId;
       await apiRequest(`${base}/branches${id?`/${id}`:''}`,{method:id?'PUT':'POST',body:JSON.stringify({codigo:values.code.trim(),nombre:values.name.trim(),activa:checkbox('active')})});
@@ -2049,7 +2147,6 @@ async function saveMasterRecord(event) {
     }
     else if(state.masterView==='units'){path='units';payload={codigo:values.code.trim().toUpperCase(),nombre:values.name.trim(),simbolo:values.symbol.trim()};}
     else if(state.masterView==='articles'){path='articles';payload={codigo:values.code.trim().toUpperCase(),descripcion:values.description.trim(),tipo:values.type,unidadBaseId:Number(values.unitId),manejaInventario:values.type==='SERVICIO'?false:checkbox('inventory'),manejaLote:checkbox('lot'),manejaSerial:checkbox('serial'),requiereVencimiento:checkbox('expiry'),pesoBaseKg:null,volumenBaseM3:null,porcentajeIvaVenta:values.ivaVenta===''?null:Number(values.ivaVenta),precioListaConIva:values.precioListaConIva===''?null:Number(values.precioListaConIva),tipoInventario:values.inventoryFamily||'SIN_CLASIFICAR',marcaId:values.brandId?Number(values.brandId):null,actualizarMarca:true};}
-    else if(state.masterView==='warehouses'){path='warehouses';payload={codigo:values.code.trim().toUpperCase(),nombre:values.name.trim(),usaUbicaciones:checkbox('locations'),esTransito:checkbox('transit'),sucursalId:Number(values.sucursalId)};}
     else{path='item-mappings';payload={terceroId:Number(values.supplierId),codigoExterno:values.externalCode.trim(),descripcionExterna:values.externalDescription.trim()||null,articuloId:Number(values.articleId),unidadMedidaId:values.unitId?Number(values.unitId):null,factorAUnidadBase:Number(values.factor)||1};}
     if(state.masterView==='suppliers'){
       if(!['J','N'].includes(values.personType))throw new Error('Confirma el tipo de persona del proveedor.');
@@ -2975,8 +3072,7 @@ function buildPurchaseWorkflowPanel(invoice) {
 
   const inventoryLines=invoice.items.filter(x=>x.classification==='inventory'); const serviceLines=invoice.items.filter(x=>x.classification==='service');
   if(inventoryLines.length&&!state.apiContext.warehouses.length){
-    const setup=document.createElement('div');setup.className='workflow-notice';const missing=[!state.apiContext.warehouses.length?'una bodega activa':'',!state.apiContext.periods.length?'un periodo de inventario abierto':''].filter(Boolean).join(' y ');setup.append(document.createTextNode(`La empresa necesita ${missing} antes de recibir mercancía. `));
-    if(state.erpSession.superAdmin){const button=document.createElement('button');button.type='button';button.className='button primary';button.textContent='Preparar empresa ahora';button.addEventListener('click',async()=>{try{button.disabled=true;button.textContent='Preparando…';await apiRequest(`/api/v1/companies/${state.erpSession.company.id}/setup/operational-defaults`,{method:'POST',body:'{}'});await loadApiCompanyContext();renderInvoice();}catch(error){showError(`No fue posible preparar la empresa. ${error.message}`);button.disabled=false;button.textContent='Preparar empresa ahora';}});setup.append(button);}else setup.append(document.createTextNode('Solicita al superadministrador preparar los datos iniciales.'));
+    const setup=document.createElement('div');setup.className='workflow-notice';setup.textContent=warehouseCatalogMessage(state.apiContext.warehouseCatalog,true);
     panel.append(setup);return panel;
   }
   const pending=inventoryLines.filter(item=>!mappedLine(invoice,item)); const workflow=state.purchaseWorkflow?.workflow;
@@ -3701,7 +3797,16 @@ elements.securityUserForm.addEventListener('submit',saveSecurityUser);
 elements.securityRoleForm.addEventListener('submit',saveSecurityRole);
 elements.securityPasswordForm.addEventListener('submit',saveSecurityPassword);
 document.querySelectorAll('[data-master-view]').forEach((button) => button.addEventListener('click', () => showMasterView(button.dataset.masterView)));
-elements.addMasterRecord.addEventListener('click',()=>openMasterForm());
+elements.addMasterRecord.addEventListener('click',async()=>{
+  if(state.masterView!=='warehouses'){openMasterForm();return;}
+  const company=state.erpSession?.company;
+  elements.addMasterRecord.disabled=true;
+  showMasterNotice('');
+  try{await refreshWarehouseCatalog();}
+  finally{
+    if(company===state.erpSession?.company&&state.masterView==='warehouses')elements.addMasterRecord.disabled=!state.apiContext;
+  }
+});
 elements.masterTable.addEventListener('click',(event)=>{const supplierButton=event.target.closest('[data-master-supplier-action]');if(supplierButton){const supplier=findById(getCompanyMasterData().data.suppliers,supplierButton.dataset.id);if(supplierButton.dataset.masterSupplierAction==='edit')openMasterForm(supplier);else if(supplierButton.dataset.masterSupplierAction==='delete')void deleteMasterSupplier(supplier);return;}const button=event.target.closest('[data-master-article-action]');if(!button)return;const article=findById(getCompanyMasterData().data.articles,button.dataset.id);if(button.dataset.masterArticleAction==='edit')openMasterForm(article);else if(button.dataset.masterArticleAction==='delete')void deleteMasterArticle(article);});
 elements.masterRecordForm.addEventListener('submit', saveMasterRecord);
 elements.masterSearch.addEventListener('input',()=>{

@@ -3,7 +3,15 @@
   const root=document.querySelector('#inventoryConsolidatedModule'),nav=document.querySelector('#inventoryConsolidatedNav'),form=document.querySelector('#inventoryConsolidatedForm');
   if(!root||!nav||!form)return;
   const get=id=>document.querySelector('#inventoryConsolidated'+id),status=get('Status'),excel=get('Excel'),print=get('Print');
-  const lookups=window.createAccountingReportLookups(form),lookupKeys=['bodega','marca','proveedor'],keys=[...lookupKeys,'tipo','q'];
+  async function lookupWarehouse(id,query,signal){
+    const catalog=await loadWarehouseCatalog(id,signal);
+    const rows=availableWarehouseRows(catalog);
+    if(!rows.length)throw new Error(warehouseCatalogMessage(catalog,true));
+    const terms=foldSupplierSearch(query).split(/\s+/);
+    const matching=rows.filter(row=>terms.every(term=>foldSupplierSearch(`${row.codigo} ${row.nombre}`).includes(term)));
+    return {items:matching.map(row=>({valor:row.bodegaId,codigo:row.codigo,nombre:row.nombre}))};
+  }
+  const lookups=window.createAccountingReportLookups(form,{bodega:lookupWarehouse}),lookupKeys=['bodega','marca','proveedor'],keys=[...lookupKeys,'tipo','q'];
   const quantity=value=>new Intl.NumberFormat('es-CO',{maximumFractionDigits:6}).format(value);
   const money=value=>new Intl.NumberFormat('es-CO',{minimumFractionDigits:2,maximumFractionDigits:2}).format(value);
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));

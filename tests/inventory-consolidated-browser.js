@@ -16,7 +16,14 @@ const {chromium}=require('playwright');
       const all=Array.from({length:61},(_,i)=>({bodegaId:i<30?11:12,bodegaCodigo:i<30?'01':'03',bodega:i<30?'MONTELÍBANO':'CAUCASIA',articuloId:i+1,referencia:String(i+1).padStart(7,'0'),tipoInventario:i<20?'MOTO':i<40?'ELECTRO':'SIN_CLASIFICAR',marca:i<40?'SUZUKI':'Sin marca',producto:i<20?'MOTOCICLETA DR150':i<40?'NEVERA DE PRUEBA':'Artículo por clasificar',proveedorId:123,proveedorNit:'00123456',proveedor:'Proveedor de prueba',estadoOrigen:'IDENTIFICADO',existencia:2,valor:10000000.12}));
       apiRequest=async url=>{
         calls.push(url);const params=new URL(url,'http://test').searchParams;
-        if(url.includes('/lookups/')){const kind=url.split('/lookups/')[1].split('?')[0];return {items:kind==='bodega'?[{valor:'11',codigo:'01',nombre:'MONTELÍBANO'}]:kind==='marca'?[{valor:'7',codigo:'',nombre:'SUZUKI'}]:[{valor:'123',codigo:'00123456',nombre:'Proveedor de prueba'}]};}
+        if(url.endsWith('/inventory/warehouse-catalog'))return {estado:'DISPONIBLE',items:[
+          {bodegaId:11,sucursalId:1,codigo:'01',nombre:'MONTELÍBANO',activa:true},
+          {bodegaId:12,sucursalId:2,codigo:'03',nombre:'CAUCASIA',activa:true},
+          {bodegaId:null,codigo:'10',nombre:'MONTELÍBANO SIN VÍNCULO',activa:true},
+          {bodegaId:13,sucursalId:1,codigo:'11',nombre:'MONTELÍBANO INACTIVA',activa:false},
+          {bodegaId:14,codigo:'12',nombre:'MONTELÍBANO SIN SUCURSAL',activa:true}
+        ]};
+        if(url.includes('/lookups/')){const kind=url.split('/lookups/')[1].split('?')[0];return {items:kind==='marca'?[{valor:'7',codigo:'',nombre:'SUZUKI'}]:[{valor:'123',codigo:'00123456',nombre:'Proveedor de prueba'}]};}
         if(url.includes('/master-data/articles'))return [];
         const rows=all.filter(r=>(!params.get('bodega')||r.bodegaId===Number(params.get('bodega')))&&(!params.get('tipo')||r.tipoInventario===params.get('tipo'))&&(!params.get('marca')||r.marca==='SUZUKI')&&(!params.get('q')||r.producto.toLowerCase().includes(params.get('q').toLowerCase())));
         const bodegas=[11,12].map(id=>{const rr=rows.filter(r=>r.bodegaId===id);return {bodegaId:id,codigo:id===11?'01':'03',nombre:id===11?'MONTELÍBANO':'CAUCASIA',existencia:rr.length*2,valor:rr.reduce((n,r)=>n+r.valor,0),referencias:rr.length};}).filter(r=>r.referencias);

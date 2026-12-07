@@ -297,8 +297,17 @@ app.MapPut("/api/v1/companies/{empresaId:long}/security/roles/{roleId:long}",asy
     try{return Results.Ok(await security.SaveRoleAsync(empresaId,roleId,Convert.ToInt64(context.Items["UsuarioId"]),input,ct));}catch(InvalidOperationException error){return Results.Conflict(new { error=error.Message });}
 }).RequireSuperAdministrator();
 
-app.MapGet("/api/v1/companies/{empresaId:long}/warehouses", async (long empresaId, InventoryRepository inventory, CancellationToken cancellationToken) =>
-    Results.Ok(await inventory.GetWarehousesAsync(empresaId, cancellationToken)));
+app.MapGet("/api/v1/companies/{empresaId:long}/warehouses", async (long empresaId, ZeusInventoryWarehouseCatalog inventory, CancellationToken cancellationToken) =>
+    Results.Ok(await inventory.SelectableAsync(empresaId, cancellationToken)));
+app.MapGet("/api/v1/companies/{empresaId:long}/inventory/warehouse-catalog", async (long empresaId,ZeusInventoryWarehouseCatalog inventory,CancellationToken ct) =>
+    Results.Ok(await inventory.ListAsync(empresaId,ct)));
+app.MapPost("/api/v1/companies/{empresaId:long}/inventory/warehouse-catalog/link", async (long empresaId,LinkExternalInventoryWarehouse input,ZeusInventoryWarehouseCatalog inventory,HttpContext http,CancellationToken ct) =>
+{
+    try { return Results.Ok(await inventory.LinkAsync(empresaId,Convert.ToInt64(http.Items["UsuarioId"]),input,ct)); }
+    catch (ArgumentException error) { return Results.BadRequest(new{error=error.Message}); }
+    catch (SqlException error) when(error.Number is 52030 or 52160) { return Results.Conflict(new{error=error.Message}); }
+    catch (SqlException) { return Results.Json(new{error="No se pudo vincular la bodega del catálogo de inventario."},statusCode:502); }
+}).RequireErpPermission("MAESTROS.INVENTARIO.ADMINISTRAR");
 app.MapGet("/api/v1/companies/{empresaId:long}/inventory-periods", async (long empresaId,InventoryRepository inventory,CancellationToken cancellationToken) =>
     Results.Ok(await inventory.GetPeriodsAsync(empresaId,cancellationToken)));
 app.MapGet("/api/v1/companies/{empresaId:long}/accounting-periods", async (long empresaId,PurchasingRepository purchasing,CancellationToken cancellationToken) =>
@@ -396,11 +405,9 @@ app.MapPost("/api/v1/companies/{empresaId:long}/master-data/articles/{articuloId
     return Results.Ok(await masters.SaveArticleUnitAsync(empresaId,articuloId,input with { UsuarioId=Convert.ToInt64(context.Items["UsuarioId"]) },ct));
 }).RequireErpPermission("MAESTROS.ARTICULO.ADMINISTRAR");
 
-app.MapPost("/api/v1/companies/{empresaId:long}/master-data/warehouses", async (long empresaId,SaveWarehouseRequest input,HttpContext context,MasterDataRepository masters,CancellationToken ct) =>
-{
-    if(string.IsNullOrWhiteSpace(input.Codigo)||string.IsNullOrWhiteSpace(input.Nombre)) return Results.ValidationProblem(new Dictionary<string,string[]> { ["bodega"]=["Código y nombre son obligatorios."] });
-    return Results.Ok(await masters.SaveWarehouseAsync(empresaId,input with { UsuarioId=Convert.ToInt64(context.Items["UsuarioId"]) },ct));
-}).RequireErpPermission("MAESTROS.INVENTARIO.ADMINISTRAR");
+app.MapPost("/api/v1/companies/{empresaId:long}/master-data/warehouses", () =>
+    Results.Conflict(new{error="Las bodegas se administran en la base de inventario. Selecciona una bodega del catálogo para vincularla a Nexo."}))
+    .RequireErpPermission("MAESTROS.INVENTARIO.ADMINISTRAR");
 
 app.MapPost("/api/v1/companies/{empresaId:long}/master-data/item-mappings", async (long empresaId,SaveItemMappingRequest input,HttpContext context,MasterDataRepository masters,CancellationToken ct) =>
 {

@@ -30,6 +30,7 @@ internal static class ZeusConnectionTests
         command.CommandText="CREATE SECURITY POLICY seg.EmpresaSecurityPolicy ADD FILTER PREDICATE seg.fn_EmpresaAccess(EmpresaId) ON core.Probe WITH(STATE=ON);";
         await command.ExecuteNonQueryAsync();
         await Run(cs,root,check);
+        await CheckWarehouseCatalogAsync(connection,cs,root,check);
     }
 
     public static async Task Run(string cs,string root,Action<bool,string> check)
@@ -156,5 +157,73 @@ internal static class ZeusConnectionTests
             "Busca por código de barras");
         check((await ZeusInventoryCatalog.ReadPageAsync(connection,"%",1,default)).Items.Single().Codigo=="0002",
             "Busca caracteres especiales como texto literal");
+    }
+
+    private static async Task CheckWarehouseCatalogAsync(SqlConnection connection,string cs,string root,Action<bool,string> check)
+    {
+        await using var command=connection.CreateCommand();
+        command.CommandText="""
+            EXEC('CREATE SCHEMA inv');
+            CREATE TABLE core.Sucursal(EmpresaId bigint,SucursalId bigint,Activa bit,PRIMARY KEY(EmpresaId,SucursalId));
+            INSERT core.Sucursal VALUES(3,301,1),(3,302,0),(4,401,1);
+            CREATE TABLE inv.Bodega(EmpresaId bigint,BodegaId bigint IDENTITY PRIMARY KEY,Codigo nvarchar(30),Nombre nvarchar(120),
+                UsaUbicaciones bit NOT NULL DEFAULT 0,EsTransito bit NOT NULL DEFAULT 0,Activa bit NOT NULL DEFAULT 1,SucursalId bigint,
+                UNIQUE(EmpresaId,Codigo));
+            INSERT inv.Bodega(EmpresaId,Codigo,Nombre,SucursalId) VALUES(3,'01','Bodega local anterior',301);
+            CREATE TABLE dbo.Bodega(Codigo varchar(30),Nombre varchar(100),Excluir bit);
+            INSERT dbo.Bodega VALUES('01','Bodega externa',0),('02','Bodega excluida',1);
+            EXEC sys.sp_set_session_context @key=N'BypassRls',@value=1;
+            UPDATE core.ZeusConexion SET BaseDatosInventario='Inventario Primera' WHERE EmpresaId=3;
+            """;
+        await command.ExecuteNonQueryAsync();
+        var migration=await File.ReadAllTextAsync(Path.Combine(root,"database/migrations/101_external_inventory_warehouses.sql"));
+        for(var pass=0;pass<2;pass++)
+        foreach(var batch in System.Text.RegularExpressions.Regex.Split(migration,@"(?im)^\s*GO\s*$"))
+        {
+            if(string.IsNullOrWhiteSpace(batch)) continue;
+            command.CommandText=batch;
+            await command.ExecuteNonQueryAsync();
+        }
+        var warehouseMigration=await File.ReadAllTextAsync(Path.Combine(root,"database/migrations/056_receipt_branch_routing.sql"));
+        command.CommandText=System.Text.RegularExpressions.Regex.Split(warehouseMigration,@"(?im)^\s*GO\s*$")
+            .Single(batch=>batch.TrimStart().StartsWith("CREATE OR ALTER PROCEDURE inv.usp_GuardarBodega"));
+        await command.ExecuteNonQueryAsync();
+
+        var rows=await ZeusInventoryWarehouseCatalog.ReadExternalAsync(connection,null,default);
+        var remote=rows.Single(w=>w.Codigo=="01");
+        check(rows.Count==2&&remote.Nombre=="Bodega externa"&&remote.Activa&&!rows.Single(w=>w.Codigo=="02").Activa,
+            "Lee los códigos y nombres de inventario y distingue las bodegas excluidas");
+        check((await ZeusInventoryWarehouseCatalog.ReadExternalAsync(connection,"01",default)).Single()==remote,
+            "Busca el código exacto de la bodega y conserva los ceros");
+
+        var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>
+            {["ConnectionStrings:NexoErp"]=cs}).Build();
+        var factory=new TenantConnectionFactory(config);
+        var catalog=new ZeusInventoryWarehouseCatalog(factory,new ZeusConnectionStore(factory,config,new EphemeralDataProtectionProvider()));
+        check((await catalog.ListAsync(4,default)).Estado=="SIN_CONFIGURAR","Sin base de inventario no se muestran bodegas locales");
+        var input=new LinkExternalInventoryWarehouse("01",301,false,false);
+        var linked=await catalog.LinkLocalAsync(3,1,input,remote,"servidor-test","Inventario Primera",default);
+        var updated=await catalog.LinkLocalAsync(3,1,input with{UsaUbicaciones=true},remote,"servidor-test","Inventario Primera",default);
+        check(linked.BodegaId==updated.BodegaId&&updated.UsaUbicaciones&&updated.Codigo=="01",
+            "Repetir un vínculo de bodega actualiza la referencia sin duplicarla");
+        command.CommandText="SELECT COUNT(*) FROM inv.Bodega WHERE EmpresaId=3 AND ((Codigo='01' AND Nombre='Bodega local anterior' AND CodigoInventarioExterno IS NULL) OR (Codigo LIKE 'EXT-%' AND CodigoInventarioExterno='01'));";
+        check(Convert.ToInt32(await command.ExecuteScalarAsync())==2,"Un código coincidente no sobrescribe una bodega local anterior");
+        try
+        {
+            await catalog.LinkLocalAsync(3,1,input,remote,"servidor-test","Inventario Anterior",default);
+            throw new Exception("Vinculó una bodega de un destino anterior");
+        }
+        catch(SqlException error)when(error.Number==52160){check(true,"El vínculo exige el destino actual de inventario");}
+        foreach(var invalidBranch in new long[]{302,401})
+        {
+            try
+            {
+                await catalog.LinkLocalAsync(3,1,input with{SucursalId=invalidBranch},remote,"servidor-test","Inventario Primera",default);
+                throw new Exception("Guardó una sucursal inactiva o de otra empresa");
+            }
+            catch(SqlException error)when(error.Number==52030){check(true,"El vínculo exige una sucursal activa de la misma empresa");}
+        }
+        command.CommandText="SELECT SucursalId FROM inv.Bodega WHERE EmpresaId=3 AND CodigoInventarioExterno='01';";
+        check((long)(await command.ExecuteScalarAsync())! == 301,"Un vínculo rechazado conserva la sucursal anterior");
     }
 }

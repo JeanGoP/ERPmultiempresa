@@ -369,12 +369,31 @@
     if(!state.erpSession?.api||!hasPermission('VENTAS.FACTURA.CONTABILIZAR'))return;
     if(dialog.open)return;mode='invoice';company=state.erpSession.company.id;search='';receiptFilter='';shell();dialog.showModal();await viewInvoice(id,null);
   };
+  async function invoiceOptions() {
+    const [result,catalog]=await Promise.all([apiRequest(endpoint()+'/options',{cache:'no-store'}),loadWarehouseCatalog(company)]);
+    const warehouses=new Map(availableWarehouseRows(catalog).map(row=>[row.bodegaId,row]));
+    return {
+      ...result,
+      bodegas:(result.bodegas||[]).filter(row=>warehouses.has(row.id)).map(row=>{
+        const warehouse=warehouses.get(row.id);
+        return {...row,codigo:warehouse.codigo,nombre:warehouse.nombre};
+      }),
+      articulos:(result.articulos||[]).filter(row=>warehouses.has(row.bodegaId)).map(row=>{
+        const warehouse=warehouses.get(row.bodegaId);
+        return {...row,bodegaCodigo:warehouse.codigo,bodega:warehouse.nombre};
+      }),
+      seriales:(result.seriales||[]).filter(row=>warehouses.has(row.bodegaId)),
+      warehouseMessage:warehouses.size?'':warehouseCatalogMessage(catalog,true)
+    };
+  }
   async function create(){
     const t=++token;view='create';operation=crypto.randomUUID();client=null;lines=[];conceptLines=[];applications=[];zeusApplications=[];advances=[];foreignAdvances=[];extraInstallments=[];receiptVisibleRows=8;zeusSearch='';dimensions=null;dimensionsError='';dirty=false;shell();$('[data-search-form]').hidden=true;$('[data-create-nav]').hidden=false;notice('Cargando catálogos…');
     try{
-      const [opts,chart,withholdingChart,dims,types]=await Promise.all([apiRequest(endpoint()+'/options',{cache:'no-store'}),mode==='invoice'?Promise.resolve([]):apiRequest(endpoint()+'/accounts'),mode==='receipt'?apiRequest(endpoint()+'/withholding-accounts'):Promise.resolve([]),mode==='invoice'?apiRequest(endpoint()+'/accounting-dimensions').catch(error=>({error:error.message})):Promise.resolve(null),loadPortfolioTypes()]);
+      const [opts,chart,withholdingChart,dims,types]=await Promise.all([mode==='invoice'?invoiceOptions():apiRequest(endpoint()+'/options',{cache:'no-store'}),mode==='invoice'?Promise.resolve([]):apiRequest(endpoint()+'/accounts'),mode==='receipt'?apiRequest(endpoint()+'/withholding-accounts'):Promise.resolve([]),mode==='invoice'?apiRequest(endpoint()+'/accounting-dimensions').catch(error=>({error:error.message})):Promise.resolve(null),loadPortfolioTypes()]);
       if(!current(t))return;options=opts;accounts=chart;withholdingAccounts=withholdingChart;dimensions=dims?.error?null:dims;dimensionsError=dims?.error||'';portfolioTypes=types;articleIndex=mode==='invoice'?catalogSearch.indexArticles(opts.articulos,opts.seriales):[];
-      if(mode==='invoice')invoiceForm();else receiptForm();notice(dimensionsError?`No se pudieron consultar los centros de costo: ${dimensionsError}`:'',Boolean(dimensionsError));
+      if(mode==='invoice')invoiceForm();else receiptForm();
+      const problem=opts.warehouseMessage||(dimensionsError?`No se pudieron consultar los centros de costo: ${dimensionsError}`:'');
+      notice(problem,Boolean(problem));
     }catch(error){if(current(t))notice(error.message,true);}
   }
   async function retryDimensions(){
@@ -776,12 +795,13 @@
     if(!force&&invoiceCatalogRequest?.token===t&&invoiceCatalogRequest.pending)return invoiceCatalogRequest.promise;
     const request={token:t,pending:true};
     invoiceCatalogRequest=request;
-    request.promise=apiRequest(endpoint()+'/options',{cache:'no-store'}).then(fresh=>{
+    request.promise=invoiceOptions().then(fresh=>{
       if(!current(t))return false;
       if(invoiceCatalogRequest!==request)return invoiceCatalogRequest.promise;
       options.articulos=fresh.articulos;
       options.seriales=fresh.seriales;
       options.bodegas=fresh.bodegas;
+      options.warehouseMessage=fresh.warehouseMessage;
       options.maxDescuentoVentaPct=fresh.maxDescuentoVentaPct;
       articleIndex=catalogSearch.indexArticles(fresh.articulos,fresh.seriales);
       const customersChanged=options.clientes.length!==fresh.clientes.length||options.clientes.some((customer,index)=>{
@@ -824,6 +844,7 @@
     $('[data-concept-warehouse]').hidden=lines.length>0;
     const warehouses=(options.bodegas||[]).filter(x=>String(x.sucursalId)===f.elements.sucursalId.value);
     const select=f.elements.bodegaCarteraId;
+    select.title=options.warehouseMessage||'';
     const choices=[['','Selecciona bodega…'],...warehouses.map(x=>[String(x.id),`${x.codigo} · ${x.nombre}`])];
     if(select.options.length!==choices.length||choices.some(([value,text],index)=>select.options[index].value!==value||select.options[index].text!==text)){
       const previous=select.value;

@@ -1,6 +1,6 @@
 /* Autocompletado de los catálogos contables de la empresa activa. */
 (() => {
-  function create(form){
+  function create(form, catalogSources={}){
   if(!form)return null;
   const pickers=[];
   const company=()=>String(state.erpSession?.company?.id||'');
@@ -26,7 +26,9 @@
     showMessage(picker,form.dataset.lookupBase?'Buscando en Nexo…':'Buscando en el catálogo contable…');
     const current=()=>sequence===picker.sequence&&company()===id&&document.activeElement===picker.input&&!picker.field.hidden;
     try{
-      const data=await apiRequest(`/api/v1/companies/${id}${form.dataset.lookupBase||'/accounting-reports/lookups'}/${picker.catalog}?q=${encodeURIComponent(query)}`,{cache:'no-store',signal:picker.controller.signal});
+      const signal=picker.controller.signal;
+      const source=catalogSources[picker.kind];
+      const data=source?await source(id,query,signal):await apiRequest(`/api/v1/companies/${id}${form.dataset.lookupBase||'/accounting-reports/lookups'}/${picker.catalog}?q=${encodeURIComponent(query)}`,{cache:'no-store',signal});
       if(!current())return;
       picker.items=(data.items||[]).slice(0,12);picker.active=-1;picker.results.replaceChildren();
       if(!picker.items.length){showMessage(picker,'No se encontraron coincidencias.');return;}
