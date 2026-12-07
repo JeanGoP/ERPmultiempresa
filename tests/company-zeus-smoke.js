@@ -3,17 +3,41 @@ class Node{constructor(tag){this.tag=tag;this.children=[];this.events={};this.va
 let token='one',calls=[],reply;
 const context=vm.createContext({document:{createElement:t=>new Node(t),createTextNode:t=>t},state:{erpSession:{superAdmin:true}},apiToken:()=>token,apiRequest:(path,options)=>{calls.push({path,options});return new Promise(r=>reply=r);}});
 vm.runInContext(fs.readFileSync('public/company-zeus.js','utf8'),context);
-function fields(record){const form=new Node('form'),helper=context.companyZeusFields(form,record,token),section=form.children[0],enable=section.children[1].children[0],grid=section.children[2],inputs=grid.children.slice(0,5).map(x=>x.children[1]);return {helper,section,enable,inputs,test:section.children[3]};}
+function fields(record){
+  const form=new Node('form'),helper=context.companyZeusFields(form,record,token),section=form.children[0];
+  const [,enableLabel,grid,,actions,message]=section.children;
+  const inputs=Object.fromEntries(grid.children.slice(0,6).map(({children:[caption,input]})=>[caption.textContent,input]));
+  return {form,helper,section,enable:enableLabel.children[0],inputs,testAccounting:actions.children[0],testInventory:actions.children[1],message};
+}
+const inventoryLabel='Base de datos de inventario (opcional)';
 (async()=>{
   const fresh=fields(null);assert.equal(fresh.helper.read(),null);
-  fresh.enable.checked=true;fresh.enable.onchange();['sql-server','ZEUS_TEST','login-sql','secret-not-persisted','usuario-contable'].forEach((v,i)=>fresh.inputs[i].value=v);
-  const payload=fresh.helper.read();assert.equal(payload.usuarioSql,'login-sql');assert.equal(payload.usuarioContable,'usuario-contable');assert.equal(payload.password,'secret-not-persisted');
-  const pending=fresh.test.onclick();assert.match(calls[0].path,/\/0\/zeus-connection\/test$/);reply({contratoDisponible:true,baseDatos:'ZEUS_TEST'});await pending;
-  fresh.helper.clear();assert.equal(fresh.inputs[3].value,'');
-  const edit=fields({id:3});reply({servidor:'host',baseDatos:'base',usuarioSql:'sql',usuarioContable:'contable',tienePassword:true,version:2,versionConfiguracion:7,origen:'MAESTRO'});await Promise.resolve();
-  assert.equal(edit.inputs[3].value,'');assert.equal(edit.helper.read(),null);
-  edit.inputs[4].value='nuevo';edit.section.events.input();const changed=edit.helper.read();assert.equal(changed.password,null);assert.equal(changed.version,2);assert.equal(changed.versionConfiguracion,7);
-  const stale=fields({id:4});token='two';reply({servidor:'DO_NOT_SHOW',origen:'MAESTRO'});await Promise.resolve();assert.equal(stale.inputs[0].value,'');
+  fresh.enable.checked=true;fresh.enable.onchange();
+  const values={'Servidor SQL':'sql-server','Base de datos contable':'CONTABILIDAD_TEST','Usuario SQL de conexión':'login-sql','Contraseña SQL':'secret-not-persisted','Usuario contable':'usuario-contable'};
+  for(const [label,value] of Object.entries(values))fresh.inputs[label].value=value;
+  assert.equal(fresh.testInventory.disabled,true);assert.equal(fresh.inputs[inventoryLabel].required,false);
+  const payload=fresh.helper.read();assert.equal(payload.usuarioSql,'login-sql');assert.equal(payload.usuarioContable,'usuario-contable');assert.equal(payload.password,'secret-not-persisted');assert.equal(payload.baseDatosInventario,'');
+  const accounting=fresh.testAccounting.onclick();assert.match(calls.at(-1).path,/\/0\/zeus-connection\/test$/);reply({contratoDisponible:true,baseDatos:'CONTABILIDAD_TEST'});await accounting;
+  fresh.inputs[inventoryLabel].value='  INVENTARIO_TEST  ';fresh.section.events.input();
+  assert.equal(fresh.testInventory.disabled,false);
+  const inventory=fresh.testInventory.onclick();assert.match(calls.at(-1).path,/\/0\/zeus-connection\/test\?destino=inventario$/);
+  const inventoryPayload=JSON.parse(calls.at(-1).options.body);
+  assert.equal(inventoryPayload.baseDatosInventario,'INVENTARIO_TEST');assert.equal(inventoryPayload.baseDatos,'CONTABILIDAD_TEST');
+  assert.equal(fresh.testAccounting.disabled,true);assert.throws(()=>fresh.helper.read(),/termine la prueba/);
+  reply({conectado:true,baseDatos:'INVENTARIO_TEST',catalogoDisponible:true});await inventory;
+  assert.match(fresh.message.textContent,/Conexión de inventario correcta a INVENTARIO_TEST.*Acceso de lectura a Articulo confirmado/);
+  fresh.helper.clear();assert.equal(fresh.inputs['Contraseña SQL'].value,'');
+  const edit=fields({id:3});reply({servidor:'host',baseDatos:'base',baseDatosInventario:'stock',usuarioSql:'sql',usuarioContable:'contable',tienePassword:true,version:2,versionConfiguracion:7,origen:'MAESTRO'});await Promise.resolve();
+  assert.equal(edit.inputs['Contraseña SQL'].value,'');assert.equal(edit.inputs[inventoryLabel].value,'stock');assert.equal(edit.helper.read(),null);
+  const savedInventory=edit.testInventory.onclick();assert.equal(JSON.parse(calls.at(-1).options.body).password,null);
+  reply({conectado:true,baseDatos:'base'});await savedInventory;
+  assert.match(edit.message.textContent,/No se pudo confirmar/);
+  const missingCatalog=edit.testInventory.onclick();reply({conectado:true,baseDatos:'stock',catalogoDisponible:false});await missingCatalog;
+  assert.match(edit.message.textContent,/Conexión correcta a stock.*permiso de lectura/);
+  edit.inputs[inventoryLabel].value='';edit.section.events.input();const changed=edit.helper.read();
+  assert.equal(edit.testInventory.disabled,true);assert.equal(changed.baseDatosInventario,'');assert.equal(changed.password,null);assert.equal(changed.version,2);assert.equal(changed.versionConfiguracion,7);
+  const stale=fields({id:4});token='two';reply({servidor:'DO_NOT_SHOW',baseDatosInventario:'DO_NOT_SHOW',origen:'MAESTRO'});await Promise.resolve();
+  assert.equal(stale.inputs['Servidor SQL'].value,'');assert.equal(stale.inputs[inventoryLabel].value,'');
   const ui=fs.readFileSync('public/zeus.js','utf8');assert.doesNotMatch(ui,/zeusField\('Servidor SQL'|zeusField\('Base contable de Zeus'|zeusField\('Usuario de Zeus'/);
-  console.log('Conexión Zeus UI: opcional, usuarios separados, contraseña no recuperada, versiones, prueba sin guardar y respuestas obsoletas verificadas.');
+  console.log('Conexiones SQL: bases separadas, inventario opcional, pruebas independientes y contraseña protegida verificadas.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

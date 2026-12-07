@@ -116,7 +116,8 @@ AutomaticPostingTests.Unit(Check);
 TransferPostingTests.Unit(Check,Reject,journal);
 if(args.Contains("--transfer-queue-sql")) await TransferQueueTests.SqlAsync(settings,Check);
 var validateTransferSql=args.Contains("--transfer-sql");
-if(args.Contains("--sql")||validateTransferSql)
+var validateConnectionSql=args.Contains("--connection-sql");
+if(args.Contains("--sql")||validateTransferSql||validateConnectionSql)
 {
     // Únicamente una base desechable propia en LocalDB; jamás usa .env ni Zeus remoto.
     var db="NexoZeusTests_"+Guid.NewGuid().ToString("N");
@@ -126,6 +127,12 @@ if(args.Contains("--sql")||validateTransferSql)
     var cs=$"Server=(localdb)\\MSSQLLocalDB;Database={db};Integrated Security=True;TrustServerCertificate=True";
     try
     {
+        if(validateConnectionSql)
+        {
+            await ZeusConnectionTests.RunStandaloneAsync(cs,Directory.GetCurrentDirectory(),Check);
+            Console.WriteLine($"{count} comprobaciones correctas.");
+            return;
+        }
         await using var c=new SqlConnection(cs);await c.OpenAsync();await using var q=c.CreateCommand();
         q.CommandText="""
             CREATE TABLE dbo.DOCUMENT(FNTEDCTO varchar(2),NUMEDCTO varchar(10),FECHDCTO varchar(10),DESCDCTO varchar(120),SUDBDCTO money,SUCRDCTO money,XmlAdicionales varchar(50));

@@ -8,14 +8,41 @@ using NexoERP.Api.Zeus;
 
 internal static class ZeusConnectionTests
 {
+    public static async Task RunStandaloneAsync(string cs,string root,Action<bool,string> check)
+    {
+        await using var connection=new SqlConnection(cs);await connection.OpenAsync();
+        await using var command=connection.CreateCommand();
+        command.CommandText="""
+            EXEC('CREATE SCHEMA core'); EXEC('CREATE SCHEMA seg'); EXEC('CREATE SCHEMA ter'); EXEC('CREATE SCHEMA audit');
+            CREATE TABLE core.Empresa(EmpresaId bigint PRIMARY KEY,Codigo varchar(20),Nit varchar(20),RazonSocial nvarchar(200));
+            CREATE TABLE core.SchemaMigration(MigrationId varchar(100) PRIMARY KEY,Descripcion nvarchar(250));
+            CREATE TABLE seg.Usuario(UsuarioId bigint PRIMARY KEY); INSERT seg.Usuario VALUES(1);
+            CREATE TABLE core.ZeusConfiguracion(EmpresaId bigint PRIMARY KEY,Version int NOT NULL DEFAULT 1,Configuracion nvarchar(max),ActualizadoPor bigint,ActualizadoEnUtc datetime2);
+            CREATE TABLE core.ZeusEnvio(EmpresaId bigint,Estado varchar(20));
+            CREATE TABLE core.ZeusProveedorEnvio(EmpresaId bigint,TerceroId bigint,SolicitadoPor bigint,Estado varchar(20));
+            CREATE TABLE ter.Tercero(EmpresaId bigint,TerceroId bigint,RazonSocial nvarchar(200));
+            CREATE TABLE audit.Evento(EmpresaId bigint,UsuarioId bigint,Operacion varchar(50),Entidad varchar(100),EntidadId nvarchar(100),AplicacionOrigen varchar(50),ValoresPosteriores nvarchar(max));
+            CREATE TABLE core.Probe(EmpresaId bigint);
+            EXEC(N'CREATE FUNCTION seg.fn_EmpresaAccess(@EmpresaId bigint) RETURNS TABLE WITH SCHEMABINDING AS
+                RETURN SELECT 1 AS Permitido WHERE @EmpresaId=TRY_CONVERT(bigint,SESSION_CONTEXT(N''EmpresaId'')) OR TRY_CONVERT(bit,SESSION_CONTEXT(N''BypassRls''))=1;');
+            """;
+        await command.ExecuteNonQueryAsync();
+        command.CommandText="CREATE SECURITY POLICY seg.EmpresaSecurityPolicy ADD FILTER PREDICATE seg.fn_EmpresaAccess(EmpresaId) ON core.Probe WITH(STATE=ON);";
+        await command.ExecuteNonQueryAsync();
+        await Run(cs,root,check);
+    }
+
     public static async Task Run(string cs,string root,Action<bool,string> check)
     {
         await using var c=new SqlConnection(cs);await c.OpenAsync();await using var q=c.CreateCommand();
         // Este conjunto usa un esquema mínimo, no el ERP completo de Disbursement.Tests.
         q.CommandText="IF SCHEMA_ID('cxp') IS NULL EXEC('CREATE SCHEMA cxp'); IF OBJECT_ID('cxp.Egreso') IS NULL CREATE TABLE cxp.Egreso(EmpresaId bigint,ZeusEstado varchar(20));";await q.ExecuteNonQueryAsync();
-        var migration=await File.ReadAllTextAsync(Path.Combine(root,"database/migrations/057_company_zeus_connection.sql"));
-        for(int pass=0;pass<2;pass++)foreach(var batch in System.Text.RegularExpressions.Regex.Split(migration,@"(?im)^\s*GO\s*$")){if(string.IsNullOrWhiteSpace(batch))continue;q.CommandText=batch;await q.ExecuteNonQueryAsync();}
-        check(true,"Migración 057 idempotente");
+        foreach(var file in new[]{"057_company_zeus_connection.sql","100_company_zeus_inventory_database.sql"})
+        {
+            var migration=await File.ReadAllTextAsync(Path.Combine(root,"database/migrations",file));
+            for(int pass=0;pass<2;pass++)foreach(var batch in System.Text.RegularExpressions.Regex.Split(migration,@"(?im)^\s*GO\s*$")){if(string.IsNullOrWhiteSpace(batch))continue;q.CommandText=batch;await q.ExecuteNonQueryAsync();}
+        }
+        check(true,"Migraciones de conexión 057 y 100 idempotentes");
         q.CommandText="INSERT core.Empresa(EmpresaId,Codigo,Nit,RazonSocial) VALUES(3,'CON3','3','Conexión 3'),(4,'CON4','4','Conexión 4')";await q.ExecuteNonQueryAsync();
         var legacy=new SqlConnectionStringBuilder(cs){Password="legacy-test-secret"}.ConnectionString;
         var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["ConnectionStrings:NexoErp"]=cs,["Zeus:Companies:4:ConnectionString"]=legacy}).Build();
@@ -48,8 +75,41 @@ internal static class ZeusConnectionTests
             try{await Save(3,input with{Version=2,VersionConfiguracion=2});throw new Exception("Cambió destino con egreso pendiente");}catch(SqlException e)when(e.Number==52041){check(true,"Bloquea conexión con egreso "+status);}
         }
         q.CommandText="DELETE cxp.Egreso";await q.ExecuteNonQueryAsync();
+        check((await store.GetAsync(3,default)).BaseDatosInventario is null,"Conexión existente conserva inventario opcional");
+        q.CommandText="UPDATE core.ZeusConfiguracion SET Configuracion=JSON_MODIFY(Configuracion,'$.Habilitado',CONVERT(bit,1)) WHERE EmpresaId=3; INSERT cxp.Egreso(EmpresaId,ZeusEstado) VALUES(3,'PENDIENTE');";await q.ExecuteNonQueryAsync();
+        var inventoryInput=input with{Password=null,Version=2,VersionConfiguracion=2,BaseDatosInventario="  Inventario Primera  "};
+        await Save(3,inventoryInput);
+        var inventoryInfo=await store.GetAsync(3,default);
+        check(inventoryInfo.BaseDatosInventario=="Inventario Primera"&&inventoryInfo.BaseDatos==input.BaseDatos&&inventoryInfo.Version==3&&inventoryInfo.VersionConfiguracion==2,
+            "Guardar solo inventario funciona con envíos pendientes y conserva la configuración contable");
+        q.CommandText="SELECT JSON_VALUE(Configuracion,'$.Habilitado') FROM core.ZeusConfiguracion WHERE EmpresaId=3";
+        check((string?)await q.ExecuteScalarAsync()=="true","Inventario no desactiva los envíos contables");
+        check(new SqlConnectionStringBuilder((await store.ResolveAsync(3,default))!).InitialCatalog==input.BaseDatos,"Las operaciones contables siguen apuntando a la base contable");
+        try{await Save(3,inventoryInput);throw new Exception("Aceptó versión de inventario obsoleta");}catch(ArgumentException){check(true,"Edición de inventario respeta versión de conexión");}
+        try{await store.TestAsync(3,inventoryInput with{Servidor="otro"},default,inventory:true);throw new Exception("Reutilizó secreto para otro servidor");}
+        catch(ArgumentException e){check(e.Message.Contains("nuevo destino"),"Prueba de inventario exige contraseña para otro servidor");}
+        try{await store.TestAsync(3,inventoryInput with{BaseDatosInventario=""},default,inventory:true);throw new Exception("Probó destino de inventario vacío");}
+        catch(ArgumentException e){check(e.Message.Contains("base de datos de inventario"),"Prueba de inventario exige una base explícita");}
+        try{await Save(3,inventoryInput with{Version=3,BaseDatosInventario=new string('x',129)});throw new Exception("Guardó nombre de base demasiado largo");}
+        catch(ArgumentException){check(true,"Rechaza nombre de inventario demasiado largo");}
+        q.CommandText="DELETE cxp.Egreso";await q.ExecuteNonQueryAsync();
+        await Save(3,input with{Password=null,Version=3,VersionConfiguracion=2});
+        check((await store.GetAsync(3,default)).BaseDatosInventario=="Inventario Primera","Una edición antigua que omite inventario conserva su base");
+        await Save(3,inventoryInput with{Version=4,VersionConfiguracion=3,BaseDatosInventario=""});
+        check((await store.GetAsync(3,default)).BaseDatosInventario is null,"Vaciar el campo elimina solo la base de inventario");
         await using(var isolated=await factory.OpenAsync(4,false,default)){await using var read=isolated.CreateCommand();read.CommandText="SELECT COUNT(*) FROM core.ZeusConexion";check(Convert.ToInt32(await read.ExecuteScalarAsync())==0,"RLS oculta conexiones de otras empresas");}
         check((await store.GetAsync(4,default)).Origen=="SERVIDOR"&&await store.ResolveAsync(4,default)==legacy,"Conexión heredada del servidor sigue funcionando sin migrar secretos");
         check(await store.ResolveAsync(999,default) is null,"Sin conexión no reutiliza credenciales de otra empresa");
+        var missingCatalog=await ZeusConnectionStore.ProbeInventoryAsync(c,default);
+        check(missingCatalog.BaseDatos==c.Database&&!missingCatalog.CatalogoDisponible,"Distingue conexión SQL de acceso al catálogo de artículos");
+        q.CommandText="CREATE SCHEMA catalogo AUTHORIZATION dbo;";await q.ExecuteNonQueryAsync();
+        q.CommandText="CREATE TABLE catalogo.ARTICULO(Id int); CREATE USER consulta_inventario WITHOUT LOGIN; GRANT VIEW DEFINITION ON OBJECT::catalogo.ARTICULO TO consulta_inventario; EXECUTE AS USER='consulta_inventario';";
+        await q.ExecuteNonQueryAsync();
+        try { check(!(await ZeusConnectionStore.ProbeInventoryAsync(c,default)).CatalogoDisponible,"Detecta tabla visible sin permiso de lectura"); }
+        finally { q.CommandText="REVERT;";await q.ExecuteNonQueryAsync(); }
+        q.CommandText="GRANT SELECT ON OBJECT::catalogo.ARTICULO TO consulta_inventario; EXECUTE AS USER='consulta_inventario';";
+        await q.ExecuteNonQueryAsync();
+        try { check((await ZeusConnectionStore.ProbeInventoryAsync(c,default)).CatalogoDisponible,"Reconoce ARTICULO con otro esquema y permiso de lectura"); }
+        finally { q.CommandText="REVERT;";await q.ExecuteNonQueryAsync(); }
     }
 }

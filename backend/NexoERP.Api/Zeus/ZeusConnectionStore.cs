@@ -8,9 +8,9 @@ using NexoERP.Api.Data;
 namespace NexoERP.Api.Zeus;
 
 public sealed record ZeusConnectionInput(string Servidor,string BaseDatos,string UsuarioSql,string? Password,
-    string UsuarioContable,bool ConfiarCertificado=false,int Version=0,int VersionConfiguracion=0);
+    string UsuarioContable,bool ConfiarCertificado=false,int Version=0,int VersionConfiguracion=0,string? BaseDatosInventario=null);
 public sealed record ZeusConnectionInfo(string Servidor,string BaseDatos,string UsuarioSql,string UsuarioContable,
-    bool TienePassword,bool ConfiarCertificado,int Version,int VersionConfiguracion,string Origen);
+    bool TienePassword,bool ConfiarCertificado,int Version,int VersionConfiguracion,string Origen,string? BaseDatosInventario=null);
 
 public sealed class ZeusConnectionStore(TenantConnectionFactory connections,IConfiguration configuration,IDataProtectionProvider protection)
 {
@@ -31,6 +31,8 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
     {
         static void Text(string? s,int max){if(string.IsNullOrWhiteSpace(s)||s.Length>max||s.Any(char.IsControl))throw new ArgumentException("Completa servidor, base, usuario SQL y usuario contable con valores válidos.");}
         Text(input.Servidor,150);Text(input.BaseDatos,128);Text(input.UsuarioSql,128);Text(input.UsuarioContable,20);
+        if(input.BaseDatosInventario is { } inventory && (inventory.Length>128||inventory.Any(char.IsControl)))
+            throw new ArgumentException("Ingresa un nombre válido para la base de datos de inventario.");
         if(input.Password?.Length>1024||input.Version<0||input.VersionConfiguracion<0)throw new ArgumentException("Datos de conexión contable inválidos.");
     }
     private static SqlConnectionStringBuilder Builder(string server,string database,string user,string password,bool trust)=>new()
@@ -50,14 +52,14 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
             SELECT z.Servidor,z.BaseDatos,z.UsuarioSql,z.ConfiarCertificado,z.Version,
               ISNULL(s.Version,0),JSON_VALUE(s.Configuracion,'$.UsuarioZeus'),
               JSON_VALUE(s.Configuracion,'$.ServidorEsperado'),JSON_VALUE(s.Configuracion,'$.BaseEsperada'),
-              JSON_VALUE(s.Configuracion,'$.UsuarioSql')
+              JSON_VALUE(s.Configuracion,'$.UsuarioSql'),z.BaseDatosInventario
             FROM core.Empresa e LEFT JOIN core.ZeusConexion z ON z.EmpresaId=e.EmpresaId
             LEFT JOIN core.ZeusConfiguracion s ON s.EmpresaId=e.EmpresaId WHERE e.EmpresaId=@E
             """,company);
         await using var r=await q.ExecuteReaderAsync(ct);
         if(!await r.ReadAsync(ct))throw new ArgumentException("La empresa no existe.");
         var accounting=r.IsDBNull(6)?"":r.GetString(6);var configVersion=r.GetInt32(5);
-        if(!r.IsDBNull(0))return new(r.GetString(0),r.GetString(1),r.GetString(2),accounting,true,r.GetBoolean(3),r.GetInt32(4),configVersion,"MAESTRO");
+        if(!r.IsDBNull(0))return new(r.GetString(0),r.GetString(1),r.GetString(2),accounting,true,r.GetBoolean(3),r.GetInt32(4),configVersion,"MAESTRO",r.IsDBNull(10)?null:r.GetString(10));
         var legacy=Legacy(company);
         if(legacy is not null)
             return new(legacy.DataSource,legacy.InitialCatalog,legacy.UserID,accounting,!string.IsNullOrEmpty(legacy.Password),legacy.TrustServerCertificate,0,configVersion,"SERVIDOR");
@@ -74,15 +76,42 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
         ZeusSettings? settings=null;int configVersion=0;
         await using(var r=await q.ExecuteReaderAsync(ct)){if(await r.ReadAsync(ct)){configVersion=r.GetInt32(0);settings=JsonSerializer.Deserialize<ZeusSettings>(r.GetString(1));}}
         if(configVersion!=input.VersionConfiguracion)throw new ArgumentException("La configuración contable cambió. Cierra y vuelve a editar la empresa.");
-        q.CommandText="SELECT Servidor,BaseDatos,UsuarioSql,PasswordProtegido,Version FROM core.ZeusConexion WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E";
-        string? encrypted=null;string? oldServer=null,oldDatabase=null,oldUser=null;int version=0;
-        await using(var r=await q.ExecuteReaderAsync(ct)){if(await r.ReadAsync(ct)){oldServer=r.GetString(0);oldDatabase=r.GetString(1);oldUser=r.GetString(2);encrypted=r.GetString(3);version=r.GetInt32(4);}}
+        q.CommandText="SELECT Servidor,BaseDatos,UsuarioSql,PasswordProtegido,Version,BaseDatosInventario,ConfiarCertificado FROM core.ZeusConexion WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E";
+        string? encrypted=null;string? oldServer=null,oldDatabase=null,oldUser=null,oldInventory=null;int version=0;bool oldTrust=false;
+        await using(var r=await q.ExecuteReaderAsync(ct))
+        {
+            if(await r.ReadAsync(ct))
+            {
+                oldServer=r.GetString(0);oldDatabase=r.GetString(1);oldUser=r.GetString(2);encrypted=r.GetString(3);version=r.GetInt32(4);
+                oldInventory=r.IsDBNull(5)?null:r.GetString(5);oldTrust=r.GetBoolean(6);
+            }
+        }
         if(version!=input.Version)throw new ArgumentException("La conexión contable cambió. Cierra y vuelve a editar la empresa.");
+        // Una versión anterior puede omitir el campo. Una cadena vacía quita la base de inventario.
+        var inventory=input.BaseDatosInventario is null?oldInventory:input.BaseDatosInventario.Trim();
+        if(inventory=="")inventory=null;
+        var server=input.Servidor.Trim();var database=input.BaseDatos.Trim();var user=input.UsuarioSql.Trim();var accounting=input.UsuarioContable.Trim();
+        q.Parameters.Add("@I",SqlDbType.NVarChar,128).Value=(object?)inventory??DBNull.Value;
+        q.Parameters.AddWithValue("@U",actor);
+
+        // Editar solo el catálogo de inventario no cambia el destino ni la cola de contabilización.
+        if(input.BaseDatosInventario is not null&&encrypted is not null&&string.IsNullOrEmpty(input.Password)
+            &&oldServer==server&&oldDatabase==database&&oldUser==user&&oldTrust==input.ConfiarCertificado&&settings?.UsuarioZeus==accounting)
+        {
+            if(inventory==oldInventory)return;
+            q.CommandText="""
+                UPDATE core.ZeusConexion SET BaseDatosInventario=@I,Version=Version+1,ActualizadoPor=@U,ActualizadoEnUtc=SYSUTCDATETIME() WHERE EmpresaId=@E;
+                INSERT audit.Evento(EmpresaId,UsuarioId,Operacion,Entidad,EntidadId,AplicacionOrigen)
+                  VALUES(@E,@U,'ZEUS_BASE_INVENTARIO_GUARDADA','core.ZeusConexion',CONVERT(nvarchar(100),@E),'SEGURIDAD');
+                """;
+            await q.ExecuteNonQueryAsync(ct);
+            return;
+        }
         var legacy=encrypted is null?Legacy(company):null;
         oldServer??=legacy?.DataSource;oldDatabase??=legacy?.InitialCatalog;oldUser??=legacy?.UserID;
         if(string.IsNullOrEmpty(input.Password))
         {
-            if(!string.Equals(oldServer,input.Servidor.Trim(),StringComparison.OrdinalIgnoreCase)||!string.Equals(oldDatabase,input.BaseDatos.Trim(),StringComparison.OrdinalIgnoreCase)||!string.Equals(oldUser,input.UsuarioSql.Trim(),StringComparison.Ordinal))
+            if(!string.Equals(oldServer,server,StringComparison.OrdinalIgnoreCase)||!string.Equals(oldDatabase,database,StringComparison.OrdinalIgnoreCase)||!string.Equals(oldUser,user,StringComparison.Ordinal))
                 throw new ArgumentException("Escribe la contraseña al cambiar servidor, base o usuario SQL.");
             if(encrypted is null){if(string.IsNullOrEmpty(legacy?.Password))throw new ArgumentException("Escribe la contraseña SQL de la conexión contable.");encrypted=Protect(company,legacy.Password);}
         }
@@ -95,38 +124,64 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
             """;
         await q.ExecuteNonQueryAsync(ct);
         settings??=new(false,"","","","","","","",[],[]);
-        var destinationChanged=settings.ServidorEsperado!=input.Servidor.Trim()||settings.BaseEsperada!=input.BaseDatos.Trim();
-        settings=settings with{ServidorEsperado=input.Servidor.Trim(),BaseEsperada=input.BaseDatos.Trim(),UsuarioZeus=input.UsuarioContable.Trim(),Habilitado=destinationChanged?false:settings.Habilitado};
+        var destinationChanged=settings.ServidorEsperado!=server||settings.BaseEsperada!=database;
+        settings=settings with{ServidorEsperado=server,BaseEsperada=database,UsuarioZeus=accounting,Habilitado=destinationChanged?false:settings.Habilitado};
         q.CommandText="""
             IF EXISTS(SELECT 1 FROM core.ZeusConexion WHERE EmpresaId=@E)
-              UPDATE core.ZeusConexion SET Servidor=@S,BaseDatos=@B,UsuarioSql=@L,PasswordProtegido=@P,ConfiarCertificado=@T,Version=Version+1,ActualizadoPor=@U,ActualizadoEnUtc=SYSUTCDATETIME() WHERE EmpresaId=@E;
-            ELSE INSERT core.ZeusConexion(EmpresaId,Servidor,BaseDatos,UsuarioSql,PasswordProtegido,ConfiarCertificado,ActualizadoPor) VALUES(@E,@S,@B,@L,@P,@T,@U);
+              UPDATE core.ZeusConexion SET Servidor=@S,BaseDatos=@B,BaseDatosInventario=@I,UsuarioSql=@L,PasswordProtegido=@P,ConfiarCertificado=@T,Version=Version+1,ActualizadoPor=@U,ActualizadoEnUtc=SYSUTCDATETIME() WHERE EmpresaId=@E;
+            ELSE INSERT core.ZeusConexion(EmpresaId,Servidor,BaseDatos,BaseDatosInventario,UsuarioSql,PasswordProtegido,ConfiarCertificado,ActualizadoPor) VALUES(@E,@S,@B,@I,@L,@P,@T,@U);
             IF EXISTS(SELECT 1 FROM core.ZeusConfiguracion WHERE EmpresaId=@E)
               UPDATE core.ZeusConfiguracion SET Configuracion=@J,Version=Version+1,ActualizadoPor=@U,ActualizadoEnUtc=SYSUTCDATETIME() WHERE EmpresaId=@E;
             ELSE INSERT core.ZeusConfiguracion(EmpresaId,Configuracion,ActualizadoPor) VALUES(@E,@J,@U);
             INSERT audit.Evento(EmpresaId,UsuarioId,Operacion,Entidad,EntidadId,AplicacionOrigen)
               VALUES(@E,@U,'ZEUS_CONEXION_GUARDADA','core.ZeusConexion',CONVERT(nvarchar(100),@E),'SEGURIDAD');
             """;
-        q.Parameters.AddWithValue("@S",input.Servidor.Trim());q.Parameters.AddWithValue("@B",input.BaseDatos.Trim());q.Parameters.AddWithValue("@L",input.UsuarioSql.Trim());
-        q.Parameters.AddWithValue("@P",encrypted!);q.Parameters.AddWithValue("@T",input.ConfiarCertificado);q.Parameters.AddWithValue("@U",actor);q.Parameters.AddWithValue("@J",JsonSerializer.Serialize(settings));
+        q.Parameters.AddWithValue("@S",server);q.Parameters.AddWithValue("@B",database);q.Parameters.AddWithValue("@L",user);
+        q.Parameters.AddWithValue("@P",encrypted!);q.Parameters.AddWithValue("@T",input.ConfiarCertificado);q.Parameters.AddWithValue("@J",JsonSerializer.Serialize(settings));
         await q.ExecuteNonQueryAsync(ct);
     }
     // Solo lectura. No ejecuta procedimientos de contabilización ni crea terceros.
-    public async Task<object> TestAsync(long company,ZeusConnectionInput input,CancellationToken ct)
+    public async Task<object> TestAsync(long company,ZeusConnectionInput input,CancellationToken ct,bool inventory=false)
     {
-        Validate(input);var password=input.Password;
+        Validate(input);
+        var server=input.Servidor.Trim();var database=input.BaseDatos.Trim();var user=input.UsuarioSql.Trim();
+        var target=inventory?input.BaseDatosInventario?.Trim():database;
+        if(string.IsNullOrEmpty(target))throw new ArgumentException("Ingresa la base de datos de inventario para probar la conexión.");
+        var password=input.Password;
         if(string.IsNullOrEmpty(password))
         {
             var saved=await ResolveAsync(company,ct);
             if(saved is null)throw new ArgumentException("Escribe la contraseña para probar la conexión.");
             var b=new SqlConnectionStringBuilder(saved);
-            if(b.DataSource!=input.Servidor.Trim()||b.InitialCatalog!=input.BaseDatos.Trim()||b.UserID!=input.UsuarioSql.Trim())throw new ArgumentException("Escribe la contraseña para probar el nuevo destino.");
+            if(b.DataSource!=server||b.InitialCatalog!=database||b.UserID!=user)throw new ArgumentException("Escribe la contraseña para probar el nuevo destino.");
             password=b.Password;
         }
-        await using var c=new SqlConnection(Builder(input.Servidor.Trim(),input.BaseDatos.Trim(),input.UsuarioSql.Trim(),password,input.ConfiarCertificado).ConnectionString);
-        await c.OpenAsync(ct);await using var q=c.CreateCommand();q.CommandTimeout=15;
+        await using var c=new SqlConnection(Builder(server,target,user,password,input.ConfiarCertificado).ConnectionString);
+        await c.OpenAsync(ct);
+        if(inventory)
+        {
+            var catalog=await ProbeInventoryAsync(c,ct);
+            return new{conectado=true,baseDatos=catalog.BaseDatos,catalogoDisponible=catalog.CatalogoDisponible};
+        }
+        await using var q=c.CreateCommand();q.CommandTimeout=15;
         q.CommandText="SELECT DB_NAME(),IIF(OBJECT_ID('dbo.spWSG_Contabilidad','P') IS NOT NULL AND OBJECT_ID('dbo.DOCUMENT','U') IS NOT NULL AND OBJECT_ID('dbo.TRANSAC','U') IS NOT NULL,1,0)";
         await using var r=await q.ExecuteReaderAsync(ct);await r.ReadAsync(ct);
         return new{conectado=true,baseDatos=r.GetString(0),contratoDisponible=r.GetInt32(1)==1};
+    }
+
+    internal static async Task<(string BaseDatos,bool CatalogoDisponible)> ProbeInventoryAsync(SqlConnection connection,CancellationToken ct)
+    {
+        await using var command=connection.CreateCommand();
+        command.CommandTimeout=15;
+        command.CommandText="""
+            SELECT DB_NAME(),CONVERT(bit,CASE WHEN EXISTS (
+                SELECT 1 FROM sys.tables t INNER JOIN sys.schemas s ON s.schema_id=t.schema_id
+                WHERE t.name COLLATE Latin1_General_100_CI_AS=N'articulo'
+                  AND HAS_PERMS_BY_NAME(QUOTENAME(s.name)+N'.'+QUOTENAME(t.name),'OBJECT','SELECT')=1
+            ) THEN 1 ELSE 0 END);
+            """;
+        await using var reader=await command.ExecuteReaderAsync(ct);
+        await reader.ReadAsync(ct);
+        return (reader.GetString(0),reader.GetBoolean(1));
     }
 }

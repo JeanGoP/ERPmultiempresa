@@ -76,9 +76,11 @@ public static class CompanyMasterModule
         group.MapGet("",async(HttpContext http,TenantConnectionFactory c,AuthRepository auth,CancellationToken ct)=>Results.Ok(await new CompanyMasterRepository(c,auth).ListAsync(Convert.ToInt64(http.Items["UsuarioId"]),ct))).RequireSuperAdministrator();
         group.MapPut("/{id:long}",async(long id,EditCompanyRequest input,HttpContext http,TenantConnectionFactory c,AuthRepository auth,NexoERP.Api.Zeus.ZeusConnectionStore zeus,CancellationToken ct)=>{await new CompanyMasterRepository(c,auth,zeus).UpdateAsync(Convert.ToInt64(http.Items["UsuarioId"]),id,input,ct);return Results.NoContent();}).RequireSuperAdministrator();
         group.MapGet("/{id:long}/zeus-connection",async(long id,NexoERP.Api.Zeus.ZeusConnectionStore store,CancellationToken ct)=>Results.Ok(await store.GetAsync(id,ct))).RequireSuperAdministrator();
-        group.MapPost("/{id:long}/zeus-connection/test",async(long id,NexoERP.Api.Zeus.ZeusConnectionInput input,NexoERP.Api.Zeus.ZeusConnectionStore store,CancellationToken ct)=>{
-            try{return Results.Ok(await store.TestAsync(id,input,ct));}
-            catch(SqlException){return Results.Json(new{error="No se pudo abrir o consultar la conexión contable. Revisa servidor, base, credenciales, certificado y permisos SQL."},statusCode:502);}
+        group.MapPost("/{id:long}/zeus-connection/test",async(long id,string? destino,NexoERP.Api.Zeus.ZeusConnectionInput input,NexoERP.Api.Zeus.ZeusConnectionStore store,CancellationToken ct)=>{
+            if(destino is not (null or "contabilidad" or "inventario"))throw new ArgumentException("Selecciona contabilidad o inventario para la prueba de conexión.");
+            var inventory=destino=="inventario";
+            try{return Results.Ok(await store.TestAsync(id,input,ct,inventory));}
+            catch(SqlException){return Results.Json(new{error=$"No se pudo abrir la conexión de {(inventory?"inventario":"contabilidad")}. Revisa servidor, base, credenciales, certificado y permisos SQL."},statusCode:502);}
         }).RequireSuperAdministrator();
     }
 }
