@@ -55,11 +55,12 @@ public sealed class PurchaseEntryReversalRepository(TenantConnectionFactory conn
         if(existing is null)
         {
             command.CommandText="""
-                SELECT Estado,Clave,Snapshot,Fuente,Documento
+                SELECT Estado,Clave,Snapshot,Fuente,Documento,InventarioNativo
                 FROM core.ZeusEnvio WITH(UPDLOCK,HOLDLOCK)
                 WHERE EmpresaId=@E AND RecepcionMercanciaId=@Receipt;
                 """;
             string? state=null,source=null,number=null;
+            var native=false;
             Guid originalKey=Guid.Empty;
             await using(var reader=await command.ExecuteReaderAsync(ct))
             {
@@ -69,12 +70,14 @@ public sealed class PurchaseEntryReversalRepository(TenantConnectionFactory conn
                     originalJson=reader.IsDBNull(2)?null:reader.GetString(2);
                     source=reader.IsDBNull(3)?null:reader.GetString(3);
                     number=reader.IsDBNull(4)?null:reader.GetString(4);
+                    native=reader.GetBoolean(5);
                 }
             }
             if(state is "ENVIANDO" or "INCIERTO")
                 throw new ArgumentException("La entrada tiene un envío en curso o incierto en el sistema contable. Concilia el comprobante original antes de revertir.");
             if(state=="CONTABILIZADO")
             {
+                if(native)throw new ArgumentException("Esta entrada se contabilizó desde inventario. Su reversión requiere el movimiento de inventario y su comprobante relacionados.");
                 ZeusSnapshot? original;
                 try{original=originalJson is null?null:JsonSerializer.Deserialize<ZeusSnapshot>(originalJson);}
                 catch(JsonException){throw new ArgumentException("El comprobante contable original no conserva datos válidos para su reversión.");}

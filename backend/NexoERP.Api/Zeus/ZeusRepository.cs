@@ -39,7 +39,10 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
     public async Task SaveSettingsAsync(long company,long user,ZeusSettingsRequest input,CancellationToken ct)
     {
         if(input.Configuracion is null) throw new ArgumentException("Falta la configuración.");
-        input=input with{Configuracion=input.Configuracion with{SucursalOperacion=null}};
+        var template=input.Configuracion.PlantillaArticuloInventario?.Trim();
+        if(template is {Length:>50}||template?.Any(char.IsControl)==true)
+            throw new ArgumentException("Ingresa un código de artículo modelo válido de inventario.");
+        input=input with{Configuracion=input.Configuracion with{SucursalOperacion=null,PlantillaArticuloInventario=string.IsNullOrEmpty(template)?null:template}};
         ZeusJournal.Validate(input.Configuracion);
         if(input.OrdenCobroCartera is not null&&input.OrdenCobroCartera is not(CustomerPaymentPolicy.PerInvoice or CustomerPaymentPolicy.OldestAcrossInvoices))
             throw new ArgumentException("Selecciona un orden de cobro válido para la empresa.");
@@ -47,6 +50,12 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
             throw new ArgumentException("La tasa mensual de mora debe estar entre 0 y 100 %, con máximo cuatro decimales.");
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var tx=(SqlTransaction)await c.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        if(input.Configuracion.EntradasDesdeInventario)
+        {
+            await using var inventory=Command(c,"SELECT BaseDatosInventario FROM core.ZeusConexion WHERE EmpresaId=@E",company,tx);
+            if(string.IsNullOrWhiteSpace(await inventory.ExecuteScalarAsync(ct) as string))
+                throw new ArgumentException("Configura la base de inventario antes de activar esta forma de registrar compras.");
+        }
         await using(var configLock=Command(c,"SELECT EmpresaId FROM core.ZeusConfiguracion WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E",company,tx))await configLock.ExecuteScalarAsync(ct);
         if(input.Configuracion.FuentesAutomaticas is not null)
         {
@@ -201,6 +210,7 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
     {
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var tx=(SqlTransaction)await c.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        await EnsureLegacyReceiptAsync(c,tx,company,receipt,ct);
         var result=await BuildAsync(c,tx,company,receipt,input,ct,user);
         await tx.CommitAsync(ct);
         return new { huella=Fingerprint(result),comprobante=result,debito=result.Movimientos.Where(l=>l.Valor>0).Sum(l=>l.Valor),credito=-result.Movimientos.Where(l=>l.Valor<0).Sum(l=>l.Valor),validadoEnZeus=false };
@@ -209,6 +219,7 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
     {
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var tx=(SqlTransaction)await c.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        await EnsureLegacyReceiptAsync(c,tx,company,receipt,ct);
         var snapshot=await BuildAsync(c,tx,company,receipt,new(input.Impuestos,input.Retenciones),ct,user);
         if(!snapshot.Configuracion.Habilitado) throw new ArgumentException("El envío al sistema contable está desactivado para esta empresa.");
         if(input.Huella!=Fingerprint(snapshot)) throw new ArgumentException("La vista previa cambió; revísala y aprueba su nueva huella.");
@@ -328,7 +339,21 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
         var rows=new List<Dictionary<string,object?>>();await using var r=await q.ExecuteReaderAsync(ct);
         while(await r.ReadAsync(ct)){var row=new Dictionary<string,object?>();for(int i=0;i<r.FieldCount;i++)row[r.GetName(i)]=r.IsDBNull(i)?null:r.GetValue(i);rows.Add(row);}return rows;
     }
-    internal async Task<(long Id,long Company,Guid Key,ZeusSnapshot Snapshot)?> ClaimAsync(CancellationToken ct)
+    private static async Task EnsureLegacyReceiptAsync(SqlConnection connection,SqlTransaction transaction,long company,long receipt,CancellationToken ct)
+    {
+        await using var command=Command(connection,"""
+            SELECT COUNT(*)
+            FROM core.ZeusEnvio e WITH(UPDLOCK,HOLDLOCK)
+            LEFT JOIN core.ZeusConfiguracion z ON z.EmpresaId=e.EmpresaId
+            WHERE e.EmpresaId=@E AND e.RecepcionMercanciaId=@R AND
+                (e.InventarioNativo=1 OR (e.Snapshot IS NULL AND e.Intentos=0 AND JSON_VALUE(z.Configuracion,'$.EntradasDesdeInventario')='true'));
+            """,company,transaction);
+        Add(command,"@R",receipt);
+        if(Convert.ToInt32(await command.ExecuteScalarAsync(ct))>0)
+            throw new ArgumentException("Esta entrada utiliza el envío desde inventario. Consulta su estado en Seguimiento.");
+    }
+
+    internal async Task<ZeusReceiptJob?> ClaimAsync(CancellationToken ct)
     {
         await using var c=await connections.OpenAsync(null,true,ct);
         await using var q=c.CreateCommand();q.CommandText="""
@@ -337,25 +362,32 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
             WHERE Estado='ENVIANDO' AND ActualizadoEnUtc<DATEADD(minute,-15,SYSUTCDATETIME());
             ;WITH nextJob AS(SELECT TOP(1) * FROM core.ZeusEnvio WITH(UPDLOCK,READPAST,READCOMMITTEDLOCK) WHERE Estado='PENDIENTE' ORDER BY ZeusEnvioId)
             UPDATE nextJob SET Estado='ENVIANDO',Intentos=Intentos+1,ActualizadoEnUtc=SYSUTCDATETIME()
-            OUTPUT inserted.ZeusEnvioId,inserted.EmpresaId,inserted.Clave,inserted.Snapshot;
+            OUTPUT inserted.ZeusEnvioId,inserted.EmpresaId,inserted.Clave,inserted.Snapshot,inserted.SnapshotInventario;
             """;
         await using var r=await q.ExecuteReaderAsync(ct);
-        return await r.ReadAsync(ct)?(r.GetInt64(0),r.GetInt64(1),r.GetGuid(2),JsonSerializer.Deserialize<ZeusSnapshot>(r.GetString(3))!):null;
+        return await r.ReadAsync(ct)?ReadReceiptJob(r):null;
     }
-    internal async Task FinishAsync(long company,long id,string state,string? source,string? document,string? error,CancellationToken ct)
+
+    private static ZeusReceiptJob ReadReceiptJob(SqlDataReader reader)=>new(reader.GetInt64(0),reader.GetInt64(1),reader.GetGuid(2),
+        reader.IsDBNull(3)?null:JsonSerializer.Deserialize<ZeusSnapshot>(reader.GetString(3)),
+        reader.IsDBNull(4)?null:JsonSerializer.Deserialize<ZeusInventoryReceiptSnapshot>(reader.GetString(4)));
+
+    internal async Task FinishAsync(long company,long id,string state,string? source,string? document,string? error,CancellationToken ct,decimal? inventoryNumber=null)
     {
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var q=Command(c,"""
             SET XACT_ABORT ON; BEGIN TRANSACTION;
-            UPDATE core.ZeusEnvio SET Estado=@S,Fuente=@F,Documento=@D,Error=@Error,ActualizadoEnUtc=SYSUTCDATETIME()
+            UPDATE core.ZeusEnvio SET Estado=@S,Fuente=@F,Documento=@D,Error=@Error,ConsecutivoInventario=@Inventario,ActualizadoEnUtc=SYSUTCDATETIME()
             WHERE EmpresaId=@E AND ZeusEnvioId=@Id AND Estado IN('ENVIANDO','INCIERTO');
             IF @@ROWCOUNT=1
                 INSERT audit.Evento(EmpresaId,Operacion,Entidad,EntidadId,ValoresPosteriores,AplicacionOrigen)
                 VALUES(@E,'ZEUS_RESULTADO','core.ZeusEnvio',CONVERT(nvarchar(100),@Id),
-                    (SELECT @S estado,@F fuente,@D documento,@Error error FOR JSON PATH,WITHOUT_ARRAY_WRAPPER),'ZEUS');
+                    (SELECT @S estado,@F fuente,@D documento,@Inventario consecutivoInventario,@Error error FOR JSON PATH,WITHOUT_ARRAY_WRAPPER),'ZEUS');
             COMMIT;
             """,company);
         Add(q,"@Id",id);Add(q,"@S",state);Add(q,"@F",(object?)source??DBNull.Value);Add(q,"@D",(object?)document??DBNull.Value);Add(q,"@Error",(object?)error??DBNull.Value);
+        var inventory=q.Parameters.Add("@Inventario",SqlDbType.Decimal);
+        inventory.Precision=18;inventory.Scale=0;inventory.Value=(object?)inventoryNumber??DBNull.Value;
         await q.ExecuteNonQueryAsync(ct);
     }
     internal async Task<bool> EligibleAsync(long company,ZeusSnapshot expected,CancellationToken ct)
@@ -375,12 +407,12 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
         }
         catch(ArgumentException) { return false; }
     }
-    internal async Task<(Guid Key,ZeusSnapshot Snapshot)> UncertainAsync(long company,long id,CancellationToken ct)
+    internal async Task<ZeusReceiptJob> UncertainAsync(long company,long id,CancellationToken ct)
     {
         await using var c=await connections.OpenAsync(company,false,ct);
-        await using var q=Command(c,"SELECT Clave,Snapshot FROM core.ZeusEnvio WHERE EmpresaId=@E AND ZeusEnvioId=@Id AND Estado='INCIERTO'",company);
+        await using var q=Command(c,"SELECT ZeusEnvioId,EmpresaId,Clave,Snapshot,SnapshotInventario FROM core.ZeusEnvio WHERE EmpresaId=@E AND ZeusEnvioId=@Id AND Estado='INCIERTO'",company);
         Add(q,"@Id",id);await using var r=await q.ExecuteReaderAsync(ct);
         if(!await r.ReadAsync(ct)) throw new ArgumentException("No existe un envío incierto con ese identificador en esta empresa.");
-        return (r.GetGuid(0),JsonSerializer.Deserialize<ZeusSnapshot>(r.GetString(1))!);
+        return ReadReceiptJob(r);
     }
 }

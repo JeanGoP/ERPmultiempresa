@@ -47,7 +47,12 @@ function companyZeusFields(form,record,token){
             :result.entradaMercanciaDisponible===false
               ?' Para registrar entradas, revisa que exista el procedimiento de entrada de mercancía y que el usuario SQL tenga permiso para ejecutarlo.'
               :'';
-          message.textContent=catalogStatus+receiptStatus;
+          const articleStatus=result.altaArticuloDisponible===true
+            ?' Permiso de ejecución del procedimiento de alta de artículos confirmado.'
+            :result.altaArticuloDisponible===false
+              ?' Para crear artículos, revisa que exista el procedimiento de alta y que el usuario SQL tenga permiso para ejecutarlo.'
+              :'';
+          message.textContent=catalogStatus+receiptStatus+articleStatus;
         }
       }else{
         message.textContent=result.contratoDisponible?`Conexión contable correcta a ${result.baseDatos}. No se contabilizó nada.`:`Conecta a ${result.baseDatos}, pero faltan objetos o permisos para la integración contable.`;

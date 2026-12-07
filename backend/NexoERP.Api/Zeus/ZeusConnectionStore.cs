@@ -173,7 +173,7 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
         {
             var catalog=await ProbeInventoryAsync(c,ct);
             return new{conectado=true,baseDatos=catalog.BaseDatos,catalogoDisponible=catalog.CatalogoDisponible,
-                entradaMercanciaDisponible=catalog.EntradaMercanciaDisponible};
+                entradaMercanciaDisponible=catalog.EntradaMercanciaDisponible,altaArticuloDisponible=catalog.AltaArticuloDisponible};
         }
         await using var q=c.CreateCommand();q.CommandTimeout=15;
         q.CommandText="SELECT DB_NAME(),IIF(OBJECT_ID('dbo.spWSG_Contabilidad','P') IS NOT NULL AND OBJECT_ID('dbo.DOCUMENT','U') IS NOT NULL AND OBJECT_ID('dbo.TRANSAC','U') IS NOT NULL,1,0)";
@@ -181,7 +181,7 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
         return new{conectado=true,baseDatos=r.GetString(0),contratoDisponible=r.GetInt32(1)==1};
     }
 
-    internal static async Task<(string BaseDatos,bool CatalogoDisponible,bool EntradaMercanciaDisponible)> ProbeInventoryAsync(SqlConnection connection,CancellationToken ct)
+    internal static async Task<(string BaseDatos,bool CatalogoDisponible,bool EntradaMercanciaDisponible,bool AltaArticuloDisponible)> ProbeInventoryAsync(SqlConnection connection,CancellationToken ct)
     {
         await using var command=connection.CreateCommand();
         command.CommandTimeout=15;
@@ -190,10 +190,12 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
                 CONVERT(bit,CASE WHEN OBJECT_ID(N'dbo.Articulo','U') IS NOT NULL
                     AND HAS_PERMS_BY_NAME(N'dbo.Articulo','OBJECT','SELECT')=1 THEN 1 ELSE 0 END),
                 CONVERT(bit,CASE WHEN OBJECT_ID(N'dbo.spWSG_EntradaMercancia','P') IS NOT NULL
-                    AND HAS_PERMS_BY_NAME(N'dbo.spWSG_EntradaMercancia','OBJECT','EXECUTE')=1 THEN 1 ELSE 0 END);
+                    AND HAS_PERMS_BY_NAME(N'dbo.spWSG_EntradaMercancia','OBJECT','EXECUTE')=1 THEN 1 ELSE 0 END),
+                CONVERT(bit,CASE WHEN OBJECT_ID(N'dbo.spWSG_Articulo','P') IS NOT NULL
+                    AND HAS_PERMS_BY_NAME(N'dbo.spWSG_Articulo','OBJECT','EXECUTE')=1 THEN 1 ELSE 0 END);
             """;
         await using var reader=await command.ExecuteReaderAsync(ct);
         await reader.ReadAsync(ct);
-        return (reader.GetString(0),reader.GetBoolean(1),reader.GetBoolean(2));
+        return (reader.GetString(0),reader.GetBoolean(1),reader.GetBoolean(2),reader.GetBoolean(3));
     }
 }

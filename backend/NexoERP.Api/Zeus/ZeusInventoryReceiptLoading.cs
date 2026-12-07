@@ -1,0 +1,280 @@
+using System.Data;
+using System.Globalization;
+using System.Text.Json;
+using Microsoft.Data.SqlClient;
+
+namespace NexoERP.Api.Zeus;
+
+public sealed partial class ZeusRepository
+{
+    private sealed record InventoryReceiptHeader(string Server, string InventoryDatabase, string AccountingDatabase,
+        string SupplierId, long SupplierNexoId, string Invoice, string Reference, DateOnly PostedOn, DateOnly IssuedOn,
+        DateOnly DueOn, string PaymentTerms, int CreditDays, string Currency, decimal Total, decimal Tax, decimal Charges,
+        string? Xml, long BranchId, string BranchName, string Settings, string DocumentType, bool ActiveBranch, int GoodsLines);
+
+    private sealed record InventoryReceiptSourceLine(int Number, string Classification, string? Code, string? Name,
+        string? Warehouse, bool RequiresSerial, bool RequiresLot, bool TracksLocation, decimal OrderedQuantity,
+        decimal? ReceivedQuantity, decimal? BaseQuantity, decimal? UnitFactor, decimal Price, decimal Subtotal, decimal Discount,
+        decimal Tax, decimal Charge, decimal Withholding, decimal Net, decimal? CapitalizedCost, long? ReceiptLineId);
+
+    private sealed record InventoryReceiptUnit(string? Chassis, string? Vin, string? Engine, string? Model, string? Color);
+
+    internal static async Task<ZeusInventoryReceiptSnapshot> BuildInventoryReceiptAsync(SqlConnection connection,
+        SqlTransaction transaction, long company, long receipt, CancellationToken ct)
+    {
+        await using var command = Command(connection, """
+            SELECT z.Servidor,z.BaseDatosInventario,z.BaseDatos,t.NumeroIdentificacion,r.TerceroId,d.NumeroDocumento,r.Numero,
+                   r.FechaContable,d.FechaDocumento,COALESCE(d.FechaVencimiento,d.FechaDocumento),d.CondicionPago,d.DiasCredito,
+                   d.Moneda,d.TotalPagar,d.ImpuestoTotal,d.CargoTotal,d.XmlOriginal,r.SucursalId,s.Nombre,zc.Configuracion,
+                   d.TipoDocumento,s.Activa,
+                   (SELECT COUNT(*) FROM inv.RecepcionMercanciaLinea l WITH(HOLDLOCK)
+                    WHERE l.EmpresaId=r.EmpresaId AND l.RecepcionMercanciaId=r.RecepcionMercanciaId)
+            FROM inv.RecepcionMercancia r WITH(HOLDLOCK)
+            JOIN comp.DocumentoProveedor d WITH(HOLDLOCK)
+              ON d.EmpresaId=r.EmpresaId AND d.DocumentoProveedorId=r.DocumentoProveedorId
+            JOIN ter.Tercero t WITH(HOLDLOCK) ON t.EmpresaId=r.EmpresaId AND t.TerceroId=r.TerceroId
+            JOIN core.ZeusConexion z WITH(HOLDLOCK) ON z.EmpresaId=r.EmpresaId AND z.BaseDatosInventario IS NOT NULL
+            JOIN core.ZeusConfiguracion zc WITH(HOLDLOCK) ON zc.EmpresaId=r.EmpresaId
+            JOIN core.Sucursal s WITH(HOLDLOCK) ON s.EmpresaId=r.EmpresaId AND s.SucursalId=r.SucursalId
+            WHERE r.EmpresaId=@E AND r.RecepcionMercanciaId=@R AND r.Estado='CONTABILIZADA' AND d.Estado='CONTABILIZADO';
+            """, company, transaction);
+        Add(command, "@R", receipt);
+
+        InventoryReceiptHeader header;
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct))
+                throw new ArgumentException("La compra requiere una entrada registrada, una sucursal contable y las conexiones de inventario y contabilidad configuradas.");
+
+            header = new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3), reader.GetInt64(4),
+                reader.GetString(5), reader.GetString(6), DateOnly.FromDateTime(reader.GetDateTime(7)),
+                DateOnly.FromDateTime(reader.GetDateTime(8)), DateOnly.FromDateTime(reader.GetDateTime(9)),
+                reader.GetString(10), reader.GetInt32(11), reader.GetString(12), reader.GetDecimal(13), reader.GetDecimal(14),
+                reader.GetDecimal(15), reader.IsDBNull(16) ? null : reader.GetString(16), reader.GetInt64(17), reader.GetString(18),
+                reader.GetString(19), reader.GetString(20), reader.GetBoolean(21), reader.GetInt32(22));
+        }
+
+        if (!header.ActiveBranch)
+            throw new ArgumentException("Activa la sucursal contable de la entrada antes de confirmar el envío.");
+        if (header.DocumentType != "FACTURA" || header.Currency.Trim() != "COP" || header.Charges != 0 || header.Total <= 0)
+            throw new ArgumentException("El registro automático en inventario requiere una factura de compra en COP con total positivo y sin cargos globales.");
+        if (header.CreditDays != header.DueOn.DayNumber - header.IssuedOn.DayNumber ||
+            header.PaymentTerms is not ("CONTADO" or "CREDITO") || (header.PaymentTerms == "CONTADO") != (header.CreditDays == 0))
+            throw new ArgumentException("Revisa la fecha de vencimiento y los días de crédito de la factura de compra.");
+
+        var settings = JsonSerializer.Deserialize<ZeusSettings>(header.Settings)
+            ?? throw new ArgumentException("Configura la integración contable de esta empresa.");
+        if (!settings.Habilitado)
+            throw new ArgumentException("Habilita la integración de esta empresa antes de enviar la entrada.");
+        if (!string.Equals(header.Server, settings.ServidorEsperado, StringComparison.OrdinalIgnoreCase)
+            || !string.Equals(header.AccountingDatabase, settings.BaseEsperada, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(header.InventoryDatabase, header.AccountingDatabase, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("El destino contable y la base de inventario deben coincidir con la configuración actual de la empresa.");
+
+        settings = ZeusRouting.Resolve(settings, header.BranchId, "ENTRADA_MERCANCIA", header.BranchName);
+        var source = InventoryReceiptText(settings.Fuente, 2, "fuente de la entrada");
+        var series = InventoryReceiptText(settings.Serie, 2, "serie de la entrada");
+        if (source.Length != 2 || !source.All(char.IsAsciiLetterOrDigit) || series.Length != 2 || !series.All(char.IsAsciiDigit))
+            throw new ArgumentException("Configura una fuente de dos caracteres y una serie de dos dígitos para la entrada de mercancía.");
+        var supplier = settings.Proveedores.SingleOrDefault(item => item.ProveedorId == header.SupplierNexoId)?.CodigoProveedor
+            ?? header.SupplierId;
+        supplier = InventoryReceiptText(supplier, 10, "identificador del proveedor");
+        var invoice = InventoryReceiptText(header.Invoice, 15, "número de factura");
+
+        command.CommandText = """
+            SELECT d.NumeroLinea,d.Clasificacion,a.Codigo,a.Descripcion,b.CodigoInventarioExterno,
+                   CONVERT(bit,COALESCE(a.ManejaSerial,0)),CONVERT(bit,CASE WHEN a.ManejaLote=1 OR a.RequiereVencimiento=1 OR l.LoteId IS NOT NULL THEN 1 ELSE 0 END),
+                   CONVERT(bit,CASE WHEN l.UbicacionId IS NOT NULL OR b.UsaUbicaciones=1 THEN 1 ELSE 0 END),
+                   d.Cantidad,l.CantidadDocumento,l.CantidadBase,l.FactorAUnidadBase,d.PrecioUnitario,d.SubtotalBruto,d.Descuento,d.Impuesto,d.Cargo,
+                   d.Retencion,d.TotalNeto,l.CostoTotalCapitalizable,l.RecepcionMercanciaLineaId
+            FROM inv.RecepcionMercancia r WITH(HOLDLOCK)
+            JOIN comp.DocumentoProveedorLinea d WITH(HOLDLOCK)
+              ON d.EmpresaId=r.EmpresaId AND d.DocumentoProveedorId=r.DocumentoProveedorId
+            LEFT JOIN inv.RecepcionMercanciaLinea l WITH(HOLDLOCK)
+              ON l.EmpresaId=r.EmpresaId AND l.RecepcionMercanciaId=r.RecepcionMercanciaId AND l.DocumentoProveedorLineaId=d.DocumentoProveedorLineaId
+            LEFT JOIN inv.Articulo a WITH(HOLDLOCK) ON a.EmpresaId=l.EmpresaId AND a.ArticuloId=l.ArticuloId
+              AND a.ArticuloId=d.ArticuloId AND a.Activo=1 AND a.ManejaInventario=1
+            LEFT JOIN inv.Bodega b WITH(HOLDLOCK) ON b.EmpresaId=r.EmpresaId AND b.BodegaId=COALESCE(l.BodegaId,r.BodegaId)
+              AND b.Activa=1 AND b.EsTransito=0 AND b.ServidorInventarioExterno=@Servidor AND b.BaseInventarioExterno=@Inventario
+              AND EXISTS(SELECT 1 FROM core.Sucursal s WITH(HOLDLOCK)
+                WHERE s.EmpresaId=b.EmpresaId AND s.SucursalId=b.SucursalId AND s.Activa=1)
+            WHERE r.EmpresaId=@E AND r.RecepcionMercanciaId=@R
+            ORDER BY d.NumeroLinea;
+
+            SELECT l.RecepcionMercanciaLineaId,u.Chasis,u.Vin,u.Motor,u.Modelo,u.Color
+            FROM inv.RecepcionMercanciaLinea l WITH(HOLDLOCK)
+            JOIN inv.RecepcionMercanciaUnidad u WITH(HOLDLOCK)
+              ON u.EmpresaId=l.EmpresaId AND u.RecepcionMercanciaLineaId=l.RecepcionMercanciaLineaId
+            WHERE l.EmpresaId=@E AND l.RecepcionMercanciaId=@R
+            ORDER BY l.RecepcionMercanciaLineaId,u.NumeroUnidad;
+            """;
+        command.Parameters.Add("@Servidor", SqlDbType.NVarChar, 150).Value = header.Server;
+        command.Parameters.Add("@Inventario", SqlDbType.NVarChar, 128).Value = header.InventoryDatabase;
+        var sourceLines = new List<InventoryReceiptSourceLine>();
+        var units = new Dictionary<long, List<InventoryReceiptUnit>>();
+        await using (var reader = await command.ExecuteReaderAsync(ct))
+        {
+            while (await reader.ReadAsync(ct))
+            {
+                sourceLines.Add(new(reader.GetInt32(0), reader.GetString(1), ReadOptionalText(reader, 2), ReadOptionalText(reader, 3),
+                    ReadOptionalText(reader, 4), reader.GetBoolean(5), reader.GetBoolean(6), reader.GetBoolean(7), reader.GetDecimal(8),
+                    ReadOptionalDecimal(reader, 9), ReadOptionalDecimal(reader, 10), ReadOptionalDecimal(reader, 11), reader.GetDecimal(12),
+                    reader.GetDecimal(13), reader.GetDecimal(14), reader.GetDecimal(15), reader.GetDecimal(16), reader.GetDecimal(17),
+                    reader.GetDecimal(18), ReadOptionalDecimal(reader, 19), reader.IsDBNull(20) ? null : reader.GetInt64(20)));
+                if (sourceLines.Count > 1000)
+                    throw new ArgumentException("La entrada supera las 1.000 líneas admitidas por el registro automático.");
+            }
+
+            if (!await reader.NextResultAsync(ct))
+                throw new InvalidOperationException("No fue posible consultar las unidades guardadas de la recepción.");
+            while (await reader.ReadAsync(ct))
+            {
+                var lineId = reader.GetInt64(0);
+                if (!units.TryGetValue(lineId, out var lineUnits))
+                {
+                    lineUnits = [];
+                    units.Add(lineId, lineUnits);
+                }
+                lineUnits.Add(new(ReadOptionalText(reader, 1), ReadOptionalText(reader, 2), ReadOptionalText(reader, 3),
+                    ReadOptionalText(reader, 4), ReadOptionalText(reader, 5)));
+            }
+        }
+
+        if (sourceLines.Count == 0 || sourceLines.Any(line => line.Classification != "INVENTARIO"))
+            throw new ArgumentException("La entrada debe contener únicamente mercancía. Las facturas con servicios u otros conceptos necesitan conciliación en la integración de inventario.");
+        if (sourceLines.Count != header.GoodsLines || sourceLines.GroupBy(line => line.Number).Any(lines => lines.Count() != 1))
+            throw new ArgumentException("La distribución de la entrada debe tener una sola recepción por línea de factura.");
+        if (sourceLines.Any(line => line.Charge != 0 || line.Withholding != 0))
+            throw new ArgumentException("Las compras con cargos o retenciones requieren enviar sus conceptos fiscales a inventario.");
+
+        var lineRates = ReadInventoryReceiptTaxRates(header.Xml, sourceLines);
+        var chassis = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var lines = sourceLines.Select(line => BuildInventoryReceiptLine(line, lineRates,
+            line.ReceiptLineId is long id ? units.GetValueOrDefault(id) ?? [] : [], chassis)).ToArray();
+        if (sourceLines.Sum(line => line.Tax) != header.Tax || sourceLines.Sum(line => line.Net + line.Tax) != header.Total)
+            throw new ArgumentException("Las líneas de mercancía y su IVA deben cuadrar exactamente con el total de la factura.");
+
+        return new(header.Server, header.InventoryDatabase, header.AccountingDatabase, source, series,
+            InventoryReceiptText(settings.UsuarioZeus, 50, "usuario de inventario"),
+            InventoryReceiptText(settings.UnidadNegocio, 25, "unidad de negocio"),
+            InventoryReceiptText(settings.TipoFactura, 3, "tipo de factura"), header.Currency.Trim(), supplier, invoice, header.Reference,
+            header.PostedOn, header.IssuedOn, header.DueOn, header.Total, settings.PlantillaArticuloInventario, lines);
+    }
+
+    private static ZeusInventoryReceiptLine BuildInventoryReceiptLine(InventoryReceiptSourceLine line,
+        IReadOnlyDictionary<int, decimal> xmlRates, IReadOnlyList<InventoryReceiptUnit> units, HashSet<string> chassis)
+    {
+        if (line.RequiresLot || line.TracksLocation)
+            throw new ArgumentException($"La línea {line.Number} requiere una distribución de lotes o ubicaciones compatible con el sistema de inventario.");
+        if (line.Warehouse is null)
+            throw new ArgumentException($"Vincula la bodega de la línea {line.Number} con una bodega activa de la base de inventario actual.");
+        if (line.ReceivedQuantity != line.OrderedQuantity || line.BaseQuantity is not > 0 ||
+            line.UnitFactor is not > 0 || line.CapitalizedCost != line.Net)
+            throw new ArgumentException($"La línea {line.Number} no concilia en cantidad o costo entre la factura y la recepción.");
+
+        var quantity = line.BaseQuantity.Value;
+        var (series, presentation) = BuildInventoryMotorcycleSeries(line.Number, line.RequiresSerial, quantity, units, chassis);
+        var unitPrice = decimal.Round(line.Price / line.UnitFactor.Value, 6, MidpointRounding.AwayFromZero);
+        if (quantity >= 1_000_000_000_000m || unitPrice is <= 0 or >= 1_000_000_000_000m ||
+            InventoryMoney(quantity * unitPrice) != line.Subtotal ||
+            line.Subtotal <= line.Discount || line.Subtotal - line.Discount != line.Net)
+            throw new ArgumentException($"La línea {line.Number} no se puede reproducir en inventario con su cantidad y precio guardados.");
+
+        var discount = decimal.Round(line.Discount * 100 / line.Subtotal, 6, MidpointRounding.AwayFromZero);
+        if (InventoryMoney(quantity * unitPrice * discount / 100) != line.Discount)
+            throw new ArgumentException($"El descuento de la línea {line.Number} no se puede reproducir con la precisión de inventario.");
+
+        var rate = xmlRates.TryGetValue(line.Number, out var savedRate)
+            ? savedRate : line.Tax == 0 ? 0 : ResolveInventoryManualTax(line.Number, line.Net, line.Tax);
+        if (rate is < 0 or > 100 || decimal.Round(rate, 6) != rate || InventoryMoney(line.Net * rate / 100) != line.Tax)
+            throw new ArgumentException($"El IVA de la línea {line.Number} requiere un ajuste de redondeo que debe revisarse antes de enviarla.");
+
+        return new(line.Number, InventoryReceiptText(line.Code, 50, $"código de la línea {line.Number}"),
+            InventoryReceiptText(line.Name, 100, $"nombre del artículo de la línea {line.Number}"),
+            InventoryReceiptText(line.Warehouse, 30, $"bodega de la línea {line.Number}"), null, null, quantity, unitPrice,
+            discount, rate, line.RequiresSerial, false, series, presentation);
+    }
+
+    private static (IReadOnlyList<string>? Series, string? Presentation) BuildInventoryMotorcycleSeries(int line, bool requiresSerial,
+        decimal quantity, IReadOnlyList<InventoryReceiptUnit> units, HashSet<string> usedChassis)
+    {
+        if (!requiresSerial && units.Count == 0) return (null, null);
+        if (!requiresSerial || units.Count != quantity)
+            throw new ArgumentException($"Revisa los seriales de la línea {line}. Debe haber un chasis y un motor por cada unidad de un artículo seriado.");
+
+        var series = new List<string>(units.Count);
+        var missingProfile = false;
+        string? presentation = null;
+        foreach (var unit in units)
+        {
+            var chassis = unit.Chassis?.Trim();
+            var vin = unit.Vin?.Trim();
+            if (!string.IsNullOrEmpty(chassis) && !string.IsNullOrEmpty(vin)
+                && !string.Equals(chassis, vin, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"El chasis y el VIN de una unidad en la línea {line} son distintos. Revisa los seriales guardados.");
+            var identifier = string.IsNullOrEmpty(chassis) ? vin : chassis;
+            var engine = unit.Engine?.Trim();
+            if (identifier is not { Length: 17 } || !identifier.All(char.IsAsciiLetterOrDigit)
+                || string.IsNullOrEmpty(engine) || !engine.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-')
+                || !engine.Any(char.IsAsciiLetterOrDigit))
+                throw new ArgumentException($"Los seriales de la línea {line} deben tener un chasis o VIN de 17 caracteres y un motor válido por unidad.");
+            if (!usedChassis.Add(identifier))
+                throw new ArgumentException($"El chasis o VIN {identifier} aparece más de una vez en los seriales de la recepción.");
+            series.Add($"{identifier} {engine}");
+
+            var model = unit.Model?.Trim();
+            var color = unit.Color?.Trim();
+            if (model is not { Length: 4 } || !model.All(char.IsAsciiDigit) || string.IsNullOrEmpty(color) || color.Any(char.IsControl))
+            {
+                missingProfile = true;
+                continue;
+            }
+            var candidate = $"MOD {model} {color}";
+            if (presentation is not null && !string.Equals(presentation, candidate, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException($"La línea {line} mezcla motos de distinto modelo o color. Distribuye las unidades por presentación antes de enviar.");
+            presentation ??= candidate;
+        }
+
+        return (series, missingProfile ? null : presentation);
+    }
+
+    private static IReadOnlyDictionary<int, decimal> ReadInventoryReceiptTaxRates(string? xml, IReadOnlyList<InventoryReceiptSourceLine> lines)
+    {
+        if (string.IsNullOrWhiteSpace(xml)) return new Dictionary<int, decimal>();
+        var lineKeys = lines.ToDictionary(line => line.Number.ToString(CultureInfo.InvariantCulture), line => (long?)line.Number);
+        var taxes = ZeusXmlTaxes.Parse(xml, lineKeys, 0).Impuestos;
+        if (taxes.Any(tax => tax.Concepto != "IVA"))
+            throw new ArgumentException("La factura contiene impuestos adicionales al IVA que requieren una homologación fiscal de inventario.");
+        var rates = new Dictionary<int, decimal>();
+        foreach (var line in lines)
+        {
+            var candidates = taxes.Where(tax => tax.BodegaId == line.Number).Select(tax => tax.Tarifa).Distinct().ToArray();
+            if (candidates.Length == 0 && line.Tax == 0) continue;
+            if (candidates.Length == 0)
+                candidates = taxes.Where(tax => tax.BodegaId is null).Select(tax => tax.Tarifa).Distinct().ToArray();
+            if (candidates.Length != 1)
+                throw new ArgumentException($"El XML no asocia una tarifa de IVA única a la línea {line.Number}.");
+            rates.Add(line.Number, candidates[0]);
+        }
+        return rates;
+    }
+
+    private static decimal ResolveInventoryManualTax(int line, decimal basis, decimal tax)
+    {
+        var rate = decimal.Round(tax * 100 / basis, 2, MidpointRounding.AwayFromZero);
+        if (basis * rate / 100 == tax) return rate;
+        throw new ArgumentException($"La línea manual {line} requiere una tarifa de IVA verificable a partir del importe guardado.");
+    }
+
+    private static decimal InventoryMoney(decimal amount) => decimal.Round(amount, 4, MidpointRounding.AwayFromZero);
+    private static decimal? ReadOptionalDecimal(SqlDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetDecimal(index);
+    private static string? ReadOptionalText(SqlDataReader reader, int index) => reader.IsDBNull(index) ? null : reader.GetString(index);
+
+    private static string InventoryReceiptText(string? value, int length, string field)
+    {
+        var text = value?.Trim();
+        if (string.IsNullOrEmpty(text) || text.Length > length || text.Any(char.IsControl))
+            throw new ArgumentException($"Revisa {field}. El sistema de inventario admite hasta {length} caracteres.");
+        return text;
+    }
+}

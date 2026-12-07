@@ -14,6 +14,7 @@ public static class ZeusModule
         services.AddSingleton<ZeusConnectionStore>();
         services.AddScoped<ZeusInventoryCatalog>();
         services.AddScoped<ZeusInventoryWarehouseCatalog>();
+        services.AddScoped<ZeusInventoryReceiptTransport>();
         services.AddScoped<ZeusWarehouseRepository>();
         services.AddScoped<ZeusSupplierSync>();services.AddHostedService<ZeusSupplierWorker>();
         services.AddHostedService<ZeusWorker>();
@@ -269,12 +270,19 @@ public static class ZeusModule
             Results.Ok(await repo.RetryAutomaticAsync(empresaId,receiptId,Convert.ToInt64(http.Items["UsuarioId"]),ct))).RequireErpPermission(posting);
         group.MapGet("/receipts/{receiptId:long}/status",async(long empresaId,long receiptId,ZeusRepository repo,CancellationToken ct)=>
             Results.Ok(await repo.ReceiptStatusAsync(empresaId,receiptId,ct))).RequireErpPermission(posting);
-        group.MapPost("/jobs/{id:long}/reconcile",async(long empresaId,long id,ZeusRepository repo,ZeusTransport transport,CancellationToken ct)=>
+        group.MapPost("/jobs/{id:long}/reconcile",async(long empresaId,long id,ZeusRepository repo,ZeusTransport transport,ZeusInventoryReceiptTransport inventoryTransport,CancellationToken ct)=>
         {
             var job=await repo.UncertainAsync(empresaId,id,ct);
             try
             {
-                var result=await transport.ReconcileAsync(empresaId,job.Snapshot,job.Key,ct);
+                if(job.Inventory is { } inventory)
+                {
+                    var confirmed=await inventoryTransport.ReconcileAsync(empresaId,job.Key,inventory,ct);
+                    if(confirmed.Estado=="CONTABILIZADO")
+                        await repo.FinishAsync(empresaId,id,confirmed.Estado,confirmed.Fuente,confirmed.Documento,null,ct,confirmed.Consecutivo);
+                    return Results.Ok(confirmed);
+                }
+                var result=await transport.ReconcileAsync(empresaId,job.Accounting??throw new ArgumentException("El envío no conserva los datos para conciliar."),job.Key,ct);
                 if(result.Estado=="CONTABILIZADO") await repo.FinishAsync(empresaId,id,result.Estado,result.Fuente,result.Documento,null,ct);
                 return Results.Ok(result);
             }
@@ -295,17 +303,30 @@ public sealed class ZeusWorker(IServiceScopeFactory scopes,IConfiguration config
                 {
                     using var scope=scopes.CreateScope();var repo=scope.ServiceProvider.GetRequiredService<ZeusRepository>();
                     var job=await repo.ClaimAsync(stoppingToken);
-                    if(job is not null)
+                    if(job is { } j)
                     {
-                        var j=job.Value;
                         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);deadline.CancelAfter(TimeSpan.FromMinutes(3));
-                        var result=await repo.SupplierStillSendingAsync(j.Company,j.Snapshot.Origen.ProveedorId,deadline.Token)
-                            ? new ZeusResult("PENDIENTE",Error:"El comprobante está pendiente de que se confirme la sincronización del proveedor.")
-                            : await repo.EligibleAsync(j.Company,j.Snapshot,deadline.Token)
-                            ? await scope.ServiceProvider.GetRequiredService<ZeusTransport>().SendAsync(j.Company,j.Snapshot,j.Key,deadline.Token)
-                            : new ZeusResult("RECHAZADO",Error:"La entrada o su configuración cambiaron. Genera y revisa una nueva vista previa.");
-                        using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                        await repo.FinishAsync(j.Company,j.Id,result.Estado,result.Fuente,result.Documento,result.Error,finish.Token);
+                        if(j.Inventory is { } inventory)
+                        {
+                            var result=await scope.ServiceProvider.GetRequiredService<ZeusInventoryReceiptTransport>().SendAsync(j.Company,j.Key,inventory,deadline.Token);
+                            using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                            await repo.FinishAsync(j.Company,j.Id,result.Estado,result.Fuente,result.Documento,result.Error,finish.Token,result.Consecutivo);
+                        }
+                        else if(j.Accounting is { } accounting)
+                        {
+                            var result=await repo.SupplierStillSendingAsync(j.Company,accounting.Origen.ProveedorId,deadline.Token)
+                                ? new ZeusResult("PENDIENTE",Error:"El comprobante está pendiente de que se confirme la sincronización del proveedor.")
+                                : await repo.EligibleAsync(j.Company,accounting,deadline.Token)
+                                ? await scope.ServiceProvider.GetRequiredService<ZeusTransport>().SendAsync(j.Company,accounting,j.Key,deadline.Token)
+                                : new ZeusResult("RECHAZADO",Error:"La entrada o su configuración cambiaron. Genera y revisa una nueva vista previa.");
+                            using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                            await repo.FinishAsync(j.Company,j.Id,result.Estado,result.Fuente,result.Documento,result.Error,finish.Token);
+                        }
+                        else
+                        {
+                            using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                            await repo.FinishAsync(j.Company,j.Id,"REQUIERE_REVISION",null,null,"La entrada requiere revisar los datos del envío.",finish.Token);
+                        }
                     }
                 }
             }

@@ -113,6 +113,7 @@ Check(ZeusRepository.Fingerprint(journal)==ZeusRepository.Fingerprint(journal),"
 Check(ZeusRepository.Fingerprint(journal)!=ZeusRepository.Fingerprint(resolved),"Huella detecta cambio de cuentas");
 Check(ZeusRepository.Fingerprint(journal)==ZeusRepository.Fingerprint(journal with{Origen=source with{Total=116.5000m}}),"Huella ignora ceros decimales sin cambio de valor");
 AutomaticPostingTests.Unit(Check);
+NativeInventoryReceiptTransportTests.Run(Check);
 TransferPostingTests.Unit(Check,Reject,journal);
 if(args.Contains("--transfer-queue-sql")) await TransferQueueTests.SqlAsync(settings,Check);
 var validateTransferSql=args.Contains("--transfer-sql");
