@@ -36,18 +36,19 @@ function zeusSupplierSendButton(supplier){
 }
 const zeusConcepts={INVENTARIO:'Inventario',PROVEEDOR:'Cuenta por pagar · proveedor',IVA:'IVA',OTRO_IMPUESTO:'Otro impuesto',RETEFUENTE:'Retención en la fuente',RETEIVA:'Retención de IVA',RETEICA:'Retención de ICA',CUENTA_POR_COBRAR:'Cuenta por cobrar (futuro)',GASTO:'Gasto (futuro)',FLETE:'Flete',ANTICIPO:'Anticipo (futuro)',DESCUENTO:'Descuento (futuro)',DESCUENTO_PRONTO_PAGO:'Descuento por pronto pago',REDONDEO:'Redondeo (futuro)'};
 const zeusStates={SIN_ENVIO:'Sin envío necesario',SIN_PREPARAR:'Sin preparar',REQUIERE_REVISION:'Por revisar',POR_APROBAR:'Por aprobar',PENDIENTE:'En cola',ENVIANDO:'Enviando',CONTABILIZADO:'Contabilizado',RECHAZADO:'Rechazado',INCIERTO:'Por conciliar',CANCELADO:'Descartado'};
-const zeusUI={epoch:0,company:null,tab:'jobs',version:0,settings:null,collectionPolicy:null,jobs:[],receipts:[],offset:0,receipt:null,preview:null,dirty:false,busy:false,status:null};
+const zeusUI={epoch:0,company:null,tab:'jobs',version:0,settings:null,collectionPolicy:null,jobs:[],receipts:[],offset:0,receipt:null,preview:null,dirty:false,busy:false,status:null,articleQuery:'',articlePage:1};
 const zeusPanel=document.createElement('section');zeusPanel.id='zeusModule';zeusPanel.className='zeus-workspace';zeusPanel.hidden=true;elements.purchaseModule.before(zeusPanel);
 function zeusEscape(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function zeusNormalize(row){return Object.fromEntries(Object.entries(row).map(([key,value])=>[key[0].toLowerCase()+key.slice(1),value]));}
 function zeusMoney(value){return new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:2}).format(Number(value)||0);}
 function zeusAdmin(){return hasPermission('SEGURIDAD.PERMISOS.ADMINISTRAR');}
 function zeusTrackTransfers(){return zeusAdmin()||['INVENTARIO.TRASLADO.DESPACHAR','INVENTARIO.TRASLADO.RECIBIR'].some(hasPermission);}
+function zeusTrackArticles(){return zeusAdmin()||['MAESTROS.ARTICULO.ADMINISTRAR','COMPRAS.DOCUMENTO.CREAR','COMPRAS.RECEPCION.CONTABILIZAR'].some(hasPermission);}
 function zeusPosting(){return hasPermission('INVENTARIO.AJUSTE.REVERSAR')||zeusTrackTransfers()||['COMPRAS.RECEPCION.CONTABILIZAR','TESORERIA.EGRESO.CONTABILIZAR','VENTAS.FACTURA.CONTABILIZAR','TESORERIA.RECIBO.CONTABILIZAR'].some(hasPermission);}
 function zeusScope(){return {epoch:zeusUI.epoch,company:String(state.erpSession?.company?.id),base:`/api/v1/companies/${state.erpSession?.company?.id}/zeus`};}
 function zeusCurrent(s){return s.epoch===zeusUI.epoch&&s.company===String(state.erpSession?.company?.id);}
 function closeZeus(){zeusPanel.hidden=true;$('#zeusNav').classList.remove('active');}
-function resetZeus(){closeZeus();zeusUI.epoch++;Object.assign(zeusUI,{company:null,settings:null,collectionPolicy:null,version:0,jobs:[],receipts:[],receipt:null,preview:null,dirty:false,busy:false,status:null,offset:0});zeusPanel.inert=false;zeusPanel.removeAttribute('aria-busy');zeusPanel.replaceChildren();}
+function resetZeus(){closeZeus();zeusUI.epoch++;Object.assign(zeusUI,{company:null,settings:null,collectionPolicy:null,version:0,jobs:[],receipts:[],receipt:null,preview:null,dirty:false,busy:false,status:null,offset:0,articleQuery:'',articlePage:1});zeusPanel.inert=false;zeusPanel.removeAttribute('aria-busy');zeusPanel.replaceChildren();}
 function zeusNotice(message,error=false){const box=$('#zeusNotice');if(box){box.textContent=globalThis.accountingDisplayText?.(message)??message;box.hidden=!message;box.classList.toggle('error',error);}}
 async function zeusRun(action){
   if(zeusUI.busy)return;const scope=zeusScope();zeusUI.busy=true;zeusPanel.setAttribute('aria-busy','true');
@@ -58,9 +59,9 @@ async function zeusRun(action){
 function zeusBadge(status){return `<span class="zeus-badge ${['CONTABILIZADO'].includes(status)?'good':['INCIERTO','RECHAZADO'].includes(status)?'warning':''}">${zeusEscape(zeusStates[status]||status)}</span>`;}
 function zeusShell(){
   const name=state.erpSession.company.name;
-  zeusPanel.innerHTML=`<header class="zeus-heading"><div><p class="eyebrow">CONTABILIDAD · INTEGRACIÓN</p><h1>Integración contable</h1><p>Configura, revisa y sigue cada comprobante de <strong>${zeusEscape(name)}</strong>.</p></div><button class="button secondary" data-zeus="refresh" type="button">Actualizar</button></header>
-    <div id="zeusMode" class="zeus-mode" role="status">Consultando estado de la integración…</div>
-    <nav class="zeus-tabs" aria-label="Integración contable">${zeusPosting()?'<button type="button" data-zeus-tab="jobs">Seguimiento</button><button type="button" data-zeus-tab="prepare">Envíos pendientes</button>':''}${zeusAdmin()?'<button type="button" data-zeus-tab="settings">Configuración de empresa</button>':''}</nav>
+  zeusPanel.innerHTML=`<header class="zeus-heading"><div><p class="eyebrow">CONTABILIDAD · INTEGRACIÓN</p><h1>Integración contable</h1><p>Consulta los envíos de <strong>${zeusEscape(name)}</strong>.</p></div><button class="button secondary" data-zeus="refresh" type="button">Actualizar</button></header>
+    <div id="zeusMode" class="zeus-mode" role="status" ${zeusUI.tab==='articles'?'hidden':''}>Consultando estado de la integración…</div>
+    <nav class="zeus-tabs" aria-label="Integraciones">${zeusPosting()?'<button type="button" data-zeus-tab="jobs">Seguimiento</button><button type="button" data-zeus-tab="prepare">Envíos pendientes</button>':''}${zeusTrackArticles()?'<button type="button" data-zeus-tab="articles">Envíos de artículos</button>':''}${zeusAdmin()?'<button type="button" data-zeus-tab="settings">Configuración de empresa</button>':''}</nav>
     <p id="zeusNotice" class="zeus-notice" role="status" hidden></p><div id="zeusContent"></div>`;
 }
 function zeusMode(){
@@ -68,18 +69,20 @@ function zeusMode(){
   $('#zeusMode').textContent=!s.configurado?'Sin configurar · Completa las cuentas y la conexión de esta empresa.':!s.habilitado?'Envíos desactivados para esta empresa · Puedes revisar su configuración.':!s.despachadorActivo?'Despachador del servidor apagado · Los comprobantes quedan en cola.':'Envíos habilitados · Consulta cada comprobante en Seguimiento.';
 }
 async function showZeus(){
-  if(!zeusAdmin()&&!zeusPosting())return;
+  if(!zeusAdmin()&&!zeusPosting()&&!zeusTrackArticles())return;
   if(zeusUI.busy)return;
   if(zeusUI.company!==String(state.erpSession.company.id))resetZeus();
-  zeusUI.company=String(state.erpSession.company.id);zeusUI.tab=zeusPosting()?'jobs':'settings';
+  zeusUI.company=String(state.erpSession.company.id);zeusUI.tab=zeusPosting()?'jobs':'articles';
   hideWorkspaces();zeusPanel.hidden=false;document.querySelectorAll('.erp-nav button.active').forEach(b=>b.classList.remove('active'));$('#zeusNav').classList.add('active');
   document.querySelector('.breadcrumb span').textContent='Contabilidad';elements.breadcrumbCurrent.textContent='Integración contable';zeusShell();
-  await zeusRun(async scope=>{await zeusLoadStatus(scope);if(zeusCurrent(scope))await zeusLoadTab(scope);});
+  await zeusRun(async scope=>{if(zeusUI.tab!=='articles')await zeusLoadStatus(scope);if(zeusCurrent(scope))await zeusLoadTab(scope);});
 }
 async function zeusLoadStatus(scope){const result=await apiRequest(`${scope.base}/status`);if(zeusCurrent(scope)){zeusUI.status=result;zeusMode();}}
 async function zeusLoadTab(scope){
   if(!zeusCurrent(scope))return;
   zeusNotice('');
+  const mode=$('#zeusMode');
+  if(mode)mode.hidden=zeusUI.tab==='articles';
   document.querySelectorAll('[data-zeus-tab]').forEach(b=>{b.classList.toggle('active',b.dataset.zeusTab===zeusUI.tab);b.setAttribute('aria-current',b.dataset.zeusTab===zeusUI.tab?'page':'false');});
   $('#zeusContent').innerHTML='<p class="zeus-empty">Cargando información de la empresa…</p>';
   if(zeusUI.tab==='settings'){
@@ -92,6 +95,21 @@ async function zeusLoadTab(scope){
     await Promise.all([zeusAutoLoadSupplierChart(scope),zeusAutoLoadAdvanceChart(scope),zeusAutoLoadRetentionChart(scope)]);
     if(typeof zeusLoadSourceBranches==='function')await zeusLoadSourceBranches(scope);
     if(typeof loadZeusCashAccounts==='function'&&zeusAdmin())await loadZeusCashAccounts(scope);
+  }else if(zeusUI.tab==='articles'){
+    $('#zeusContent').innerHTML=`<section class="zeus-card" aria-labelledby="zeusArticlesTitle">
+      <h2 id="zeusArticlesTitle">Envíos de artículos a inventario</h2>
+      <form class="zeus-toolbar" id="zeusArticleSearchForm" role="search">
+        <label>Buscar por código, artículo o documento<input type="search" name="q" maxlength="100" value="${zeusEscape(zeusUI.articleQuery)}"></label>
+        <button type="submit" class="button primary">Buscar</button>
+      </form>
+      <div class="zeus-scroll" id="zeusArticlePostings"></div>
+      <div class="zeus-pagination">
+        <button type="button" class="button secondary" data-zeus="articles-previous" disabled>Anterior</button>
+        <span id="zeusArticlesPage" role="status"></span>
+        <button type="button" class="button secondary" data-zeus="articles-next" disabled>Siguiente</button>
+      </div>
+    </section>`;
+    await zeusLoadArticlePostings(scope);
   }else{
     $('#zeusContent').innerHTML=`<div class="zeus-kpis" id="zeusKpis"></div><section class="zeus-card"><div class="zeus-toolbar"><label>Estado<select id="zeusState"><option value="">${zeusUI.tab==='prepare'?'Todos los pendientes':'Todos los estados'}</option>${Object.entries(zeusStates).filter(([k])=>zeusUI.tab!=='prepare'||!['CONTABILIZADO','CANCELADO'].includes(k)).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></label><p>Entradas, traslados, egresos, recibos, facturas y notas de cartera · Hasta 100 documentos por página. Concilia los movimientos que estén por verificar.</p></div><div id="zeusJobs" class="zeus-scroll"></div><div class="zeus-pagination"><button type="button" class="button secondary" data-zeus="previous">Anterior</button><span id="zeusPage"></span><button type="button" class="button secondary" data-zeus="next">Siguiente</button></div></section>`;
     zeusUI.offset=0;await zeusLoadJobs(scope);
@@ -104,6 +122,52 @@ async function zeusLoadJobs(scope){
   $('#zeusJobs').innerHTML=zeusUI.jobs.length?`<table><thead><tr><th>Documento / detalle</th><th>Fecha contable</th><th>Valor</th><th>Estado</th><th>Comprobante contable</th><th>Detalle / acción</th></tr></thead><tbody>${zeusUI.jobs.map(j=>`<tr><td><small>${({EGRESO:'Comprobante de egreso',FACTURA_VENTA:'Factura de venta',RECIBO_CAJA:'Recibo de caja',NOTA_CARTERA:'Nota de cartera',TRASLADO:'Traslado entre bodegas',REVERSO_ENTRADA:'Reversión de entrada'})[j.tipoDocumento]||'Entrada de mercancía'}</small><strong>${zeusEscape(j.factura||'Entrada '+j.recepcionMercanciaId)}</strong><small>${zeusEscape(j.proveedor)}</small></td><td>${zeusEscape(String(j.fechaContable||'').slice(0,10))}</td><td class="zeus-money">${zeusMoney(j.total)}</td><td>${zeusBadge(j.estado)}<small>${j.intentos} intento(s)</small></td><td>${zeusEscape([j.fuente,j.documento].filter(Boolean).join(' · ')||'—')}</td><td><span class="zeus-error-detail">${zeusEscape(globalThis.accountingDisplayText?.(j.error)??j.error??'')}</span>${zeusJobActions(j)}</td></tr>`).join('')}</tbody></table>`:'<div class="zeus-empty"><h3>No hay documentos con este filtro</h3></div>';
   $('#zeusPage').textContent=`Página ${Math.floor(zeusUI.offset/100)+1} · ${rows.length} envíos`;
   $('[data-zeus="previous"]').disabled=zeusUI.offset===0;$('[data-zeus="next"]').disabled=rows.length<100;
+}
+const zeusArticleStates={
+  EN_PROCESO:'Pendiente de confirmar',
+  CONFIRMADO:'Registrado',
+  YA_EXISTIA:'Ya existía',
+  REQUIERE_REVISION:'Por revisar'
+};
+async function zeusLoadArticlePostings(scope,page=zeusUI.articlePage){
+  const results=$('#zeusArticlePostings');
+  const pageLabel=$('#zeusArticlesPage');
+  const previous=$('[data-zeus="articles-previous"]');
+  const next=$('[data-zeus="articles-next"]');
+  const current=()=>zeusCurrent(scope)&&zeusUI.tab==='articles'&&!zeusPanel.hidden;
+  if(!current())return;
+  zeusUI.articlePage=page;
+  zeusNotice('');
+  previous.disabled=true;
+  next.disabled=true;
+  pageLabel.textContent='Consultando envíos…';
+  results.innerHTML='';
+  const query=new URLSearchParams({q:zeusUI.articleQuery,page});
+  try{
+    const data=await apiRequest(`${scope.base}/inventory-article-postings?${query}`,{cache:'no-store'});
+    if(!current())return;
+    const formatter=new Intl.DateTimeFormat('es-CO',{timeZone:state.erpSession?.company?.zonaHoraria||'America/Bogota',dateStyle:'short',timeStyle:'short'});
+    const rows=data.items.map(item=>{
+      const label=Object.hasOwn(zeusArticleStates,item.estado)?zeusArticleStates[item.estado]:'Sin estado';
+      const tone=item.estado==='REQUIERE_REVISION'?'warning':['CONFIRMADO','YA_EXISTIA'].includes(item.estado)?'good':'';
+      const origin=item.origen==='MAESTROS'?'Maestros':item.origen==='ENTRADA_XML'?'Entrada automática':'—';
+      const detail=String(item.detalle??'').replace(/\bZeus(?:\s+Inventario)?\b/gi,'Inventario');
+      const date=item.fechaUtc?new Date(item.fechaUtc):null;
+      const displayedDate=date&&!Number.isNaN(date.getTime())?formatter.format(date):'—';
+      return `<tr><td><strong>${zeusEscape(item.codigo)}</strong><small>${zeusEscape(item.descripcion)}</small></td><td>${zeusEscape(item.presentacion||'—')}</td><td>${origin}${item.referencia?`<small>${zeusEscape(item.referencia)}</small>`:''}</td><td><span class="zeus-badge ${tone}">${label}</span></td><td><span class="zeus-error-detail">${zeusEscape(detail||'—')}</span></td><td>${zeusEscape(displayedDate)}</td></tr>`;
+    });
+    results.innerHTML=rows.length?`<table aria-label="Envíos de artículos"><thead><tr><th scope="col">Artículo</th><th scope="col">Presentación</th><th scope="col">Origen</th><th scope="col">Estado</th><th scope="col">Detalle</th><th scope="col">Fecha</th></tr></thead><tbody>${rows.join('')}</tbody></table>`
+      :'<p class="zeus-empty">No hay envíos de artículos para esta consulta.</p>';
+    zeusUI.articlePage=data.pagina;
+    pageLabel.textContent=`Página ${data.pagina} · ${rows.length} ${rows.length===1?'envío':'envíos'}`;
+    previous.disabled=data.pagina<=1;
+    next.disabled=!data.hayMas;
+  }catch(error){
+    if(!current())return;
+    pageLabel.textContent='';
+    results.innerHTML='<p class="zeus-empty">No se pudieron consultar los envíos de artículos.</p>';
+    zeusNotice(error.message,true);
+  }
 }
 function zeusJobActions(j){
   const payment=j.tipoDocumento==='EGRESO',id=Number(j.origenId||j.recepcionMercanciaId);
@@ -132,10 +196,16 @@ function zeusRenderSettings(){
   $('#zeusContent').innerHTML=`<form id="zeusSettingsForm"><section class="zeus-card"><h2>1. Fuentes y medios de pago por sucursal</h2><p>Conexión: ${zeusEscape(s.baseEsperada||'Pendiente de configurar en Seguridad → Empresas')}${s.baseEsperada?' · '+zeusEscape(s.servidorEsperado):''}</p>${typeof zeusSourcesSection==='function'?zeusSourcesSection(s):''}<div id="zeusCashAccounts"></div></section>
     ${zeusGeneralSupplierSection(s)}${zeusMotorcycleRetentionAccountSection(s)}${zeusRetentionSection(s)}
     <section class="zeus-card"><h2>4. Política de recaudo</h2><div class="zeus-grid"><label>Orden de cobro de créditos múltiples<select name="ordenCobroCartera"><option value="POR_FACTURA" ${zeusUI.collectionPolicy?.ordenCobroCartera==='MAS_VENCIDA'?'':'selected'}>Permitir cualquier factura; cuotas en orden</option><option value="MAS_VENCIDA" ${zeusUI.collectionPolicy?.ordenCobroCartera==='MAS_VENCIDA'?'selected':''}>Exigir la cuota más vencida del cliente</option></select></label><label>Interés de mora mensual %<input name="moraMensualPct" type="number" min="0" max="100" step="0.0001" required value="${zeusEscape(zeusUI.collectionPolicy?.moraMensualPct??0)}"></label></div></section>
+    <section class="zeus-card"><h2>Alta de artículos en inventario</h2><p>Indica una referencia activa del catálogo. Su grupo, tipo y valorización se aplican a las altas de Maestros y Entrada automática. El IVA del modelo se usa cuando la ficha no especifica uno.</p><div class="zeus-grid">
+      <label>Código del artículo modelo<input name="plantillaArticuloInventario" maxlength="50" value="${zeusEscape(s.plantillaArticuloInventario??'')}"></label>
+      <label>Presentación del artículo modelo<input name="presentacionPlantillaArticuloInventario" maxlength="150" value="${zeusEscape(s.presentacionPlantillaArticuloInventario??'')}"><small>Completa este campo si el código tiene varias presentaciones.</small></label>
+    </div></section>
     <section class="zeus-card zeus-save"><label class="zeus-toggle"><input name="habilitado" type="checkbox" ${s.habilitado?'checked':''}><span><strong>Activar los envíos automáticos</strong><small>Activa después de revisar las cuentas y probar la conexión. El despachador debe estar habilitado en el servidor.</small></span></label><button type="submit" class="button primary">Guardar configuración de empresa</button></section></form>`;
 }
 function zeusReadSettings(){
   const form=$('#zeusSettingsForm'),s={habilitado:form.elements.habilitado.checked};
+  s.plantillaArticuloInventario=form.elements.plantillaArticuloInventario.value.trim();
+  s.presentacionPlantillaArticuloInventario=form.elements.presentacionPlantillaArticuloInventario.value.trim();
   ['servidorEsperado','baseEsperada','usuarioZeus'].forEach(k=>s[k]=zeusUI.settings[k]??'');
   ['fuente','serie','unidadNegocio','tipoFactura'].forEach(k=>s[k]=zeusUI.settings[k]??'');
   s.cuentas=zeusUI.settings.cuentas.filter(rule=>rule.concepto!=='PROVEEDOR'&&!['ANTICIPO','ANTICIPO_SOAT','ANTICIPO_MATRICULA','INTERES_MORA','INGRESO_RETENCION_MOTO','DESCUENTO_PRONTO_PAGO'].includes(rule.concepto)&&!zeusRetentionConcepts[rule.concepto]).map(rule=>({...rule}));
@@ -170,6 +240,10 @@ zeusPanel.addEventListener('submit',event=>{
       if(!zeusCurrent(scope))return;zeusUI.dirty=false;await zeusLoadStatus(scope);if(!zeusCurrent(scope))return;await zeusLoadTab(scope);if(zeusCurrent(scope))zeusNotice('Configuración de empresa guardada.');
     }
     else if(form.id==='zeusSearchForm'){await zeusFindReceipts(scope,new FormData(form).get('q'));}
+    else if(form.id==='zeusArticleSearchForm'){
+      zeusUI.articleQuery=form.elements.q.value.trim();
+      await zeusLoadArticlePostings(scope,1);
+    }
     else if(form.id==='zeusPreviewForm'){const payload=zeusTaxesPayload();zeusInvalidatePreview();const result=await apiRequest(`${scope.base}/receipts/${zeusUI.receipt.recepcionId}/preview`,{method:'POST',body:JSON.stringify(payload)});if(zeusCurrent(scope)){zeusRenderPreview(result,payload);zeusNotice('Comprobante generado para revisión. Aún no está enviado.');}}
   });
 });
@@ -184,9 +258,13 @@ zeusPanel.addEventListener('click',event=>{
   if((button.dataset.zeusTab||action==='refresh')&&zeusUI.dirty&&!confirm('Hay cambios de configuración sin guardar. ¿Descartarlos?'))return;
   void zeusRun(async scope=>{
     if(button.dataset.zeusTab){zeusUI.dirty=false;zeusUI.tab=button.dataset.zeusTab;await zeusLoadTab(scope);}
-    else if(action==='refresh'){zeusUI.dirty=false;await zeusLoadStatus(scope);if(zeusCurrent(scope))await zeusLoadTab(scope);}
+    else if(action==='refresh'){zeusUI.dirty=false;if(zeusUI.tab!=='articles')await zeusLoadStatus(scope);if(zeusCurrent(scope))await zeusLoadTab(scope);}
     else if(action==='check'){if(zeusUI.dirty)throw new Error('Guarda los cambios antes de comprobar la conexión.');const result=await apiRequest(`${scope.base}/connection/check`,{method:'POST'});if(zeusCurrent(scope))zeusNotice(result.contratoDisponible?`Conexión correcta a ${result.baseDatos}. Esto no es una prueba de contabilización.`:'Conecta con SQL, pero faltan objetos para la integración contable.',!result.contratoDisponible);}
     else if(action==='previous'||action==='next'){zeusUI.offset=Math.max(0,zeusUI.offset+(action==='next'?100:-100));await zeusLoadJobs(scope);}
+    else if(action==='articles-previous'||action==='articles-next'){
+      const page=Math.max(1,zeusUI.articlePage+(action==='articles-next'?1:-1));
+      await zeusLoadArticlePostings(scope,page);
+    }
     else if(button.dataset.zeusPurchaseReversal){
       const reversalAction=button.dataset.reversalAction;
       if(!['retry','reconcile'].includes(reversalAction))return;

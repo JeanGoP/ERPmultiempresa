@@ -43,6 +43,27 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
     public Task<string?> ResolveInventoryAsync(long company,CancellationToken ct)
         => ResolveDatabaseAsync(company,true,ct);
 
+    internal async Task<(string ConnectionString, string? TemplateCode, string? TemplatePresentation)> ResolveInventoryArticleDestinationAsync(
+        long company, SqlConnection local, SqlTransaction transaction, CancellationToken ct)
+    {
+        await using var command=ZeusRepository.Command(local,"""
+            SELECT z.Servidor,z.BaseDatosInventario,z.UsuarioSql,z.PasswordProtegido,z.ConfiarCertificado,
+                JSON_VALUE(s.Configuracion,'$.PlantillaArticuloInventario'),
+                JSON_VALUE(s.Configuracion,'$.PresentacionPlantillaArticuloInventario')
+            FROM core.ZeusConexion z WITH(HOLDLOCK)
+            LEFT JOIN core.ZeusConfiguracion s WITH(HOLDLOCK) ON s.EmpresaId=z.EmpresaId
+            WHERE z.EmpresaId=@E;
+            """,company,transaction);
+        await using var reader=await command.ExecuteReaderAsync(ct);
+        if(!await reader.ReadAsync(ct)||reader.IsDBNull(1)||string.IsNullOrWhiteSpace(reader.GetString(1)))
+            throw new ArgumentException("Configura la base de inventario de esta empresa en Empresas → Conexiones SQL antes de crear artículos.");
+
+        var destination=Builder(reader.GetString(0),reader.GetString(1),reader.GetString(2),Unprotect(company,reader.GetString(3)),reader.GetBoolean(4));
+        return (destination.ConnectionString,Text(5),Text(6));
+
+        string? Text(int index)=>reader.IsDBNull(index)?null:reader.GetString(index).Trim();
+    }
+
     private async Task<string?> ResolveDatabaseAsync(long company,bool inventory,CancellationToken ct)
     {
         await using var c=await connections.OpenAsync(company,false,ct);
@@ -176,8 +197,10 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
         if(inventory)
         {
             var catalog=await ProbeInventoryAsync(c,ct);
+            destination.ApplicationIntent=ApplicationIntent.ReadWrite;
+            var articleCreation=await CanCreateInventoryArticleAsync(destination.ConnectionString,ct);
             return new{conectado=true,baseDatos=catalog.BaseDatos,catalogoDisponible=catalog.CatalogoDisponible,
-                bodegasDisponibles=catalog.BodegasDisponibles};
+                bodegasDisponibles=catalog.BodegasDisponibles,altaArticuloDisponible=articleCreation};
         }
         await using var q=c.CreateCommand();q.CommandTimeout=15;
         q.CommandText="SELECT DB_NAME(),IIF(OBJECT_ID('dbo.spWSG_Contabilidad','P') IS NOT NULL AND OBJECT_ID('dbo.DOCUMENT','U') IS NOT NULL AND OBJECT_ID('dbo.TRANSAC','U') IS NOT NULL,1,0)";
@@ -199,5 +222,23 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
         await using var reader=await command.ExecuteReaderAsync(ct);
         await reader.ReadAsync(ct);
         return (reader.GetString(0),reader.GetBoolean(1),reader.GetBoolean(2));
+    }
+
+    private static async Task<bool> CanCreateInventoryArticleAsync(string connectionString,CancellationToken ct)
+    {
+        try
+        {
+            await using var connection=new SqlConnection(connectionString);
+            await connection.OpenAsync(ct);
+            await using var command=connection.CreateCommand();
+            command.CommandTimeout=6;
+            command.CommandText="""
+                SELECT CONVERT(bit,CASE WHEN DATABASEPROPERTYEX(DB_NAME(),'Updateability')='READ_WRITE'
+                    AND HAS_PERMS_BY_NAME(N'dbo.Articulo','OBJECT','SELECT')=1
+                    AND HAS_PERMS_BY_NAME(N'dbo.SpWSG_Articulo','OBJECT','EXECUTE')=1 THEN 1 ELSE 0 END);
+                """;
+            return (bool)(await command.ExecuteScalarAsync(ct))!;
+        }
+        catch(SqlException) { return false; }
     }
 }

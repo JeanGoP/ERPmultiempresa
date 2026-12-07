@@ -21,4 +21,53 @@ assert.match(ctx.zeusJobActions({...transfer,estado:'RECHAZADO'}),/data-transfer
 assert.equal(ctx.zeusJobActions({...transfer,estado:'INCIERTO'}),'');
 assert.match(source,/pendientes=\$\{zeusUI.tab==='prepare'\}/);
 assert.doesNotMatch(source,/else if\(zeusUI.tab==='prepare'\)/,'Pendientes usa seguimiento común filtrado en servidor');
-console.log('OK: acciones por tipo, permisos, pendientes y protección contra reenvíos duplicados.');
+assert.match(source,/data-zeus-tab="articles">Envíos de artículos/);
+assert.match(source,/maxlength="100".*zeusUI\.articleQuery/);
+assert.match(source,/await zeusLoadArticlePostings\(scope,1\)/);
+assert.equal(ctx.zeusTrackArticles(),false);
+ctx.hasPermission=code=>code==='COMPRAS.DOCUMENTO.CREAR';
+assert.equal(ctx.zeusTrackArticles(),true);
+
+const results={innerHTML:''},pageLabel={},previous={},next={};
+const nodes={'#zeusArticlePostings':results,'#zeusArticlesPage':pageLabel,'[data-zeus="articles-previous"]':previous,'[data-zeus="articles-next"]':next};
+const notices=[],requests=[];
+let company='3',response;
+Object.assign(ctx,{
+  URLSearchParams,
+  zeusUI:{tab:'articles',articleQuery:'R&5',articlePage:1},
+  zeusPanel:{hidden:false},
+  state:{erpSession:{company:{zonaHoraria:'America/Bogota'}}},
+  $:selector=>nodes[selector],
+  zeusCurrent:scope=>company===scope.company,
+  zeusNotice:(message,error=false)=>notices.push({message,error}),
+  apiRequest:(path,options)=>{requests.push([path,options.cache]);return response;}
+});
+vm.runInContext(source.slice(source.indexOf('function zeusEscape('),source.indexOf('function zeusNormalize(')),ctx);
+vm.runInContext(source.slice(source.indexOf('const zeusArticleStates='),source.indexOf('function zeusJobActions(')),ctx);
+(async()=>{
+  const scope={company,base:'/api/v1/companies/3/zeus'};
+  const item={codigo:'R&5',descripcion:'<Artefacto>',presentacion:'UNIDAD',origen:'ENTRADA_XML',referencia:'FV123',estado:'CONFIRMADO',detalle:'Existe en Zeus Inventario',fechaUtc:'2026-12-07T18:05:00Z'};
+  response={items:[item],pagina:1,hayMas:true};
+  await ctx.zeusLoadArticlePostings(scope);
+  assert.deepEqual(requests[0],['/api/v1/companies/3/zeus/inventory-article-postings?q=R%265&page=1','no-store']);
+  assert.match(results.innerHTML,/R&amp;5.*&lt;Artefacto&gt;.*Entrada automática.*FV123.*Registrado.*Existe en Inventario/);
+  assert.equal(pageLabel.textContent,'Página 1 · 1 envío');
+  assert.equal(previous.disabled,true);
+  assert.equal(next.disabled,false);
+  response={items:['EN_PROCESO','YA_EXISTIA','REQUIERE_REVISION'].map(estado=>({...item,origen:'MAESTROS',estado})),pagina:2,hayMas:false};
+  await ctx.zeusLoadArticlePostings(scope,2);
+  assert.match(results.innerHTML,/Maestros.*Pendiente de confirmar.*Ya existía.*Por revisar/);
+  assert.equal(pageLabel.textContent,'Página 2 · 3 envíos');
+  assert.equal(previous.disabled,false);
+  assert.equal(next.disabled,true);
+  response={items:[],pagina:1,hayMas:false};await ctx.zeusLoadArticlePostings(scope,1);
+  assert.match(results.innerHTML,/No hay envíos/);
+  response=Promise.reject(new Error('No disponible'));await ctx.zeusLoadArticlePostings(scope,1);
+  assert.match(results.innerHTML,/No se pudieron consultar/);
+  assert.deepEqual(notices.at(-1),{message:'No disponible',error:true});
+  let resolve;response=new Promise(done=>{resolve=done;});
+  const request=ctx.zeusLoadArticlePostings(scope,1);
+  company='4';results.innerHTML='Vista de otra empresa';resolve({items:[item],pagina:1,hayMas:false});await request;
+  assert.equal(results.innerHTML,'Vista de otra empresa');
+  console.log('OK: seguimiento contable y de artículos, permisos, estados, búsqueda y paginación.');
+})().catch(error=>{console.error(error);process.exitCode=1;});

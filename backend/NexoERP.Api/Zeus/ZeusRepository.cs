@@ -39,15 +39,40 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
     public async Task SaveSettingsAsync(long company,long user,ZeusSettingsRequest input,CancellationToken ct)
     {
         if(input.Configuracion is null) throw new ArgumentException("Falta la configuración.");
-        input=input with{Configuracion=input.Configuracion with{SucursalOperacion=null}};
-        ZeusJournal.Validate(input.Configuracion);
+        var template=input.Configuracion.PlantillaArticuloInventario;
+        var presentation=input.Configuracion.PresentacionPlantillaArticuloInventario;
+        var replaceArticleTemplate=template is not null||presentation is not null;
+        template=template?.Trim();
+        presentation=presentation?.Trim();
+        if(template is {Length:>50}||template?.Any(char.IsControl)==true)
+            throw new ArgumentException("Ingresa un código de artículo modelo válido de inventario.");
+        if(presentation is {Length:>150}||presentation?.Any(char.IsControl)==true)
+            throw new ArgumentException("Ingresa una presentación válida para el artículo modelo de inventario.");
+        if(!string.IsNullOrEmpty(presentation)&&string.IsNullOrEmpty(template))
+            throw new ArgumentException("Ingresa el código del artículo modelo para configurar su presentación.");
+        var settings=input.Configuracion with{SucursalOperacion=null};
+        ZeusJournal.Validate(settings);
         if(input.OrdenCobroCartera is not null&&input.OrdenCobroCartera is not(CustomerPaymentPolicy.PerInvoice or CustomerPaymentPolicy.OldestAcrossInvoices))
             throw new ArgumentException("Selecciona un orden de cobro válido para la empresa.");
         if(input.MoraMensualPct is <0 or >100||input.MoraMensualPct.HasValue&&decimal.Round(input.MoraMensualPct.Value,4)!=input.MoraMensualPct.Value)
             throw new ArgumentException("La tasa mensual de mora debe estar entre 0 y 100 %, con máximo cuatro decimales.");
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var tx=(SqlTransaction)await c.BeginTransactionAsync(IsolationLevel.Serializable,ct);
-        await using(var configLock=Command(c,"SELECT EmpresaId FROM core.ZeusConfiguracion WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E",company,tx))await configLock.ExecuteScalarAsync(ct);
+        await using(var configLock=Command(c,"SELECT Configuracion FROM core.ZeusConfiguracion WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E",company,tx))
+        {
+            var current=await configLock.ExecuteScalarAsync(ct) as string;
+            if(!replaceArticleTemplate&&current is not null)
+            {
+                var saved=JsonSerializer.Deserialize<ZeusSettings>(current);
+                template=saved?.PlantillaArticuloInventario;
+                presentation=saved?.PresentacionPlantillaArticuloInventario;
+            }
+        }
+        input=input with{Configuracion=settings with
+        {
+            PlantillaArticuloInventario=string.IsNullOrEmpty(template)?null:template,
+            PresentacionPlantillaArticuloInventario=string.IsNullOrEmpty(presentation)?null:presentation
+        }};
         if(input.Configuracion.FuentesAutomaticas is not null)
         {
             var routes=new List<ZeusSourceRoute>();

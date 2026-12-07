@@ -13,6 +13,8 @@ public static class ZeusModule
         services.AddScoped<ZeusRepository>();services.AddSingleton<ZeusTransport>();
         services.AddSingleton<ZeusConnectionStore>();
         services.AddScoped<ZeusInventoryCatalog>();
+        services.AddScoped<ZeusInventoryArticleWriter>();
+        services.AddScoped<ZeusInventoryArticleTrackingRepository>();
         services.AddScoped<ZeusInventoryWarehouseCatalog>();
         services.AddScoped<ZeusInventoryReceiptTransport>();
         services.AddScoped<ZeusWarehouseRepository>();
@@ -220,6 +222,9 @@ public static class ZeusModule
             return Results.Ok(new {configurado=settings is not null,habilitado=settings?.Configuracion.Habilitado??false,despachadorActivo=config.GetValue<bool>("Zeus:Enabled")});
         });
         group.MapGet("/receipts",async(long empresaId,string? q,ZeusRepository repo,CancellationToken ct)=>Results.Ok(await repo.ReceiptsAsync(empresaId,q,ct))).RequireErpPermission(posting);
+        group.MapGet("/inventory-article-postings",async(long empresaId,string? q,int? page,ZeusInventoryArticleTrackingRepository tracking,CancellationToken ct)=>
+            Results.Ok(await tracking.ListAsync(empresaId,q,page??1,ct)))
+            .RequireErpPermission(admin,"MAESTROS.ARTICULO.ADMINISTRAR","COMPRAS.DOCUMENTO.CREAR",posting);
         group.MapPost("/connection/check",async(long empresaId,ZeusRepository repo,ZeusTransport transport,CancellationToken ct)=>
         {
             var settings=await repo.SettingsAsync(empresaId,ct) ?? throw new ArgumentException("Configura primero la empresa.");

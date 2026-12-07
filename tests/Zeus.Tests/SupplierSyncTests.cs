@@ -1,7 +1,9 @@
 using System.Data;
 using System.Text.Json;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging.Abstractions;
 using NexoERP.Api.Data;
 using NexoERP.Api.MasterData;
 using NexoERP.Api.Zeus;
@@ -42,7 +44,9 @@ static class SupplierSyncTests
             END
             """;await q.ExecuteNonQueryAsync();
         var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{["ConnectionStrings:NexoErp"]=cs,["Zeus:Companies:1:ConnectionString"]=cs}).Build();
-        var factory=new TenantConnectionFactory(config);var masters=new MasterDataRepository(factory);var repo=new ZeusRepository(factory);var transport=new ZeusTransport(config);var sync=new ZeusSupplierSync(factory,repo,masters,transport);
+        var factory=new TenantConnectionFactory(config);var masters=new MasterDataRepository(factory,
+            new ZeusInventoryArticleWriter(new ZeusConnectionStore(factory,config,new EphemeralDataProtectionProvider()),
+                new ZeusInventoryArticleTrackingRepository(factory), NullLogger<ZeusInventoryArticleWriter>.Instance));var repo=new ZeusRepository(factory);var transport=new ZeusTransport(config);var sync=new ZeusSupplierSync(factory,repo,masters,transport);
         var settings=new ZeusSettings(false,c.DataSource,c.Database,"01","01","01","ERP","FA",[new("PROVEEDOR","2205")],[]);
         var old=await repo.SettingsAsync(1,default);await repo.SaveSettingsAsync(1,1,new(old!.Version,settings),default);
         SaveSupplierRequest Input(string nit)=>new("NIT",nit,"1","Proveedor XML",null,null,null,null,"Calle prueba","08001","Barranquilla",null,null,null,"CO","Colombia",null,null,null,null,"{\"AdditionalAccountID\":[{\"value\":\"1\"}]}",1);

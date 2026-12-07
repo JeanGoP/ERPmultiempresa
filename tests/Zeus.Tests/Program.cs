@@ -117,7 +117,8 @@ TransferPostingTests.Unit(Check,Reject,journal);
 if(args.Contains("--transfer-queue-sql")) await TransferQueueTests.SqlAsync(settings,Check);
 var validateTransferSql=args.Contains("--transfer-sql");
 var validateConnectionSql=args.Contains("--connection-sql");
-if(args.Contains("--sql")||validateTransferSql||validateConnectionSql)
+var validateArticleWriterSql=args.Contains("--article-writer-sql");
+if(args.Contains("--sql")||validateTransferSql||validateConnectionSql||validateArticleWriterSql)
 {
     // Únicamente una base desechable propia en LocalDB; jamás usa .env ni Zeus remoto.
     var db="NexoZeusTests_"+Guid.NewGuid().ToString("N");
@@ -133,7 +134,14 @@ if(args.Contains("--sql")||validateTransferSql||validateConnectionSql)
             Console.WriteLine($"{count} comprobaciones correctas.");
             return;
         }
-        await using var c=new SqlConnection(cs);await c.OpenAsync();await using var q=c.CreateCommand();
+        await using var c=new SqlConnection(cs);await c.OpenAsync();
+        if(validateArticleWriterSql)
+        {
+            await InventoryArticleWriterTests.SqlAsync(c,admin,Check);
+            Console.WriteLine($"{count} comprobaciones correctas.");
+            return;
+        }
+        await using var q=c.CreateCommand();
         q.CommandText="""
             CREATE TABLE dbo.DOCUMENT(FNTEDCTO varchar(2),NUMEDCTO varchar(10),FECHDCTO varchar(10),DESCDCTO varchar(120),SUDBDCTO money,SUCRDCTO money,XmlAdicionales varchar(50));
             CREATE TABLE dbo.TRANSAC(IDFUENTE varchar(2),NUMDOCTRA varchar(10),CODICTA varchar(20),VALORTRA money,STATUSTRA varchar(2),BU varchar(20),

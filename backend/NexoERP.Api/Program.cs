@@ -84,7 +84,7 @@ var dataProtection=builder.Services.AddDataProtection().SetApplicationName("Nexo
 if(OperatingSystem.IsWindows())dataProtection.ProtectKeysWithDpapi();
 
 var app = builder.Build();
-const string ReleaseVersion="2026.12.07.1";
+const string ReleaseVersion="2026.12.07.2";
 app.UseExceptionHandler();
 
 app.Use(async (context,next) =>

@@ -8,7 +8,7 @@ using NexoERP.Api.Zeus;
 
 namespace NexoERP.Api.Purchasing;
 
-public sealed class PurchasingRepository(TenantConnectionFactory connections)
+public sealed class PurchasingRepository(TenantConnectionFactory connections, ZeusInventoryArticleWriter inventoryArticles)
 {
     public async Task<IReadOnlyList<ReceiptDistributionLine>> GetReceiptDistributionAsync(long empresaId,long recepcionId,CancellationToken ct)
     {
@@ -160,7 +160,8 @@ public sealed class PurchasingRepository(TenantConnectionFactory connections)
             if(existingId is not null and not DBNull) return new(Convert.ToInt64(existingId),true,0);
         }
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(cancellationToken);
-        var articulosCreados=0;
+        var createdArticles = new HashSet<long>();
+        var resolvedArticles = new Dictionary<int,long>();
         if(linePayload.Any(line=>string.Equals(Convert.ToString(line["clasificacion"]),"INVENTARIO",StringComparison.Ordinal)))
         {
             await using var articleCommand=connection.CreateCommand();
@@ -178,10 +179,12 @@ public sealed class PurchasingRepository(TenantConnectionFactory connections)
             {
                 var numeroLinea=articleReader.GetInt32(0);
                 var line=linePayload.First(x=>Convert.ToInt32(x["numeroLinea"])==numeroLinea);
-                line["articuloId"]=articleReader.GetInt64(1);
+                var articleId = articleReader.GetInt64(1);
+                line["articuloId"]=articleId;
                 line["unidadMedidaId"]=articleReader.GetInt64(2);
                 line["codigoExterno"]=articleReader.IsDBNull(3)?null:articleReader.GetString(3);
-                if(articleReader.GetBoolean(5)) articulosCreados++;
+                resolvedArticles.Add(numeroLinea, articleId);
+                if (articleReader.GetBoolean(5)) createdArticles.Add(articleId);
             }
         }
         var lineasJson = JsonSerializer.Serialize(linePayload);
@@ -265,8 +268,43 @@ public sealed class PurchasingRepository(TenantConnectionFactory connections)
             Add(retentionCommand,"@RetencionesJson",SqlDbType.NVarChar,JsonSerializer.Serialize(retentionPayload),-1);
             await retentionCommand.ExecuteNonQueryAsync(cancellationToken);
         }
-        await transaction.CommitAsync(cancellationToken);
-        return new(documentoId,yaExistia,articulosCreados);
+        if (yaExistia)
+        {
+            await transaction.RollbackAsync(cancellationToken);
+            return new(documentoId, true, 0);
+        }
+        if (createdArticles.Count > 0)
+        {
+            var linesByArticle = input.Lineas
+                .Where(line => resolvedArticles.ContainsKey(line.NumeroLinea))
+                .ToLookup(line => resolvedArticles[line.NumeroLinea]);
+            var presentations = createdArticles.ToDictionary(id => id, id => UniformSerialPresentation(linesByArticle[id]));
+            await inventoryArticles.EnsureCreatedAsync(empresaId, connection, transaction, presentations,
+                "ENTRADA_XML", input.NumeroDocumento, cancellationToken);
+        }
+        // Tras confirmar las altas externas, completa la transacción local aunque se cierre la solicitud HTTP.
+        await transaction.CommitAsync(createdArticles.Count > 0 ? CancellationToken.None : cancellationToken);
+        return new(documentoId, false, createdArticles.Count);
+    }
+
+    private static string? UniformSerialPresentation(IEnumerable<SupplierDocumentLineRequest> lines)
+    {
+        string? presentation = null;
+        foreach (var line in lines)
+        {
+            if (line.Seriales is not { Count: > 0 }) return null;
+            foreach (var serial in line.Seriales)
+            {
+                var model = serial.Modelo?.Trim();
+                var color = serial.Color?.Trim();
+                if (model is not { Length: 4 } || !model.All(char.IsAsciiDigit) || string.IsNullOrEmpty(color)
+                    || color.Length > 141 || color.Any(char.IsControl)) return null;
+                var candidate = $"MOD {model} {color}";
+                if (presentation is not null && !string.Equals(presentation, candidate, StringComparison.OrdinalIgnoreCase)) return null;
+                presentation = candidate;
+            }
+        }
+        return presentation;
     }
 
     public async Task<SupplierAccountsPayableResponse> GetSupplierAccountsPayableAsync(

@@ -168,6 +168,7 @@ function hasPermission(code) {
 function hasAnyPermission(codes) { return codes.some(hasPermission); }
 function canUseZeusWorkspace() {
   return hasAnyPermission(['SEGURIDAD.PERMISOS.ADMINISTRAR','COMPRAS.RECEPCION.CONTABILIZAR',
+    'COMPRAS.DOCUMENTO.CREAR','MAESTROS.ARTICULO.ADMINISTRAR',
     'TESORERIA.EGRESO.CONTABILIZAR','VENTAS.FACTURA.CONTABILIZAR','TESORERIA.RECIBO.CONTABILIZAR',
     'INVENTARIO.TRASLADO.DESPACHAR','INVENTARIO.TRASLADO.RECIBIR']);
 }
@@ -2056,6 +2057,18 @@ function openMasterForm(record=null) {
   if(state.masterView==='articles'){
     addMasterField('Tipo de inventario','inventoryFamily','text',[['SIN_CLASIFICAR','Sin clasificar'],['MOTO','Motos'],['ELECTRO','Electrodomésticos'],['REPUESTO','Repuestos'],['OTRO','Otros']]);
     addMasterField('Marca','brandId','text',[['','Sin marca'],...(data.brands||[]).filter(x=>x.activa||x.id===record?.brandId).map(x=>[x.id,x.nombre])],false,false);
+    if(!editingArticle){
+      const presentation=addMasterField('Presentación en el catálogo de inventario','inventoryPresentation','text',null,true,false);
+      presentation.maxLength=150;
+      presentation.placeholder='Opcional. Si queda vacía, se usa la unidad base para el alta.';
+      const type=elements.masterRecordForm.elements.type;
+      const updatePresentation=()=>{
+        presentation.disabled=!['INVENTARIO','ACTIVO_FIJO'].includes(type.value);
+        presentation.parentElement.hidden=presentation.disabled;
+      };
+      type.addEventListener('change',updatePresentation);
+      updatePresentation();
+    }
   }
   if(state.masterView==='suppliers'||state.masterView==='clients'){
     const identification=elements.masterRecordForm.elements.identificationType;
@@ -2146,7 +2159,7 @@ async function saveMasterRecord(event) {
       path='clients';payload={...supplierApiPayload({identificationType:values.identificationType,identification:values.identification,name:values.name,verificationDigit:values.verificationDigit,commercialName:values.commercialName,taxResponsibility:values.taxResponsibility,taxSchemeCode:values.taxSchemeCode,taxSchemeName:values.taxSchemeName,address:values.address,cityCode:values.cityCode,city:values.city,departmentCode:values.departmentCode,department:values.department,postalCode:values.postalCode,countryCode:values.countryCode,country:values.country,contactName:values.contactName,phone:values.phone,email:values.email,website:values.website}),tipoPersona:values.personType,nombre1:values.firstName?.trim()||null,apellido1:values.lastName?.trim()||null,vendedorZeus:values.seller,tipoClienteZeus:values.clientType};
     }
     else if(state.masterView==='units'){path='units';payload={codigo:values.code.trim().toUpperCase(),nombre:values.name.trim(),simbolo:values.symbol.trim()};}
-    else if(state.masterView==='articles'){path='articles';payload={codigo:values.code.trim().toUpperCase(),descripcion:values.description.trim(),tipo:values.type,unidadBaseId:Number(values.unitId),manejaInventario:values.type==='SERVICIO'?false:checkbox('inventory'),manejaLote:checkbox('lot'),manejaSerial:checkbox('serial'),requiereVencimiento:checkbox('expiry'),pesoBaseKg:null,volumenBaseM3:null,porcentajeIvaVenta:values.ivaVenta===''?null:Number(values.ivaVenta),precioListaConIva:values.precioListaConIva===''?null:Number(values.precioListaConIva),tipoInventario:values.inventoryFamily||'SIN_CLASIFICAR',marcaId:values.brandId?Number(values.brandId):null,actualizarMarca:true};}
+    else if(state.masterView==='articles'){path='articles';payload={codigo:values.code.trim().toUpperCase(),descripcion:values.description.trim(),tipo:values.type,unidadBaseId:Number(values.unitId),manejaInventario:values.type==='SERVICIO'?false:checkbox('inventory'),manejaLote:checkbox('lot'),manejaSerial:checkbox('serial'),requiereVencimiento:checkbox('expiry'),pesoBaseKg:null,volumenBaseM3:null,porcentajeIvaVenta:values.ivaVenta===''?null:Number(values.ivaVenta),precioListaConIva:values.precioListaConIva===''?null:Number(values.precioListaConIva),tipoInventario:values.inventoryFamily||'SIN_CLASIFICAR',marcaId:values.brandId?Number(values.brandId):null,actualizarMarca:true,presentacionInventario:values.inventoryPresentation?.trim()||null};}
     else{path='item-mappings';payload={terceroId:Number(values.supplierId),codigoExterno:values.externalCode.trim(),descripcionExterna:values.externalDescription.trim()||null,articuloId:Number(values.articleId),unidadMedidaId:values.unitId?Number(values.unitId):null,factorAUnidadBase:Number(values.factor)||1};}
     if(state.masterView==='suppliers'){
       if(!['J','N'].includes(values.personType))throw new Error('Confirma el tipo de persona del proveedor.');

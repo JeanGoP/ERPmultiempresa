@@ -10,7 +10,9 @@ public sealed record ZeusSettings(bool Habilitado, string ServidorEsperado, stri
     string Serie, string UnidadNegocio, string UsuarioZeus, string TipoFactura,
     ZeusAccount[] Cuentas, ZeusSupplier[] Proveedores,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ZeusSourceRoute[]? FuentesAutomaticas=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? SucursalOperacion=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? SucursalOperacion=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? PlantillaArticuloInventario=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? PresentacionPlantillaArticuloInventario=null);
 public sealed record ZeusSettingsRequest(int Version, ZeusSettings Configuracion,
     string? OrdenCobroCartera=null,decimal? MoraMensualPct=null);
 public sealed record ZeusTax(string Concepto, decimal Tarifa, decimal Base, decimal Valor,long? BodegaId=null);
