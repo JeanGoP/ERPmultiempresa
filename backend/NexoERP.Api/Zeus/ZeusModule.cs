@@ -12,6 +12,7 @@ public static class ZeusModule
     {
         services.AddScoped<ZeusRepository>();services.AddSingleton<ZeusTransport>();
         services.AddSingleton<ZeusConnectionStore>();
+        services.AddScoped<ZeusInventoryCatalog>();
         services.AddScoped<ZeusWarehouseRepository>();
         services.AddScoped<ZeusSupplierSync>();services.AddHostedService<ZeusSupplierWorker>();
         services.AddHostedService<ZeusWorker>();

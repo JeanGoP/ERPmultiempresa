@@ -178,6 +178,9 @@ function canPurchaseMode(mode) {
 function canUseReceiving() { return hasAnyPermission(ACCESS.receiving); }
 function canUseWarehouseHistory() { return hasPermission('SEGURIDAD.PERMISOS.ADMINISTRAR'); }
 function canUseInventoryReports() { return hasAnyPermission([...ACCESS.purchases, ...ACCESS.inventoryOps, ...ACCESS.inventoryAdmin, ...ACCESS.costs, ...ACCESS.masters]); }
+function canUseInventoryArticleCatalog() {
+  return Boolean(state.erpSession?.api) && hasAnyPermission(['MAESTROS.ARTICULO.ADMINISTRAR', 'MAESTROS.INVENTARIO.ADMINISTRAR']);
+}
 function canUseInventoryOperations() { return hasAnyPermission(ACCESS.inventoryOps) || hasPermission('INVENTARIO.AJUSTE.REVERSAR'); }
 function canUseSavedPurchases() { return hasPermission('COMPRAS.DOCUMENTO.CREAR'); }
 function canUseAccountsPayable() { return hasPermission('COMPRAS.DOCUMENTO.CREAR'); }
@@ -195,6 +198,7 @@ function firstAllowedInventoryView() {
   return ['receiving', 'receipt-issues', 'receipt-history', 'stock', 'kardex', 'serials', 'expiry', 'operations'].find(isInventoryViewAllowed) || null;
 }
 function hideWorkspaces() {
+  window.closeInventoryArticleCatalog?.();
   window.accountingReportLookups?.closeAll();
   window.closeCollectionsReportLookups?.();
   window.closeBankReportLookups?.();
@@ -250,6 +254,7 @@ function isCurrentWorkspaceAllowed() {
   if (!document.querySelector('#cashReportModule').hidden) return hasPermission('CONTABILIDAD.INFORMES.CONSULTAR');
   if (!document.querySelector('#bankReportModule').hidden) return hasPermission('CONTABILIDAD.INFORMES.CONSULTAR');
   if (!document.querySelector('#inventoryConsolidatedModule').hidden) return hasPermission('INVENTARIO.CONSOLIDADO.CONSULTAR');
+  if (document.querySelector('#inventoryArticleCatalogModule')?.hidden === false) return canUseInventoryArticleCatalog();
   if (!document.querySelector('#commercialStatisticsModule').hidden) return hasPermission('INFORMES.COMPRAS_VENTAS.CONSULTAR');
   if (!document.querySelector('#salesProfitabilityModule').hidden) return hasPermission('INFORMES.VENTAS.CONSULTAR');
   if (!document.querySelector('#weeklyReportModule').hidden) return hasPermission('INFORMES.SEMANAL.CONSULTAR');
@@ -315,6 +320,7 @@ function applyAccessControls() {
   setVisible('#cashReportNav',hasPermission('CONTABILIDAD.INFORMES.CONSULTAR'));
   setVisible('#bankReportNav',hasPermission('CONTABILIDAD.INFORMES.CONSULTAR'));
   setVisible('#inventoryConsolidatedNav',hasPermission('INVENTARIO.CONSOLIDADO.CONSULTAR'));
+  setVisible('#inventoryArticleCatalogNav',canUseInventoryArticleCatalog());
   setVisible('#commercialStatisticsNav',hasPermission('INFORMES.COMPRAS_VENTAS.CONSULTAR'));
   setVisible('#salesProfitabilityNav',hasPermission('INFORMES.VENTAS.CONSULTAR'));
   setVisible('#weeklyReportNav',hasPermission('INFORMES.SEMANAL.CONSULTAR'));
@@ -356,6 +362,7 @@ function enterErp(session) {
 }
 
 function leaveErp() {
+  window.closeInventoryArticleCatalog?.();
   window.resetEgresos?.();
   window.resetCustomerDocuments?.();
   window.kardexDocuments?.close();

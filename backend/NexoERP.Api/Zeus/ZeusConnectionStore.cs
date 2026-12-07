@@ -37,13 +37,24 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
     }
     private static SqlConnectionStringBuilder Builder(string server,string database,string user,string password,bool trust)=>new()
     {DataSource=server,InitialCatalog=database,UserID=user,Password=password,Encrypt=true,TrustServerCertificate=trust,ConnectTimeout=15,Enlist=false,ApplicationName="NexoERP.Zeus",PersistSecurityInfo=false};
-    public async Task<string?> ResolveAsync(long company,CancellationToken ct)
+    public Task<string?> ResolveAsync(long company,CancellationToken ct)
+        => ResolveDatabaseAsync(company,false,ct);
+
+    public Task<string?> ResolveInventoryAsync(long company,CancellationToken ct)
+        => ResolveDatabaseAsync(company,true,ct);
+
+    private async Task<string?> ResolveDatabaseAsync(long company,bool inventory,CancellationToken ct)
     {
         await using var c=await connections.OpenAsync(company,false,ct);
-        await using var q=ZeusRepository.Command(c,"SELECT Servidor,BaseDatos,UsuarioSql,PasswordProtegido,ConfiarCertificado FROM core.ZeusConexion WHERE EmpresaId=@E",company);
+        var databaseColumn=inventory?"BaseDatosInventario":"BaseDatos";
+        await using var q=ZeusRepository.Command(c,$"SELECT Servidor,{databaseColumn},UsuarioSql,PasswordProtegido,ConfiarCertificado FROM core.ZeusConexion WHERE EmpresaId=@E",company);
         await using var r=await q.ExecuteReaderAsync(ct);
-        if(await r.ReadAsync(ct))return Builder(r.GetString(0),r.GetString(1),r.GetString(2),Unprotect(company,r.GetString(3)),r.GetBoolean(4)).ConnectionString;
-        return Legacy(company)?.ConnectionString;
+        if(await r.ReadAsync(ct))
+        {
+            if(r.IsDBNull(1)||string.IsNullOrWhiteSpace(r.GetString(1)))return null;
+            return Builder(r.GetString(0),r.GetString(1),r.GetString(2),Unprotect(company,r.GetString(3)),r.GetBoolean(4)).ConnectionString;
+        }
+        return inventory?null:Legacy(company)?.ConnectionString;
     }
     public async Task<ZeusConnectionInfo> GetAsync(long company,CancellationToken ct)
     {
@@ -174,11 +185,8 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
         await using var command=connection.CreateCommand();
         command.CommandTimeout=15;
         command.CommandText="""
-            SELECT DB_NAME(),CONVERT(bit,CASE WHEN EXISTS (
-                SELECT 1 FROM sys.tables t INNER JOIN sys.schemas s ON s.schema_id=t.schema_id
-                WHERE t.name COLLATE Latin1_General_100_CI_AS=N'articulo'
-                  AND HAS_PERMS_BY_NAME(QUOTENAME(s.name)+N'.'+QUOTENAME(t.name),'OBJECT','SELECT')=1
-            ) THEN 1 ELSE 0 END);
+            SELECT DB_NAME(),CONVERT(bit,CASE WHEN OBJECT_ID(N'dbo.Articulo','U') IS NOT NULL
+                AND HAS_PERMS_BY_NAME(N'dbo.Articulo','OBJECT','SELECT')=1 THEN 1 ELSE 0 END);
             """;
         await using var reader=await command.ExecuteReaderAsync(ct);
         await reader.ReadAsync(ct);

@@ -76,6 +76,8 @@ internal static class ZeusConnectionTests
         }
         q.CommandText="DELETE cxp.Egreso";await q.ExecuteNonQueryAsync();
         check((await store.GetAsync(3,default)).BaseDatosInventario is null,"Conexión existente conserva inventario opcional");
+        check(await store.ResolveInventoryAsync(3,default) is null&&await store.ResolveInventoryAsync(4,default) is null,
+            "Una base de inventario ausente no cae en la conexión contable ni la heredada");
         q.CommandText="UPDATE core.ZeusConfiguracion SET Configuracion=JSON_MODIFY(Configuracion,'$.Habilitado',CONVERT(bit,1)) WHERE EmpresaId=3; INSERT cxp.Egreso(EmpresaId,ZeusEstado) VALUES(3,'PENDIENTE');";await q.ExecuteNonQueryAsync();
         var inventoryInput=input with{Password=null,Version=2,VersionConfiguracion=2,BaseDatosInventario="  Inventario Primera  "};
         await Save(3,inventoryInput);
@@ -85,6 +87,9 @@ internal static class ZeusConnectionTests
         q.CommandText="SELECT JSON_VALUE(Configuracion,'$.Habilitado') FROM core.ZeusConfiguracion WHERE EmpresaId=3";
         check((string?)await q.ExecuteScalarAsync()=="true","Inventario no desactiva los envíos contables");
         check(new SqlConnectionStringBuilder((await store.ResolveAsync(3,default))!).InitialCatalog==input.BaseDatos,"Las operaciones contables siguen apuntando a la base contable");
+        var inventoryConnection=new SqlConnectionStringBuilder((await store.ResolveInventoryAsync(3,default))!);
+        check(inventoryConnection.InitialCatalog=="Inventario Primera"&&inventoryConnection.DataSource==input.Servidor&&inventoryConnection.Password==password,
+            "El catálogo apunta únicamente a la base de inventario con las credenciales de la empresa");
         try{await Save(3,inventoryInput);throw new Exception("Aceptó versión de inventario obsoleta");}catch(ArgumentException){check(true,"Edición de inventario respeta versión de conexión");}
         try{await store.TestAsync(3,inventoryInput with{Servidor="otro"},default,inventory:true);throw new Exception("Reutilizó secreto para otro servidor");}
         catch(ArgumentException e){check(e.Message.Contains("nuevo destino"),"Prueba de inventario exige contraseña para otro servidor");}
@@ -102,14 +107,42 @@ internal static class ZeusConnectionTests
         check(await store.ResolveAsync(999,default) is null,"Sin conexión no reutiliza credenciales de otra empresa");
         var missingCatalog=await ZeusConnectionStore.ProbeInventoryAsync(c,default);
         check(missingCatalog.BaseDatos==c.Database&&!missingCatalog.CatalogoDisponible,"Distingue conexión SQL de acceso al catálogo de artículos");
-        q.CommandText="CREATE SCHEMA catalogo AUTHORIZATION dbo;";await q.ExecuteNonQueryAsync();
-        q.CommandText="CREATE TABLE catalogo.ARTICULO(Id int); CREATE USER consulta_inventario WITHOUT LOGIN; GRANT VIEW DEFINITION ON OBJECT::catalogo.ARTICULO TO consulta_inventario; EXECUTE AS USER='consulta_inventario';";
+        await CheckCatalogAsync(c,check);
+        q.CommandText="CREATE USER consulta_inventario WITHOUT LOGIN; GRANT VIEW DEFINITION ON OBJECT::dbo.Articulo TO consulta_inventario; EXECUTE AS USER='consulta_inventario';";
         await q.ExecuteNonQueryAsync();
         try { check(!(await ZeusConnectionStore.ProbeInventoryAsync(c,default)).CatalogoDisponible,"Detecta tabla visible sin permiso de lectura"); }
         finally { q.CommandText="REVERT;";await q.ExecuteNonQueryAsync(); }
-        q.CommandText="GRANT SELECT ON OBJECT::catalogo.ARTICULO TO consulta_inventario; EXECUTE AS USER='consulta_inventario';";
+        q.CommandText="GRANT SELECT ON OBJECT::dbo.Articulo TO consulta_inventario; EXECUTE AS USER='consulta_inventario';";
         await q.ExecuteNonQueryAsync();
-        try { check((await ZeusConnectionStore.ProbeInventoryAsync(c,default)).CatalogoDisponible,"Reconoce ARTICULO con otro esquema y permiso de lectura"); }
+        try { check((await ZeusConnectionStore.ProbeInventoryAsync(c,default)).CatalogoDisponible,"Reconoce el permiso de lectura sobre la tabla que consulta el catálogo"); }
         finally { q.CommandText="REVERT;";await q.ExecuteNonQueryAsync(); }
+    }
+
+    private static async Task CheckCatalogAsync(SqlConnection connection,Action<bool,string> check)
+    {
+        await using var command=connection.CreateCommand();
+        command.CommandText="""
+            CREATE TABLE dbo.Articulo(IdArticulo numeric(18,0) IDENTITY PRIMARY KEY,Codigo varchar(50) NOT NULL,
+                Nombre varchar(100),Descripcion varchar(1000),CodigoBarra varchar(50),Presentacion varchar(150),DesHabilitado bit);
+            INSERT dbo.Articulo VALUES ('0001','Árbol de prueba',NULL,'000123','UNIDAD',0),
+                ('0001',NULL,'Kit alterno',NULL,'KIT',1),('0002',NULL,'100% literal','0099',NULL,NULL);
+            WITH Filas AS (SELECT 3 AS N UNION ALL SELECT N+1 FROM Filas WHERE N<60)
+            INSERT dbo.Articulo(Codigo,Nombre,DesHabilitado)
+                SELECT RIGHT('0000'+CONVERT(varchar(4),N),4),'Artículo '+CONVERT(varchar(4),N),0 FROM Filas;
+            """;
+        await command.ExecuteNonQueryAsync();
+        var first=await ZeusInventoryCatalog.ReadPageAsync(connection,"",1,default);
+        var second=await ZeusInventoryCatalog.ReadPageAsync(connection,"",2,default);
+        check(first.Items.Count==50&&first.HayMas&&second.Items.Count==11&&!second.HayMas&&first.Items[^1].Codigo!=second.Items[0].Codigo,
+            "Consulta directa recorre todo el catálogo y avanza sin repetir filas");
+        check(first.Items.Take(2).Select(a=>a.Codigo).All(code=>code=="0001")&&first.Items[1].Presentacion=="KIT"&&first.Items[1].Activo==false,
+            "Conserva códigos con ceros, presentaciones distintas y artículos inactivos");
+        var match=await ZeusInventoryCatalog.ReadPageAsync(connection,"arbol",1,default);
+        check(match.Items.Single().Descripcion=="Árbol de prueba"&&match.Items.Single().CodigoBarras=="000123",
+            "Busca por nombre sin exigir la tilde y conserva el código de barras");
+        check((await ZeusInventoryCatalog.ReadPageAsync(connection,"000123",1,default)).Items.Single().Codigo=="0001",
+            "Busca por código de barras");
+        check((await ZeusInventoryCatalog.ReadPageAsync(connection,"%",1,default)).Items.Single().Codigo=="0002",
+            "Busca caracteres especiales como texto literal");
     }
 }

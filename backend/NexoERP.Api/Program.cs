@@ -411,6 +411,12 @@ app.MapPost("/api/v1/companies/{empresaId:long}/master-data/item-mappings", asyn
 app.MapGet("/api/v1/companies/{empresaId:long}/inventory/balances", async (long empresaId,long? bodegaId,long? articuloId,InventoryRepository inventory,CancellationToken cancellationToken) =>
     Results.Ok(await inventory.GetBalancesAsync(empresaId,bodegaId,articuloId,cancellationToken)));
 app.MapGet("/api/v1/companies/{empresaId:long}/inventory/stock", async (long empresaId,long? bodegaId,string? q,InventoryRepository inventory,CancellationToken ct) => Results.Ok(await inventory.GetDetailedBalancesAsync(empresaId,bodegaId,q,ct)));
+app.MapGet("/api/v1/companies/{empresaId:long}/inventory/article-catalog", async (long empresaId,string? q,int? pagina,ZeusInventoryCatalog catalog,CancellationToken ct) =>
+{
+    try { return Results.Ok(await catalog.ListAsync(empresaId,q,pagina??1,ct)); }
+    catch(ArgumentException error) { return Results.BadRequest(new{error=error.Message}); }
+    catch(SqlException) { return Results.Json(new{error="No se pudo leer el catálogo de la base de inventario. Revisa la conexión y los permisos de lectura de Articulo."},statusCode:502); }
+}).RequireErpPermission("MAESTROS.ARTICULO.ADMINISTRAR","MAESTROS.INVENTARIO.ADMINISTRAR");
 app.MapGet("/api/v1/companies/{empresaId:long}/inventory/kardex", async (long empresaId,DateOnly? desde,DateOnly? hasta,long? bodegaId,long? articuloId,long? unidadSerializadaId,string? q,InventoryRepository inventory,CancellationToken ct) =>
 {
     if (unidadSerializadaId is <=0) return Results.BadRequest(new { error="Selecciona una unidad serializada válida." });

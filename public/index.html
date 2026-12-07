@@ -17,6 +17,7 @@
   <link rel="stylesheet" href="cash-report.css">
   <link rel="stylesheet" href="bank-report.css">
   <link rel="stylesheet" href="inventory-consolidated.css">
+  <link rel="stylesheet" href="inventory-article-catalog.css">
   <link rel="stylesheet" href="commercial-statistics.css">
   <link rel="stylesheet" href="portfolio-collection-report.css">
   <link rel="stylesheet" href="weekly-report.css">
@@ -118,6 +119,7 @@
             <button class="nav-subitem" type="button" data-advanced-view="closing">Períodos de inventario</button>
             <button class="nav-subitem" type="button" data-inventory-view="receipt-issues">Novedades de recepción</button>
             <button class="nav-subitem" type="button" data-inventory-view="receipt-history">Historial de recepciones</button>
+            <button id="inventoryArticleCatalogNav" class="nav-subitem" type="button" hidden>Artículos de inventario</button>
             <button id="inventoryNav" class="nav-subitem" type="button" data-inventory-view="stock">Existencias</button>
             <button class="nav-subitem" type="button" data-inventory-view="operations">Movimientos entre bodegas</button>
             <button class="nav-subitem" type="button" data-inventory-view="kardex">Kardex</button>
@@ -415,6 +417,36 @@
           <section id="collectionsReportDetail" class="cash-report-panel"><div class="cash-report-detail-heading"><div><h2>Detalle de aplicaciones</h2><p id="collectionsReportCount">Por cliente, factura y vencimiento.</p></div><div class="cash-report-actions"><button id="collectionsReportPrint" class="button secondary" type="button" disabled>Imprimir</button><button id="collectionsReportExcel" class="button secondary" type="button" disabled>Descargar Excel</button></div></div><div class="cash-report-table"><table><thead><tr><th>Fecha</th><th>Comprobante</th><th>Cliente</th><th>Factura / vencimiento</th><th>Cuenta / centro</th><th class="number">Abono</th><th class="number">Débito</th><th class="number">Neto aplicado</th></tr></thead><tbody id="collectionsReportRows"><tr><td colspan="8" class="cash-report-empty">Las aplicaciones aparecerán al consultar.</td></tr></tbody></table></div><div class="cash-report-pager"><span id="collectionsReportPage">Sin consulta</span><div><button id="collectionsReportPrevious" type="button" class="button secondary" disabled>Anterior</button><button id="collectionsReportNext" type="button" class="button secondary" disabled>Siguiente</button></div></div></section>
         </section>
 
+        <section id="inventoryArticleCatalogModule" class="cash-report inventory-article-catalog" aria-labelledby="inventoryArticleCatalogTitle" hidden>
+          <header class="cash-report-heading">
+            <div>
+              <h1 id="inventoryArticleCatalogTitle">Artículos de inventario</h1>
+              <p>Consulta el catálogo de la base de inventario configurada para esta empresa.</p>
+            </div>
+            <span class="cash-report-source">Solo lectura</span>
+          </header>
+          <form id="inventoryArticleCatalogForm" class="cash-report-filters" role="search">
+            <label for="inventoryArticleCatalogSearch">Buscar artículo<input id="inventoryArticleCatalogSearch" type="search" name="q" maxlength="100" placeholder="Código, descripción o código de barras" autocomplete="off"></label>
+            <button class="button primary" type="submit">Consultar</button>
+          </form>
+          <p id="inventoryArticleCatalogStatus" class="cash-report-status" role="status"></p>
+          <div id="inventoryArticleCatalogPanel" class="cash-report-panel">
+            <div class="cash-report-table" role="region" aria-label="Tabla de artículos de inventario" tabindex="0">
+              <table>
+                <thead><tr><th scope="col">Código</th><th scope="col">Descripción</th><th scope="col">Código de barras</th><th scope="col">Presentación</th><th scope="col">Estado</th></tr></thead>
+                <tbody id="inventoryArticleCatalogRows"></tbody>
+              </table>
+            </div>
+            <div class="cash-report-pager">
+              <span id="inventoryArticleCatalogPage"></span>
+              <div>
+                <button id="inventoryArticleCatalogPrevious" class="button secondary" type="button" disabled>Anterior</button>
+                <button id="inventoryArticleCatalogNext" class="button secondary" type="button" disabled>Siguiente</button>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <section id="inventoryModule" class="inventory-module" hidden>
           <section class="module-heading inventory-heading">
             <div><p class="eyebrow">INVENTARIO · TRAZABILIDAD</p><h1>Inventario y<br>movimientos</h1><p class="lede">Controla existencias, lotes, seriales, traslados y devoluciones con historial completo por empresa.</p></div>
@@ -708,6 +740,7 @@
   <script src="cash-report.js"></script>
   <script src="bank-report.js"></script>
   <script src="inventory-consolidated.js"></script>
+  <script src="inventory-article-catalog.js"></script>
   <script src="commercial-statistics.js"></script>
   <script src="sales-profitability-report.js"></script>
   <script src="weekly-report.js"></script>
