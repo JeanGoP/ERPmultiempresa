@@ -369,8 +369,16 @@
     if(!state.erpSession?.api||!hasPermission('VENTAS.FACTURA.CONTABILIZAR'))return;
     if(dialog.open)return;mode='invoice';company=state.erpSession.company.id;search='';receiptFilter='';shell();dialog.showModal();await viewInvoice(id,null);
   };
-  async function invoiceOptions() {
-    const [result,catalog]=await Promise.all([apiRequest(endpoint()+'/options',{cache:'no-store'}),loadWarehouseCatalog(company)]);
+  async function invoiceOptions(lightweight=false) {
+    const path=endpoint()+'/options',companyId=company;
+    let result,catalog;
+    if(lightweight){
+      result=await apiRequest(path+'?incluirInventario=false',{cache:'no-store'});
+      if(result.busquedaArticulos===true)return {...result,warehouseMessage:result.bodegas?.length?'':'Vincula una bodega activa a una sucursal desde Maestros → Bodegas.'};
+      catalog=await loadWarehouseCatalog(companyId);
+    }else{
+      [result,catalog]=await Promise.all([apiRequest(path,{cache:'no-store'}),loadWarehouseCatalog(companyId)]);
+    }
     const warehouses=new Map(availableWarehouseRows(catalog).map(row=>[row.bodegaId,row]));
     return {
       ...result,
@@ -388,24 +396,38 @@
   }
   async function create(){
     const t=++token;view='create';operation=crypto.randomUUID();client=null;lines=[];conceptLines=[];applications=[];zeusApplications=[];advances=[];foreignAdvances=[];extraInstallments=[];receiptVisibleRows=8;zeusSearch='';dimensions=null;dimensionsError='';dirty=false;shell();$('[data-search-form]').hidden=true;$('[data-create-nav]').hidden=false;notice('Cargando catálogos…');
+    const invoice=mode==='invoice';
+    const dimensionsRequest=invoice?apiRequest(endpoint()+'/accounting-dimensions').catch(error=>({error:error.message})):null;
     try{
-      const [opts,chart,withholdingChart,dims,types]=await Promise.all([mode==='invoice'?invoiceOptions():apiRequest(endpoint()+'/options',{cache:'no-store'}),mode==='invoice'?Promise.resolve([]):apiRequest(endpoint()+'/accounts'),mode==='receipt'?apiRequest(endpoint()+'/withholding-accounts'):Promise.resolve([]),mode==='invoice'?apiRequest(endpoint()+'/accounting-dimensions').catch(error=>({error:error.message})):Promise.resolve(null),loadPortfolioTypes()]);
-      if(!current(t))return;options=opts;accounts=chart;withholdingAccounts=withholdingChart;dimensions=dims?.error?null:dims;dimensionsError=dims?.error||'';portfolioTypes=types;articleIndex=mode==='invoice'?catalogSearch.indexArticles(opts.articulos,opts.seriales):[];
-      if(mode==='invoice')invoiceForm();else receiptForm();
-      const problem=opts.warehouseMessage||(dimensionsError?`No se pudieron consultar los centros de costo: ${dimensionsError}`:'');
-      notice(problem,Boolean(problem));
+      const [opts,chart,withholdingChart,types]=await Promise.all([invoice?invoiceOptions(true):apiRequest(endpoint()+'/options',{cache:'no-store'}),invoice?[]:apiRequest(endpoint()+'/accounts'),invoice?[]:apiRequest(endpoint()+'/withholding-accounts'),loadPortfolioTypes()]);
+      if(!current(t))return;
+      options=opts;accounts=chart;withholdingAccounts=withholdingChart;portfolioTypes=types;
+      articleIndex=invoice&&!opts.busquedaArticulos?catalogSearch.indexArticles(opts.articulos,opts.seriales):[];
+      if(invoice){
+        invoiceForm();
+        void dimensionsRequest.then(result=>{if(current(t)&&view==='create')setInvoiceDimensions(result);});
+      }else receiptForm();
+      notice(opts.warehouseMessage||'',Boolean(opts.warehouseMessage));
     }catch(error){if(current(t))notice(error.message,true);}
+  }
+  function setInvoiceDimensions(result){
+    const status=$('[data-dimensions-warning]');
+    dimensionsError=result?result.error||'':'El servidor no devolvió los centros de costo.';
+    dimensions=dimensionsError?null:result;
+    if(dimensionsError){
+      status.classList.add('error');
+      status.innerHTML=`No se pudieron consultar los centros de costo. Puedes preparar la factura y reintentar antes de emitir. ${esc(dimensionsError)} <button type="button" class="button secondary" data-retry-dimensions>Reintentar centros de costo</button>`;
+      status.querySelector('[data-retry-dimensions]').onclick=()=>void retryDimensions();
+    }else{
+      status.remove();
+      $('[data-document] button[type="submit"]').disabled=false;
+    }
   }
   async function retryDimensions(){
     const t=token,button=$('[data-retry-dimensions]');if(!button||busy)return;
-    button.disabled=true;notice('Consultando centros de costo…');
-    try{
-      const result=await apiRequest(endpoint()+'/accounting-dimensions');if(!current(t)||view!=='create')return;
-      dimensions=result;dimensionsError='';
-      $('[data-dimensions-warning]').remove();$('[data-document] button[type="submit"]').disabled=false;
-      renderConcepts();updateGeneralCenterHint();notice('Centros de costo cargados.');
-    }catch(error){if(current(t))notice(`No se pudieron consultar los centros de costo: ${error.message}`,true);}
-    finally{if(button.isConnected)button.disabled=false;}
+    button.disabled=true;
+    const result=await apiRequest(endpoint()+'/accounting-dimensions').catch(error=>({error:error.message}));
+    if(current(t)&&view==='create')setInvoiceDimensions(result);
   }
   function clientField(){return `<div class="egreso-wide customer-client-field"><label for="customerDocumentClient">Cliente</label><div class="customer-client-combobox"><input id="customerDocumentClient" data-client type="search" placeholder="Escribe nombre o identificación…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="customerClientResults" required><div id="customerClientResults" data-client-results role="listbox" hidden></div></div><input name="clienteId" type="hidden"></div>${mode==='receipt'?'<div class="customer-zeus-client-lookup"><button type="button" class="button secondary" data-find-zeus-clients>Buscar cliente en el histórico contable</button><div data-zeus-client-results></div></div>':''}<small class="egreso-help" data-client-hint></small>`;}
   function setClientOptions(){
@@ -493,8 +515,9 @@
   }
   async function refreshClient(){
     if(!client)return;const t=token,selected=client.id;
-    try{const [result,historic]=await Promise.all([apiRequest(endpoint()+`/options?clienteId=${selected}`),mode==='receipt'?apiRequest(endpoint()+`/zeus-obligations?clienteId=${selected}`).catch(error=>({items:[],error:error.message})):Promise.resolve({items:[]})]);if(!current(t)||client?.id!==selected)return;
-      if(mode==='invoice'){foreignAdvances=[];options.anticipos=result.anticipos;$('[data-advance-owner-query]').value='';$('[data-advance-owner-results]').hidden=true;}else{options.facturas=result.facturas;options.anticipos=result.anticipos;options.ordenCobroCartera=result.ordenCobroCartera;options.moraMensualPct=result.moraMensualPct;}
+    const invoice=mode==='invoice';
+    try{const [result,historic]=await Promise.all([apiRequest(endpoint()+`/${invoice?'advances':'options'}?clienteId=${selected}`),invoice?{items:[]}:apiRequest(endpoint()+`/zeus-obligations?clienteId=${selected}`).catch(error=>({items:[],error:error.message}))]);if(!current(t)||client?.id!==selected)return;
+      if(invoice){foreignAdvances=[];options.anticipos=result.items;$('[data-advance-owner-query]').value='';$('[data-advance-owner-results]').hidden=true;}else{options.facturas=result.facturas;options.anticipos=result.anticipos;options.ordenCobroCartera=result.ordenCobroCartera;options.moraMensualPct=result.moraMensualPct;}
       options.historicas=historic.items;applications=[];zeusApplications=[];advances=[];receiptVisibleRows=8;zeusSearch='';renderAllocations();$('[data-client-hint]').textContent=historic.error?'No se pudo consultar la cartera histórica: '+historic.error:'';
     }catch(error){if(current(t))notice('No se pudieron consultar saldos del cliente: '+error.message,true);}
   }
@@ -747,7 +770,7 @@
     await send(body,'Recibo');
   }
   function invoiceForm(){
-    $('[data-content]').innerHTML=`${dimensionsError?'<div class="workflow-notice error" data-dimensions-warning role="alert">No se pudieron consultar los centros de costo. Puedes preparar la factura, pero no emitirla hasta cargar esos datos. <button type="button" class="button secondary" data-retry-dimensions>Reintentar centros de costo</button></div>':''}<form data-document><fieldset><h3>Nueva factura de venta</h3><p class="egreso-help">Precio unitario con IVA incluido. Esta referencia ERP no reemplaza la facturación electrónica.</p><div class="egreso-grid">
+    $('[data-content]').innerHTML=`<div class="workflow-notice" data-dimensions-warning role="status">Consultando centros de costo…</div><form data-document><fieldset><h3>Nueva factura de venta</h3><p class="egreso-help">Precio unitario con IVA incluido. Esta referencia ERP no reemplaza la facturación electrónica.</p><div class="egreso-grid">
       <label>Sucursal<select name="sucursalId" required><option value="">Selecciona…</option>${options.sucursales.map(x=>`<option value="${x.id}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label>
       <label>Referencia ERP<input name="numero" maxlength="15" value="FV-${Date.now().toString(36).toUpperCase()}" required></label>
       <label>Fecha contable<input name="fechaContable" type="date" value="${today()}" required></label>
@@ -762,14 +785,17 @@
       <div data-allocations></div><div class="customer-invoice-settings"><p class="egreso-help" data-general-center-hint>El centro de costo se toma de la bodega de la venta.</p>
       <section class="customer-installment-settings"><div class="customer-extra-heading"><strong>Cuotas extraordinarias</strong><button type="button" class="button secondary" data-add-extra>+ Agregar cuota extra</button></div><div data-extra-rows></div><h3 class="customer-regular-heading">Plan de cuotas</h3><div class="customer-installment-fields"><label>Primer vencimiento<input name="vencimiento" type="date" value="${today()}" required></label><label>Número de cuotas ordinarias<input name="cuotas" type="number" min="1" max="120" step="1" value="1" required></label><label>Vencimiento de las siguientes cuotas<select name="frecuenciaCuotas" required><option value="DIA_FIJO_MES">Mismo día de cada mes</option><option value="CADA_30_DIAS">Cada 30 días</option></select></label></div><small>Mensual: conserva el día del primer vencimiento. También puedes elegir cada 30 días.</small></section></div>
       <div data-installments></div>
-      <div class="egreso-toolbar"><strong data-summary></strong><button class="button primary" type="submit" ${dimensionsError?'disabled':''}>Emitir factura o solicitar autorización</button></div></fieldset></form>`;
-    $('[data-retry-dimensions]')?.addEventListener('click',()=>void retryDimensions());
+       <div class="egreso-toolbar"><strong data-summary></strong><button class="button primary" type="submit" disabled>Emitir factura o solicitar autorización</button></div></fieldset></form>`;
     wireClient();wireAdvanceSource();const f=$('[data-document]');f.oninput=()=>{dirty=true;summary();};
     f.addEventListener('input',event=>{if(event.target.matches('[data-money]'))window.customerMoneyInput.apply(event.target);});
     f.addEventListener('keydown',event=>{if(event.target.matches('[data-money]'))window.customerMoneyInput.erase(event.target,event);});
     f.addEventListener('focusout',event=>{if(event.target.matches('[data-money]'))event.target.value=amount(parseAmount(event.target.value));});
     f.elements.frecuenciaCuotas.onchange=()=>{dirty=true;summary();};f.elements.vencimiento.onchange=()=>{dirty=true;summary();};
-    f.elements.sucursalId.onchange=()=>{lines=[];f.elements.bodegaCarteraId.value='';addLine();};
+    f.elements.sucursalId.onchange=()=>{
+      lines=[];
+      if(options.busquedaArticulos){options.articulos=[];options.seriales=[];}
+      f.elements.bodegaCarteraId.value='';addLine();
+    };
     f.elements.bodegaCarteraId.onchange=()=>{updateGeneralCenterHint();dirty=true;};
     $('[data-add-line]').onclick=()=>addLine();$('[data-add-concept]').onclick=addConcept;
     $('[data-add-extra]').onclick=()=>{extraInstallments.push({vencimiento:'',valor:0});renderExtraInstallments();dirty=true;};
@@ -789,37 +815,54 @@
     const branch=$('[data-document]')?.elements.sucursalId.value;
     return (options.articulos||[]).filter(a=>String(a.sucursalId)===branch);
   }
+  const articlePairKey=(article,warehouse)=>`${article}|${warehouse}`;
+  function selectedInvoiceArticlePairs(){
+    const pairs=new Map();
+    for(const {articuloId,bodegaId} of lines){
+      if(articuloId&&bodegaId)pairs.set(articlePairKey(articuloId,bodegaId),{articuloId,bodegaId});
+    }
+    return [...pairs.values()];
+  }
   function refreshInvoiceCatalog(force=false){
     const t=token;
     if(!current(t)||invoiceFormToken!==t)return Promise.resolve(false);
-    if(!force&&invoiceCatalogRequest?.token===t&&invoiceCatalogRequest.pending)return invoiceCatalogRequest.promise;
-    const request={token:t,pending:true};
+    const remote=options.busquedaArticulos===true;
+    const currentBranch=()=>$('[data-document]').elements.sucursalId.value;
+    const branch=currentBranch(),pairs=remote?selectedInvoiceArticlePairs():[];
+    const signature=remote?`${branch}/${JSON.stringify(pairs)}`:'';
+    if(!force&&invoiceCatalogRequest?.token===t&&invoiceCatalogRequest.signature===signature&&invoiceCatalogRequest.pending)return invoiceCatalogRequest.promise;
+    if(remote&&!pairs.length&&!force)return Promise.resolve(true);
+    const request={token:t,signature,pending:true};
     invoiceCatalogRequest=request;
-    request.promise=invoiceOptions().then(fresh=>{
+    const refreshed=remote?Promise.all([
+      pairs.length?apiRequest(endpoint()+`/article-details?sucursalId=${branch}`,{method:'POST',body:JSON.stringify(pairs)}):{articulos:[],seriales:[]},
+      force?invoiceOptions(true):null
+    ]).then(([details,setup])=>({...setup,...details})):invoiceOptions();
+    request.promise=refreshed.then(fresh=>{
       if(!current(t))return false;
-      if(invoiceCatalogRequest!==request)return invoiceCatalogRequest.promise;
+      if(invoiceCatalogRequest!==request)return invoiceCatalogRequest.signature===signature?invoiceCatalogRequest.promise:false;
+      if(remote&&`${currentBranch()}/${JSON.stringify(selectedInvoiceArticlePairs())}`!==signature)return false;
       options.articulos=fresh.articulos;
       options.seriales=fresh.seriales;
-      options.bodegas=fresh.bodegas;
-      options.warehouseMessage=fresh.warehouseMessage;
-      options.maxDescuentoVentaPct=fresh.maxDescuentoVentaPct;
-      articleIndex=catalogSearch.indexArticles(fresh.articulos,fresh.seriales);
-      const customersChanged=options.clientes.length!==fresh.clientes.length||options.clientes.some((customer,index)=>{
+      if(fresh.bodegas){options.bodegas=fresh.bodegas;options.warehouseMessage=fresh.warehouseMessage;}
+      if(fresh.maxDescuentoVentaPct!=null)options.maxDescuentoVentaPct=fresh.maxDescuentoVentaPct;
+      if(!remote)articleIndex=catalogSearch.indexArticles(fresh.articulos,fresh.seriales);
+      const customersChanged=fresh.clientes&&(options.clientes.length!==fresh.clientes.length||options.clientes.some((customer,index)=>{
         const latest=fresh.clientes[index];
         return customer.id!==latest.id||customer.nombre!==latest.nombre||customer.identificacion!==latest.identificacion||customer.zeusEstado!==latest.zeusEstado;
-      });
+      }));
       if(customersChanged){
         options.clientes=fresh.clientes;
         setClientOptions();
         refreshClientSuggestions?.();
       }
       updateInvoiceCatalogRows();
-      if(catalogDialog.open)refreshArticlePicker?.();
+      if(catalogDialog.open&&(!remote||force))refreshArticlePicker?.();
       if(serialDialog.open)refreshSerialPicker?.();
       return true;
     }).catch(error=>{
       if(!current(t))return false;
-      if(invoiceCatalogRequest!==request)return invoiceCatalogRequest.promise;
+      if(invoiceCatalogRequest!==request)return invoiceCatalogRequest.signature===signature?invoiceCatalogRequest.promise:false;
       throw error;
     }).finally(()=>{request.pending=false;});
     return request.promise;
@@ -903,28 +946,41 @@
   }
   function openCatalogPicker(kind,index){
     const articleMode=kind==='article';
+    const remote=articleMode&&options.busquedaArticulos===true,t=token;
     const branch=$('[data-document]')?.elements.sucursalId.value;
     if(articleMode&&!branch){notice('Selecciona primero la sucursal de la factura.',true);return;}
     const title=articleMode?'Buscar artículo':'Buscar concepto';
-    catalogDialog.innerHTML=`<div class="customer-catalog-heading"><div><span class="dialog-kicker">FACTURA DE VENTA</span><h2 id="customerCatalogTitle">${title}</h2><p>${articleMode?'Busca la moto por chasis, VIN, motor, nombre o código.':'Busca el concepto por nombre o código.'}</p></div><button type="button" class="dialog-close" data-close-catalog aria-label="Cerrar">×</button></div><label class="customer-catalog-search">${articleMode?'Artículo, chasis, motor o VIN':'Concepto de venta'}<input type="search" data-catalog-query autocomplete="off" placeholder="Escribe para buscar…" aria-controls="customerCatalogResults"></label><p class="customer-catalog-count" data-catalog-count role="status"></p><div id="customerCatalogResults" class="customer-catalog-results"></div>`;
+    const help=remote?'Busca por nombre, código, presentación, código de barras, chasis, VIN o motor.':articleMode?'Busca por nombre, código, chasis, VIN o motor.':'Busca el concepto por nombre o código.';
+    catalogDialog.innerHTML=`<div class="customer-catalog-heading"><div><span class="dialog-kicker">FACTURA DE VENTA</span><h2 id="customerCatalogTitle">${title}</h2><p>${help}</p></div><button type="button" class="dialog-close" data-close-catalog aria-label="Cerrar">×</button></div><label class="customer-catalog-search">${articleMode?'Artículo, chasis, motor o VIN':'Concepto de venta'}<input type="search" data-catalog-query autocomplete="off" placeholder="Escribe para buscar…" aria-controls="customerCatalogResults"></label><p class="customer-catalog-count" data-catalog-count role="status"></p><div id="customerCatalogResults" class="customer-catalog-results"></div>`;
     const input=catalogDialog.querySelector('[data-catalog-query]');
     const results=catalogDialog.querySelector('.customer-catalog-results');
     const count=catalogDialog.querySelector('[data-catalog-count]');
-    let refreshing=articleMode,catalogError='';
+    let refreshing=articleMode&&!remote,catalogError='',remoteResults=null,lookupTimer,lookupController;
+    const pickerIsOpen=()=>current(t)&&catalogDialog.open&&input.isConnected;
+    const statusLabels={
+      BODEGA_SIN_SUCURSAL:'Bodega sin sucursal asignada',
+      OTRA_SUCURSAL:'Disponible en otra sucursal',
+      SIN_BODEGA:'Sin bodega habilitada para la venta',
+      SIN_EXISTENCIAS:'Sin existencias disponibles'
+    };
     function renderResults(){
-      if(refreshing){count.textContent='Actualizando existencias…';results.innerHTML='<p class="customer-catalog-empty">Consultando el inventario actual.</p>';return;}
-      if(catalogError){count.textContent='No se pudieron actualizar las existencias.';results.innerHTML=`<p class="customer-catalog-empty">${esc(catalogError)}</p><button type="button" class="button secondary" data-retry-catalog>Reintentar</button>`;results.querySelector('[data-retry-catalog]').onclick=()=>void loadArticles();return;}
+      if(refreshing){count.textContent=remote?'Buscando artículos…':'Actualizando existencias…';results.innerHTML='';return;}
+      if(catalogError){count.textContent='No se pudo consultar el catálogo.';results.innerHTML=`<p class="customer-catalog-empty">${esc(catalogError)}</p><button type="button" class="button secondary" data-retry-catalog>Reintentar</button>`;results.querySelector('[data-retry-catalog]').onclick=remote?searchRemote:()=>void loadArticles();return;}
       const query=input.value.trim();
       if(!query){count.textContent='';results.innerHTML='<p class="customer-catalog-empty">Escribe para encontrar el artículo o concepto. No necesitas recorrer un listado.</p>';return;}
-      const found=articleMode?catalogSearch.findArticles(articleIndex,branch,query):catalogSearch.findConcepts(options.conceptos,query);
-      count.textContent=`${found.total} resultado(s)${found.total>found.items.length?` · Mostrando los primeros ${found.items.length}`:''}`;
+      const found=remote?remoteResults:articleMode?catalogSearch.findArticles(articleIndex,branch,query):catalogSearch.findConcepts(options.conceptos,query);
+      if(!found)return;
+      count.textContent=remote?`${found.items.length} resultado(s)${found.hasMore?' · Refina la búsqueda para ver más coincidencias.':''}`:`${found.total} resultado(s)${found.total>found.items.length?` · Mostrando los primeros ${found.items.length}`:''}`;
       results.innerHTML=found.items.map((entry,position)=>{
         if(!articleMode)return `<button type="button" class="customer-catalog-result" data-result="${position}"><span><strong>${esc(entry.codigo+' · '+entry.nombre)}</strong><small>Cuenta contable ${esc(entry.cuentaIngresoZeus)}</small></span><span aria-hidden="true">→</span></button>`;
         const article=entry.article;
-        const outOfStock=article.inventario&&Number(article.existencia)<=0;
+        const status=statusLabels[article.disponibilidad]||(remote&&!article.bodegaId?statusLabels.SIN_BODEGA:article.inventario&&Number(article.existencia)<=0?'Agotado':'');
         const reserved=entry.exactSerialId&&lines.some((other,lineIndex)=>lineIndex!==index&&other.unidadesSerializadas.includes(entry.exactSerialId));
-        const identifiers=entry.matches.slice(0,2).map(serial=>`${serial.type} ${serial.value}`).join(' · ');
-        return `<button type="button" class="customer-catalog-result" data-result="${position}" ${outOfStock||reserved?'disabled':''}><span><strong>${esc(article.codigo+' · '+article.descripcion)}</strong><small>${esc(article.bodegaCodigo+' · '+article.bodega)} · ${article.inventario?`Disponible ${esc(article.existencia)}`:'Sin control de existencias'}</small>${identifiers?`<small class="customer-catalog-serial">${esc(identifiers)}</small>`:''}</span><span aria-hidden="true">${reserved?'Ya agregado':outOfStock?'Agotado':'→'}</span></button>`;
+        const identifiers=(entry.matches||[]).slice(0,2).map(serial=>`${serial.type} ${serial.value}`).join(' · ');
+        const label=[article.codigo,article.descripcion,article.presentacion].filter(Boolean).join(' · ');
+        const stock=status||(article.inventario?`Disponible ${article.existencia}`:'Sin control de existencias');
+        const detail=[article.bodegaCodigo,article.bodega,stock].filter(Boolean).join(' · ');
+        return `<button type="button" class="customer-catalog-result" data-result="${position}" ${status||reserved?'disabled':''}><span><strong>${esc(label)}</strong><small>${esc(detail)}</small>${identifiers?`<small class="customer-catalog-serial">${esc(identifiers)}</small>`:''}</span><span aria-hidden="true">${reserved?'Ya agregado':status?'':'→'}</span></button>`;
       }).join('')||'<p class="customer-catalog-empty">No se encontraron coincidencias. Prueba con otra parte del nombre, código o serial.</p>';
       results.querySelectorAll('[data-result]').forEach(button=>button.onclick=()=>{
         const chosen=found.items[Number(button.dataset.result)];
@@ -934,6 +990,13 @@
           line.articuloId=article.id;line.bodegaId=article.bodegaId;line.precioBaseConIva=Number(article.precioListaConIva||0);line.descuentoPorcentaje=0;
           if(chosen.exactSerialId&&article.serial){line.cantidad=1;line.unidadesSerializadas=[chosen.exactSerialId];}
           else line.unidadesSerializadas=[];
+          if(remote){
+            const keys=new Set(selectedInvoiceArticlePairs().map(pair=>articlePairKey(pair.articuloId,pair.bodegaId)));
+            const selected=articlePairKey(article.id,article.bodegaId);
+            options.articulos=options.articulos.filter(item=>keys.has(articlePairKey(item.id,item.bodegaId))&&articlePairKey(item.id,item.bodegaId)!==selected);
+            options.articulos.push(article);
+            options.seriales=options.seriales.filter(serial=>keys.has(articlePairKey(serial.articuloId,serial.bodegaId)));
+          }
           updateLinePrice(line);renderLines();
         }else{
           const line=conceptLines[index];if(!line)return;
@@ -943,19 +1006,38 @@
       });
     }
     catalogDialog.querySelector('[data-close-catalog]').onclick=()=>catalogDialog.close();
-    input.oninput=renderResults;
-    input.onkeydown=event=>{if(event.key==='Enter'){event.preventDefault();const first=results.querySelector('[data-result]:not(:disabled)');if(first)first.click();}};
-    const pickerIsOpen=()=>catalogDialog.open&&input.isConnected;
+    input.oninput=remote?searchRemote:renderResults;
+    input.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();results.querySelector('[data-result]:not(:disabled)')?.click();}};
+    function searchRemote(){
+      clearTimeout(lookupTimer);lookupController?.abort();
+      const query=input.value.trim();
+      refreshing=Boolean(query);catalogError='';remoteResults=null;renderResults();
+      if(!refreshing)return;
+      const controller=new AbortController();lookupController=controller;
+      const params=new URLSearchParams({sucursalId:branch,q:query});
+      lookupTimer=setTimeout(async()=>{
+        if(!pickerIsOpen()||controller.signal.aborted)return;
+        try{
+          const result=await apiRequest(endpoint()+`/article-search?${params}`,{cache:'no-store',signal:controller.signal});
+          if(pickerIsOpen()&&!controller.signal.aborted){remoteResults=result;refreshing=false;renderResults();}
+        }catch(error){
+          if(pickerIsOpen()&&!controller.signal.aborted){catalogError=error.message;refreshing=false;renderResults();}
+        }
+      },200);
+    }
     const loadArticles=async()=>{
       refreshing=true;catalogError='';renderResults();
       try{await refreshInvoiceCatalog();}
       catch(error){if(pickerIsOpen()){refreshing=false;catalogError=error.message;renderResults();}}
     };
     refreshArticlePicker=articleMode?()=>{
-      if(pickerIsOpen()){refreshing=false;catalogError='';renderResults();}
+      if(!pickerIsOpen())return;
+      if(remote)searchRemote();
+      else{refreshing=false;catalogError='';renderResults();}
     }:null;
     renderResults();catalogDialog.showModal();input.focus();
-    if(articleMode)void loadArticles();
+    if(remote)catalogDialog.addEventListener('close',()=>{clearTimeout(lookupTimer);lookupController?.abort();},{once:true});
+    else if(articleMode)void loadArticles();
   }
   function availableArticleSerials(line){
     const units=new Map();
@@ -1132,7 +1214,7 @@
     if(!client){notice('Selecciona un cliente de los resultados.',true);return;}
     const t=token,submit=f.querySelector('[type="submit"]');
     busy=true;submit.disabled=true;
-    try{if(!await refreshInvoiceCatalog())return;}
+    try{if(!await refreshInvoiceCatalog(options.busquedaArticulos===true))return;}
     catch(error){if(current(t))notice(`No se pudieron verificar las existencias y el IVA. ${error.message}`,true);return;}
     finally{busy=false;if(submit.isConnected)submit.disabled=false;}
     if(!client){notice('Selecciona un cliente de los resultados.',true);return;}

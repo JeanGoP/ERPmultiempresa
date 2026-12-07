@@ -20,7 +20,7 @@ public sealed record SalesInvoiceInput(Guid OperacionGuid,string Numero,long Cli
     int Cuotas,string FrecuenciaCuotas,SaleAdvance[] Anticipos,long? BodegaCarteraId,string? CentroCostoIngreso,
     string ClaseCartera,string? Observacion,SalesExtraInstallment[]? CuotasExtras,long? AutorizacionVentaId=null);
 
-public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,ZeusTransport zeus)
+public sealed partial class SalesInvoiceRepository(TenantConnectionFactory connections,ZeusTransport zeus)
 {
     public async Task ClassifyAsync(long company,long id,string category,long user,CancellationToken ct)
     {
@@ -310,14 +310,10 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
         while(await r.ReadAsync(ct))installments.Add(new{numero=r.GetInt32(0),vence=r.GetDateTime(1).ToString("yyyy-MM-dd"),valor=r.GetDecimal(2),saldo=r.GetDecimal(3),tipo=r.GetString(4)});
         return new{header,empresa=companyDetails,articulos=items,conceptos=concepts,anticipos=receipts,cuotas=installments};
     }
-    public async Task<object> OptionsAsync(long company,long? client,CancellationToken ct)
+    public async Task<object> OptionsAsync(long company,long? client,bool includeInventory,CancellationToken ct)
     {
         await using var c=await connections.OpenAsync(company,false,ct);
-        await using var q=ZeusRepository.Command(c,$"""
-            SELECT SucursalId,Codigo,Nombre FROM core.Sucursal WHERE EmpresaId=@E AND Activa=1 ORDER BY Codigo;
-            SELECT t.TerceroId,t.NumeroIdentificacion,t.RazonSocial,p.ZeusEstado FROM ter.Tercero t
-            JOIN ven.ClientePerfil p ON p.EmpresaId=t.EmpresaId AND p.TerceroId=t.TerceroId
-            WHERE t.EmpresaId=@E AND t.Activo=1 ORDER BY t.RazonSocial;
+        var legacyInventory=includeInventory?$"""
             SELECT a.ArticuloId,a.Codigo,a.Descripcion,a.Tipo,a.ManejaInventario,a.ManejaSerial,a.PorcentajeIvaVenta,
                 b.BodegaId,b.Codigo,b.Nombre,b.SucursalId,availability.Disponible,s.CostoPromedio,a.PrecioListaConIva
             FROM inv.Articulo a CROSS JOIN inv.Bodega b
@@ -328,6 +324,15 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
             SELECT u.UnidadSerializadaId,u.ArticuloId,u.BodegaActualId,u.Estado,ui.Tipo,ui.Valor
             FROM inv.UnidadSerializada u LEFT JOIN inv.UnidadIdentificador ui ON ui.EmpresaId=u.EmpresaId AND ui.UnidadSerializadaId=u.UnidadSerializadaId
             WHERE u.EmpresaId=@E AND u.Estado='DISPONIBLE' AND u.BodegaActualId IS NOT NULL;
+            """:"";
+        var warehouseCode=includeInventory?"b.Codigo":"b.CodigoInventarioExterno";
+        var warehouseJoin=includeInventory?"":ActiveBranchWarehouse;
+        await using var q=ZeusRepository.Command(c,$"""
+            SELECT SucursalId,Codigo,Nombre FROM core.Sucursal WHERE EmpresaId=@E AND Activa=1 ORDER BY Codigo;
+            SELECT t.TerceroId,t.NumeroIdentificacion,t.RazonSocial,p.ZeusEstado FROM ter.Tercero t
+            JOIN ven.ClientePerfil p ON p.EmpresaId=t.EmpresaId AND p.TerceroId=t.TerceroId
+            WHERE t.EmpresaId=@E AND t.Activo=1 ORDER BY t.RazonSocial;
+            {legacyInventory}
             SELECT r.ReciboCajaId,COALESCE(a.Saldo,0),r.Concepto,r.FechaContable,r.ZeusEstado,r.ReversionEstado,
                 COALESCE((SELECT STRING_AGG(c.Codigo,', ') FROM cxc.ReciboCajaConcepto c WHERE c.EmpresaId=r.EmpresaId AND c.ReciboCajaId=r.ReciboCajaId),'ANTICIPO')
             FROM cxc.ReciboCaja r
@@ -335,9 +340,11 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
             WHERE r.EmpresaId=@E AND r.ClienteId=@C AND r.Tipo='ANTICIPO'
             ORDER BY r.FechaContable,r.ReciboCajaId;
             SELECT ConceptoVentaId,Codigo,Nombre,CuentaIngresoZeus,MostrarEnCuerpo,MostrarEnTotales FROM ven.ConceptoVenta WHERE EmpresaId=@E AND Activo=1 ORDER BY Codigo;
-            SELECT b.BodegaId,b.Codigo,b.Nombre,b.SucursalId,z.Configuracion
-            FROM inv.Bodega b LEFT JOIN core.ZeusBodegaCuenta z ON z.EmpresaId=b.EmpresaId AND z.BodegaId=b.BodegaId
-            WHERE b.EmpresaId=@E AND b.Activa=1 AND b.SucursalId IS NOT NULL ORDER BY b.Codigo;
+            SELECT b.BodegaId,{warehouseCode},b.Nombre,b.SucursalId,z.Configuracion
+            FROM inv.Bodega b
+            {warehouseJoin}
+            LEFT JOIN core.ZeusBodegaCuenta z ON z.EmpresaId=b.EmpresaId AND z.BodegaId=b.BodegaId
+            WHERE b.EmpresaId=@E AND b.Activa=1 AND b.SucursalId IS NOT NULL ORDER BY {warehouseCode};
             SELECT MaxDescuentoVentaPct FROM core.Empresa WHERE EmpresaId=@E;
             """,company);
         q.Parameters.Add("@C",SqlDbType.BigInt).Value=(object?)client??DBNull.Value;
@@ -345,8 +352,11 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
         await using var r=await q.ExecuteReaderAsync(ct);
         while(await r.ReadAsync(ct))branches.Add(new{id=r.GetInt64(0),codigo=r.GetString(1),nombre=r.GetString(2)});
         await r.NextResultAsync(ct);while(await r.ReadAsync(ct))customers.Add(new{id=r.GetInt64(0),identificacion=r.GetString(1),nombre=r.GetString(2),zeusEstado=r.GetString(3)});
-        await r.NextResultAsync(ct);while(await r.ReadAsync(ct))articles.Add(new{id=r.GetInt64(0),codigo=r.GetString(1),descripcion=r.GetString(2),tipo=r.GetString(3),inventario=r.GetBoolean(4),serial=r.GetBoolean(5),iva=r.IsDBNull(6)?(decimal?)null:r.GetDecimal(6),bodegaId=r.GetInt64(7),bodegaCodigo=r.GetString(8),bodega=r.GetString(9),sucursalId=r.GetInt64(10),existencia=r.GetDecimal(11),costoPromedio=r.IsDBNull(12)?(decimal?)null:r.GetDecimal(12),precioListaConIva=r.IsDBNull(13)?(decimal?)null:r.GetDecimal(13)});
-        await r.NextResultAsync(ct);while(await r.ReadAsync(ct))serials.Add(new{id=r.GetInt64(0),articuloId=r.GetInt64(1),bodegaId=r.GetInt64(2),estado=r.GetString(3),tipo=r.IsDBNull(4)?null:r.GetString(4),valor=r.IsDBNull(5)?null:r.GetString(5)});
+        if(includeInventory)
+        {
+            await r.NextResultAsync(ct);while(await r.ReadAsync(ct))articles.Add(new{id=r.GetInt64(0),codigo=r.GetString(1),descripcion=r.GetString(2),tipo=r.GetString(3),inventario=r.GetBoolean(4),serial=r.GetBoolean(5),iva=r.IsDBNull(6)?(decimal?)null:r.GetDecimal(6),bodegaId=r.GetInt64(7),bodegaCodigo=r.GetString(8),bodega=r.GetString(9),sucursalId=r.GetInt64(10),existencia=r.GetDecimal(11),costoPromedio=r.IsDBNull(12)?(decimal?)null:r.GetDecimal(12),precioListaConIva=r.IsDBNull(13)?(decimal?)null:r.GetDecimal(13)});
+            await r.NextResultAsync(ct);while(await r.ReadAsync(ct))serials.Add(ReadCatalogSerial(r));
+        }
         await r.NextResultAsync(ct);while(await r.ReadAsync(ct))advances.Add(new{id=r.GetInt64(0),saldo=r.GetDecimal(1),concepto=r.GetString(2),fecha=r.GetDateTime(3).ToString("yyyy-MM-dd"),zeusEstado=r.GetString(4),disponible=r.GetDecimal(1)>0&&r.GetString(4)=="CONTABILIZADO"&&r.IsDBNull(5),destinos=r.GetString(6)});
         await r.NextResultAsync(ct);while(await r.ReadAsync(ct))concepts.Add(new{id=r.GetInt64(0),codigo=r.GetString(1),nombre=r.GetString(2),cuentaIngresoZeus=r.GetString(3),mostrarEnCuerpo=r.GetBoolean(4),mostrarEnTotales=r.GetBoolean(5)});
         await r.NextResultAsync(ct);while(await r.ReadAsync(ct))
@@ -355,7 +365,7 @@ public sealed class SalesInvoiceRepository(TenantConnectionFactory connections,Z
             warehouses.Add(new{id=r.GetInt64(0),codigo=r.GetString(1),nombre=r.GetString(2),sucursalId=r.GetInt64(3),cuentaIngreso=warehouseAccounts?.Ingreso,centroCosto=warehouseAccounts?.CentroCosto});
         }
         await r.NextResultAsync(ct);await r.ReadAsync(ct);
-        return new{sucursales=branches,clientes=customers,articulos=articles,seriales=serials,anticipos=advances,conceptos=concepts,bodegas=warehouses,maxDescuentoVentaPct=r.GetDecimal(0)};
+        return new{sucursales=branches,clientes=customers,articulos=articles,seriales=serials,anticipos=advances,conceptos=concepts,bodegas=warehouses,maxDescuentoVentaPct=r.GetDecimal(0),busquedaArticulos=!includeInventory};
     }
 
     public async Task<object> AdvancesAsync(long company,long client,CancellationToken ct)

@@ -167,8 +167,18 @@ public static class SalesModule
             try{await sales.ClassifyAsync(empresaId,id,input.ClaseCartera,Convert.ToInt64(http.Items["UsuarioId"]),ct);return Results.NoContent();}
             catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
         }).RequireErpPermission("VENTAS.FACTURA.CONTABILIZAR");
-        group.MapGet("/sales-invoices/options",async(long empresaId,long? clienteId,SalesInvoiceRepository sales,CancellationToken ct)=>
-            Results.Ok(await sales.OptionsAsync(empresaId,clienteId,ct))).RequireErpPermission("VENTAS.FACTURA.CONTABILIZAR");
+        group.MapGet("/sales-invoices/options",async(long empresaId,long? clienteId,bool? incluirInventario,SalesInvoiceRepository sales,CancellationToken ct)=>
+            Results.Ok(await sales.OptionsAsync(empresaId,clienteId,incluirInventario!=false,ct))).RequireErpPermission("VENTAS.FACTURA.CONTABILIZAR");
+        group.MapGet("/sales-invoices/article-search",async(long empresaId,long sucursalId,string? q,SalesInvoiceRepository sales,CancellationToken ct)=>
+        {
+            try{return Results.Ok(await sales.SearchArticlesAsync(empresaId,sucursalId,q,ct));}
+            catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
+        }).RequireErpPermission("VENTAS.FACTURA.CONTABILIZAR");
+        group.MapPost("/sales-invoices/article-details",async(long empresaId,long sucursalId,SalesCatalogPlacement[] placements,SalesInvoiceRepository sales,CancellationToken ct)=>
+        {
+            try{return Results.Ok(await sales.ArticleDetailsAsync(empresaId,sucursalId,placements,ct));}
+            catch(ArgumentException e){return Results.BadRequest(new{error=e.Message});}
+        }).RequireErpPermission("VENTAS.FACTURA.CONTABILIZAR");
         group.MapGet("/sales-invoices/advances",async(long empresaId,long clienteId,SalesInvoiceRepository sales,CancellationToken ct)=>
             Results.Ok(await sales.AdvancesAsync(empresaId,clienteId,ct))).RequireErpPermission("VENTAS.FACTURA.CONTABILIZAR");
         group.MapGet("/sales-invoices/advance-owners",async(long empresaId,string? q,SalesInvoiceRepository sales,CancellationToken ct)=>
