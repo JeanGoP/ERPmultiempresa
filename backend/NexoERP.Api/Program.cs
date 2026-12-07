@@ -84,7 +84,7 @@ var dataProtection=builder.Services.AddDataProtection().SetApplicationName("Nexo
 if(OperatingSystem.IsWindows())dataProtection.ProtectKeysWithDpapi();
 
 var app = builder.Build();
-const string ReleaseVersion="2026.12.07.3";
+const string ReleaseVersion="2026.12.07.4";
 app.UseExceptionHandler();
 
 app.Use(async (context,next) =>
@@ -435,17 +435,29 @@ app.MapPost("/api/v1/companies/{empresaId:long}/inventory/article-catalog/import
     { return Results.Json(new { error = $"No se completó la importación del catálogo (SQL {error.Number}). Revisa la conexión de inventario." }, statusCode: 502); }
 }).RequireErpPermission("MAESTROS.ARTICULO.ADMINISTRAR");
 app.MapPost("/api/v1/companies/{empresaId:long}/inventory/article-catalog/opening-balance", async (long empresaId,
-    ZeusInventoryOpeningRequest input, HttpContext context, AuthRepository auth, ZeusInventoryOpeningBalance opening, CancellationToken ct) =>
+    ZeusInventoryOpeningRequest input, HttpContext context, AuthRepository auth, ZeusInventoryOpeningJobs jobs, CancellationToken ct) =>
 {
     var user = Convert.ToInt64(context.Items["UsuarioId"]);
     if (!await auth.HasPermissionAsync(user, empresaId, "INVENTARIO.CONTEO.APLICAR", ct))
         return Results.Json(new { error = "Tu usuario necesita permiso para aplicar ajustes de inventario." }, statusCode: 403);
-    try { return Results.Ok(await opening.ImportAsync(empresaId, user, input.FechaContable, ct)); }
+    try
+    {
+        var status = await jobs.EnqueueAsync(empresaId, user, input.FechaContable, ct);
+        return status.Estado is "PENDIENTE" or "PROCESANDO"
+            ? Results.Accepted($"/api/v1/companies/{empresaId}/inventory/article-catalog/opening-balance", status)
+            : Results.Ok(status);
+    }
     catch (ArgumentException error) { return Results.BadRequest(new { error = error.Message }); }
-    catch (SqlException error) when(error.Number is >= 52180 and <= 52209 or >= 51100 and <= 51109)
+    catch (SqlException error) when(error.Number is >= 52190 and <= 52194)
     { return Results.Conflict(new { error = error.Message }); }
-    catch (SqlException error)
-    { return Results.Json(new { error = $"No se completó el saldo inicial (SQL {error.Number}). Revisa la conexión y el resultado antes de reintentar." }, statusCode: 502); }
+}).RequireErpPermission("MAESTROS.ARTICULO.ADMINISTRAR");
+app.MapGet("/api/v1/companies/{empresaId:long}/inventory/article-catalog/opening-balance", async (long empresaId,
+    HttpContext context, AuthRepository auth, ZeusInventoryOpeningJobs jobs, CancellationToken ct) =>
+{
+    if (!await auth.HasPermissionAsync(Convert.ToInt64(context.Items["UsuarioId"]), empresaId, "INVENTARIO.CONTEO.APLICAR", ct))
+        return Results.Json(new { error = "Tu usuario necesita permiso para consultar el estado de la apertura." }, statusCode: 403);
+    var status = await jobs.GetAsync(empresaId, ct);
+    return status is null ? Results.NoContent() : Results.Ok(status);
 }).RequireErpPermission("MAESTROS.ARTICULO.ADMINISTRAR");
 app.MapGet("/api/v1/companies/{empresaId:long}/inventory/kardex", async (long empresaId,DateOnly? desde,DateOnly? hasta,long? bodegaId,long? articuloId,long? unidadSerializadaId,string? q,InventoryRepository inventory,CancellationToken ct) =>
 {

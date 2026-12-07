@@ -21,9 +21,10 @@
   const openingCancel = openingForm.querySelector('[data-opening-cancel]');
   const submit = form.querySelector('button[type="submit"]');
   const importsInProgress = new Set();
-  const openingsInProgress = new Set();
+  const openingSubmissions = new Set();
   const formatNumber = new Intl.NumberFormat('es-CO');
   const formatValue = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  const openingPath = companyId => `/api/v1/companies/${companyId}/inventory/article-catalog/opening-balance`;
 
   let controller = null;
   let searchTimer = null;
@@ -31,6 +32,9 @@
   let failedPage = null;
   let requestedPage = 1;
   let requestedQuery = '';
+  let openingProgress = null;
+  let openingRequest = null;
+  let openingTimer = null;
 
   function cancelQuery() {
     clearTimeout(searchTimer);
@@ -125,23 +129,32 @@
     return hasPermission('MAESTROS.ARTICULO.ADMINISTRAR') && hasPermission('INVENTARIO.CONTEO.APLICAR');
   }
 
+  function canViewOpening(companyId) {
+    return companyId === state.erpSession?.company?.id && !root.hidden && canLoadOpening();
+  }
+
+  function openingIsPending(companyId) {
+    return openingSubmissions.has(companyId) || ['PENDIENTE', 'PROCESANDO'].includes(openingProgress?.estado);
+  }
+
   function updateActions() {
     const companyId = state.erpSession?.company?.id;
     const importing = importsInProgress.has(companyId);
-    const opening = openingsInProgress.has(companyId);
+    const opening = openingIsPending(companyId);
+    const completed = openingProgress?.estado === 'COMPLETADO';
     importButton.hidden = !hasPermission('MAESTROS.ARTICULO.ADMINISTRAR');
     importButton.disabled = importing || opening;
     importButton.textContent = importing ? 'Importando catálogo…' : 'Importar catálogo a Nexo';
     openingButton.hidden = !canLoadOpening();
-    openingButton.disabled = opening || importing;
-    openingButton.textContent = opening ? 'Cargando saldo inicial…' : 'Cargar saldo inicial';
-    openingSubmit.disabled = opening || importing;
-    openingDate.disabled = opening || importing;
+    openingButton.disabled = opening || importing || completed || Boolean(openingRequest);
+    openingButton.textContent = completed ? 'Saldo inicial cargado' : opening ? 'Cargando saldo inicial…' : 'Cargar saldo inicial';
+    openingSubmit.disabled = openingButton.disabled;
+    openingDate.disabled = openingButton.disabled;
     openingCancel.disabled = opening;
   }
 
   function setActionStatus(target, message, error = false) {
-    target.textContent = message;
+    if (target.textContent !== message) target.textContent = message;
     target.hidden = !message;
     target.dataset.error = String(error);
   }
@@ -149,7 +162,7 @@
   async function importCatalog() {
     const companyId = state.erpSession?.company?.id;
     if (root.hidden || !companyId || !hasPermission('MAESTROS.ARTICULO.ADMINISTRAR')
-      || importsInProgress.has(companyId) || openingsInProgress.has(companyId)) return;
+      || importsInProgress.has(companyId) || openingIsPending(companyId)) return;
     const sameCompany = () => companyId === state.erpSession?.company?.id;
     const visible = () => sameCompany() && !root.hidden;
     importsInProgress.add(companyId);
@@ -179,42 +192,93 @@
     else openingForm.reset();
   }
 
-  async function loadOpeningBalance(event) {
-    event.preventDefault();
-    const companyId = state.erpSession?.company?.id;
-    if (root.hidden || openingForm.hidden || !companyId || !canLoadOpening() || openingsInProgress.has(companyId)
-      || importsInProgress.has(companyId) || !openingForm.reportValidity()) return;
-    const accountingDate = openingDate.value;
-    if (!window.confirm(`¿Confirmas cargar el saldo inicial con fecha contable ${accountingDate}? Se importará el catálogo y se registrarán en Nexo las cantidades, los costos y las series como apertura, una sola vez.`)) return;
+  function cancelOpeningStatus() {
+    clearTimeout(openingTimer);
+    openingRequest?.abort();
+    openingRequest = null;
+  }
 
-    const sameCompany = () => companyId === state.erpSession?.company?.id;
-    const visible = () => sameCompany() && !root.hidden;
-    openingsInProgress.add(companyId);
-    updateActions();
-    setActionStatus(openingStatus, 'Importando el catálogo y cargando el saldo inicial en Nexo…');
-    try {
-      const { movimientos, unidades, series, valor, yaAplicado } = await apiRequest(
-        `/api/v1/companies/${companyId}/inventory/article-catalog/opening-balance`,
-        { method: 'POST', body: JSON.stringify({ fechaContable: accountingDate }) },
-      );
-      window.notifySaleCatalogChange?.(companyId);
-      if (sameCompany()) void loadApiCompanyContext();
-      if (!visible()) return;
+  function renderOpeningStatus(companyId, job) {
+    const previousState = openingProgress?.estado;
+    openingProgress = job;
+    if (job?.estado === 'PENDIENTE' || job?.estado === 'PROCESANDO') {
+      const message = job.estado === 'PENDIENTE' ? 'Carga de saldo inicial en espera.' : 'Importando el catálogo y cargando el saldo inicial en Nexo…';
+      setActionStatus(openingStatus, `${message} Fecha contable ${job.fechaContable}. Puedes seguir consultando el catálogo.`);
+      openingTimer = setTimeout(() => void fetchOpeningStatus(companyId), 2000);
+    } else if (job?.estado === 'REQUIERE_REVISION') {
+      setActionStatus(openingStatus, job.error || 'Revisa la solicitud antes de volver a cargar el saldo inicial.', true);
+    } else if (job?.estado === 'COMPLETADO' && job.resultado) {
+      const { movimientos, unidades, series, valor, yaAplicado } = job.resultado;
       showOpeningForm(false);
       const outcome = yaAplicado ? 'El saldo inicial de esta empresa ya estaba registrado.' : 'Saldo inicial registrado en Nexo.';
       setActionStatus(openingStatus, `${outcome} ${formatNumber.format(movimientos)} movimientos, ${formatNumber.format(unidades)} unidades, ${formatNumber.format(series)} series y ${formatValue.format(valor)} en valor de inventario.`);
-      await load(search.value.trim() === requestedQuery ? requestedPage : 1);
+      if (previousState !== 'COMPLETADO') {
+        window.notifySaleCatalogChange?.(companyId);
+        void loadApiCompanyContext();
+      }
+    }
+    updateActions();
+  }
+
+  async function fetchOpeningStatus(companyId) {
+    if (!canViewOpening(companyId) || openingSubmissions.has(companyId)) return;
+    cancelOpeningStatus();
+    const request = new AbortController();
+    openingRequest = request;
+    updateActions();
+    const active = () => openingRequest === request && canViewOpening(companyId);
+    try {
+      const job = await apiRequest(openingPath(companyId), { cache: 'no-store', signal: request.signal });
+      if (active()) renderOpeningStatus(companyId, job);
     } catch (error) {
-      if (visible()) setActionStatus(openingStatus, error.message || 'No fue posible cargar el saldo inicial.', true);
+      if (!active()) return;
+      setActionStatus(openingStatus, error.message || 'No fue posible consultar el estado del saldo inicial.', true);
+      if (openingIsPending(companyId)) openingTimer = setTimeout(() => void fetchOpeningStatus(companyId), 2000);
     } finally {
-      openingsInProgress.delete(companyId);
-      if (visible()) updateActions();
+      if (active()) {
+        openingRequest = null;
+        updateActions();
+      }
+    }
+  }
+
+  async function loadOpeningBalance(event) {
+    event.preventDefault();
+    const companyId = state.erpSession?.company?.id;
+    if (!companyId || !canViewOpening(companyId) || openingForm.hidden || openingSubmit.disabled || !openingForm.reportValidity()) return;
+    const accountingDate = openingDate.value;
+    if (!window.confirm(`¿Confirmas cargar el saldo inicial con fecha contable ${accountingDate}? Se importará el catálogo y se registrarán en Nexo las cantidades, los costos y las series como apertura, una sola vez.`)) return;
+
+    cancelOpeningStatus();
+    openingSubmissions.add(companyId);
+    updateActions();
+    setActionStatus(openingStatus, 'Solicitando la carga del saldo inicial…');
+    let checkStatus = false;
+    try {
+      const job = await apiRequest(
+        openingPath(companyId),
+        { method: 'POST', body: JSON.stringify({ fechaContable: accountingDate }) },
+      );
+      if (canViewOpening(companyId)) renderOpeningStatus(companyId, job);
+    } catch (error) {
+      if (canViewOpening(companyId)) {
+        setActionStatus(openingStatus, error.message || 'No fue posible solicitar la carga del saldo inicial.', true);
+        checkStatus = error.status === undefined || error.status >= 500;
+      }
+    } finally {
+      openingSubmissions.delete(companyId);
+      if (canViewOpening(companyId)) {
+        updateActions();
+        if (checkStatus) void fetchOpeningStatus(companyId);
+      }
     }
   }
 
   function close() {
     if (root.hidden) return;
     cancelQuery();
+    cancelOpeningStatus();
+    openingProgress = null;
     root.hidden = true;
     nav.classList.remove('active');
     form.reset();
@@ -236,8 +300,9 @@
     updateActions();
     if (importsInProgress.has(state.erpSession.company.id))
       setActionStatus(importStatus, 'Importando a Nexo todos los artículos del catálogo de la empresa…');
-    if (openingsInProgress.has(state.erpSession.company.id))
-      setActionStatus(openingStatus, 'Importando el catálogo y cargando el saldo inicial en Nexo…');
+    if (openingSubmissions.has(state.erpSession.company.id))
+      setActionStatus(openingStatus, 'Solicitando la carga del saldo inicial…');
+    else if (canLoadOpening()) void fetchOpeningStatus(state.erpSession.company.id);
     window.scrollTo({ top: 0 });
     void load();
   });

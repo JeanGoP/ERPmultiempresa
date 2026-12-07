@@ -9,6 +9,12 @@ using NexoERP.Api.Data;
 int count=0;
 void Check(bool condition,string name) { if(!condition) throw new Exception(name); Console.WriteLine("OK: "+name);count++; }
 void Reject(Action action,string name) { try { action(); } catch(ArgumentException) { Check(true,name);return; } throw new Exception("No rechazó: "+name); }
+if(args.Contains("--opening-jobs-sql"))
+{
+    await OpeningJobsTests.RunAsync(Check);
+    Console.WriteLine($"{count} comprobaciones correctas.");
+    return;
+}
 var settings=new ZeusSettings(true,"server","db","01","01","01","ERP","FA",
     [new("INVENTARIO","1435"),new("PROVEEDOR","2205"),new("IVA","2408",19),new("RETEFUENTE","2365",2.5m)],
     [new(10,"P10","N10")]);

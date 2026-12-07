@@ -22,6 +22,7 @@ const { chromium } = require('playwright');
       document.querySelector('#erpShell').hidden = false;
       window.calls = [];
       window.pendingResponses = {};
+      window.openingJobs = {};
       apiRequest = async (target, options) => {
         const url = new URL(target, 'http://test');
         const q = url.searchParams.get('q');
@@ -29,11 +30,12 @@ const { chromium } = require('playwright');
         const company = url.pathname.split('/')[4];
         const result = (items, hayMas = false) => ({ items, pagina, tamanoPagina: 50, hayMas });
         calls.push({ route: url.pathname, method: options.method || 'GET', q, pagina, cache: options.cache, signal: options.signal, body: options.body });
-        if (options.method === 'POST' && url.pathname.endsWith('/opening-balance')) {
-          return new Promise((resolve, reject) => {
-            window.completeOpeningBalance = yaAplicado => resolve({ movimientos: 112, unidades: 250, series: 32, valor: 12500.50, yaAplicado });
-            window.rejectOpeningBalance = () => reject(new Error('No hay un período abierto para esa fecha.'));
-          });
+        if (url.pathname.endsWith('/opening-balance')) {
+          if (options.method === 'POST') {
+            const { fechaContable } = JSON.parse(options.body);
+            openingJobs[company] = { estado: 'PENDIENTE', fechaContable, error: null, resultado: null };
+          }
+          return openingJobs[company] ?? null;
         }
         if (options.method === 'POST') {
           return new Promise((resolve, reject) => {
@@ -92,6 +94,7 @@ const { chromium } = require('playwright');
     await page.evaluate(() => state.apiContext.permissionCodes.add('MAESTROS.ARTICULO.ADMINISTRAR'));
     await opened();
     assert.equal(await openingButton.isVisible(), false, 'Importar el maestro no autoriza aplicar el saldo inicial');
+    assert.equal(await page.evaluate(() => calls.some(call => call.route.endsWith('/opening-balance'))), false);
     await search.fill('repuesto');
     await search.press('Enter');
     await rows.getByText('00001', { exact: true }).waitFor();
@@ -125,37 +128,63 @@ const { chromium } = require('playwright');
     await openingButton.click();
     await openingForm.waitFor();
     await openingSubmit.click();
-    assert.equal(await page.evaluate(() => calls.some(call => call.route.endsWith('/opening-balance'))), false);
+    assert.equal(await page.evaluate(() => calls.some(call => call.method === 'POST' && call.route.endsWith('/opening-balance'))), false);
     await openingDate.fill('2026-11-30');
     const dismissOpening = page.waitForEvent('dialog').then(async dialog => {
       assert.match(dialog.message(), /2026-11-30.*cantidades, los costos y las series.*una sola vez/);
       await dialog.dismiss();
     });
     await Promise.all([dismissOpening, openingSubmit.click()]);
-    assert.equal(await page.evaluate(() => calls.some(call => call.route.endsWith('/opening-balance'))), false);
+    assert.equal(await page.evaluate(() => calls.some(call => call.method === 'POST' && call.route.endsWith('/opening-balance'))), false);
     const confirmOpening = page.waitForEvent('dialog').then(dialog => dialog.accept());
     await Promise.all([confirmOpening, openingSubmit.click()]);
-    await openingStatus.getByText(/Importando el catálogo y cargando el saldo/).waitFor();
+    await openingStatus.getByText(/Carga de saldo inicial en espera/).waitFor();
     assert.equal(await importButton.isDisabled(), true);
-    const openingCalls = await page.evaluate(() => calls.filter(call => call.route.endsWith('/opening-balance')));
+    assert.equal(await openingSubmit.isDisabled(), true);
+    const openingCalls = await page.evaluate(() => calls.filter(call => call.method === 'POST' && call.route.endsWith('/opening-balance')));
     assert.deepEqual(openingCalls.map(call => [call.route, JSON.parse(call.body)]), [
       ['/api/v1/companies/3/inventory/article-catalog/opening-balance', { fechaContable: '2026-11-30' }],
     ]);
-    await page.evaluate(() => completeOpeningBalance(false));
-    await openingStatus.getByText(/Saldo inicial registrado en Nexo.*112 movimientos, 250 unidades, 32 series/).waitFor();
+    await page.evaluate(() => { openingJobs[3].estado = 'PROCESANDO'; });
+    await openingStatus.getByText(/Importando el catálogo y cargando el saldo/).waitFor();
+    await module.getByRole('button', { name: 'Anterior' }).click();
+    await rows.getByText('00001', { exact: true }).waitFor();
+    await module.getByRole('button', { name: 'Siguiente' }).click();
     await rows.getByText('00051', { exact: true }).waitFor();
-    assert.equal(await openingForm.isVisible(), false);
     assert.equal(await search.inputValue(), 'repuesto');
-
-    await openingButton.click();
-    await openingDate.fill('2026-12-07');
-    const confirmAnotherOpening = page.waitForEvent('dialog').then(dialog => dialog.accept());
-    await Promise.all([confirmAnotherOpening, openingSubmit.click()]);
-    await page.evaluate(() => rejectOpeningBalance());
+    await page.evaluate(() => Object.assign(openingJobs[3], { estado: 'REQUIERE_REVISION', error: 'No hay un período abierto para esa fecha.' }));
     await openingStatus.getByText('No hay un período abierto para esa fecha.').waitFor();
     assert.equal(await openingStatus.getAttribute('data-error'), 'true');
     assert.equal(await openingSubmit.isEnabled(), true);
-    assert.equal(await openingDate.inputValue(), '2026-12-07');
+    assert.equal(await openingDate.inputValue(), '2026-11-30');
+
+    await openingDate.fill('2026-12-07');
+    const confirmAnotherOpening = page.waitForEvent('dialog').then(dialog => dialog.accept());
+    await Promise.all([confirmAnotherOpening, openingSubmit.click()]);
+    await openingStatus.getByText(/Carga de saldo inicial en espera/).waitFor();
+    await page.evaluate(() => {
+      hideWorkspaces();
+      state.erpSession.company = { id: 4 };
+    });
+    await opened();
+    await status.getByText('Configura la base de datos de inventario en Empresas.').waitFor();
+    assert.equal(await openingStatus.isVisible(), false);
+    const statusReads = () => page.evaluate(() => calls.filter(call => call.method === 'GET' && call.route.includes('/3/inventory/article-catalog/opening-balance')).length);
+    const readsBeforeSwitch = await statusReads();
+    await page.evaluate(() => Object.assign(openingJobs[3], {
+      estado: 'COMPLETADO', resultado: { movimientos: 112, unidades: 250, series: 32, valor: 12500.50, yaAplicado: false },
+    }));
+    await page.waitForTimeout(2100);
+    assert.equal(await statusReads(), readsBeforeSwitch, 'La consulta de progreso se detiene al cambiar de empresa');
+    await page.evaluate(() => {
+      hideWorkspaces();
+      state.erpSession.company = { id: 3 };
+    });
+    await opened();
+    await openingStatus.getByText(/Saldo inicial registrado en Nexo.*112 movimientos, 250 unidades, 32 series/).waitFor();
+    await rows.getByText('00001', { exact: true }).waitFor();
+    assert.equal(await openingForm.isVisible(), false);
+    assert.equal(await openingButton.isDisabled(), true);
 
     await search.fill('primero');
     await page.waitForFunction(() => pendingResponses.primero);
@@ -191,7 +220,7 @@ const { chromium } = require('playwright');
     assert.equal(await importStatus.isVisible(), false);
     assert.equal(await search.inputValue(), '');
     await module.getByRole('button', { name: 'Reintentar' }).waitFor();
-    assert.ok(await page.evaluate(() => calls.filter(call => call.method === 'GET').every(call => /^\/api\/v1\/companies\/\d+\/inventory\/article-catalog$/.test(call.route) && call.cache === 'no-store')));
+    assert.ok(await page.evaluate(() => calls.filter(call => call.method === 'GET').every(call => /^\/api\/v1\/companies\/\d+\/inventory\/article-catalog(?:\/opening-balance)?$/.test(call.route) && call.cache === 'no-store')));
     console.log('Catálogo de inventario en navegador: permisos, búsqueda, importación, saldo inicial y cambio de empresa.');
   } finally {
     await browser.close();

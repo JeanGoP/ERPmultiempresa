@@ -15,6 +15,8 @@ public static class ZeusModule
         services.AddScoped<ZeusInventoryCatalog>();
         services.AddScoped<ZeusInventoryArticleImport>();
         services.AddScoped<ZeusInventoryOpeningBalance>();
+        services.AddScoped<ZeusInventoryOpeningJobs>();
+        services.AddHostedService<ZeusInventoryOpeningWorker>();
         services.AddScoped<ZeusInventoryArticleTrackingRepository>();
         services.AddScoped<ZeusInventoryWarehouseCatalog>();
         services.AddScoped<ZeusInventoryReceiptTransport>();

@@ -15,12 +15,16 @@ public sealed class ZeusInventoryOpeningBalance(ZeusConnectionStore connections,
     internal sealed record Unit(long IdArticulo, string CodigoBodega, string Serial, string? Motor, string? Vin, string? Chasis);
     internal sealed record Snapshot(IReadOnlyList<Warehouse> Bodegas, IReadOnlyList<Balance> Saldos, IReadOnlyList<Unit> Series);
 
-    public async Task<ZeusInventoryOpeningResult> ImportAsync(long company, long user, DateOnly date, CancellationToken ct)
+    public async Task<ZeusInventoryOpeningResult> ImportAsync(long company, long user, DateOnly date, CancellationToken ct,
+        string expectedServer, string expectedDatabase)
     {
         if (date == default) throw new ArgumentException("Selecciona la fecha contable del saldo inicial.");
         var destination = await connections.ResolveInventoryAsync(company, ct)
             ?? throw new ArgumentException("Configura primero la base de datos de inventario en Empresas → Conexiones SQL.");
         var source = new SqlConnectionStringBuilder(destination);
+        if (!source.DataSource.Equals(expectedServer, StringComparison.OrdinalIgnoreCase) ||
+            !source.InitialCatalog.Equals(expectedDatabase, StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("La conexión de inventario cambió después de solicitar la apertura. Vuelve a consultar el catálogo.");
         Snapshot snapshot;
         IReadOnlyList<ZeusInventoryArticleImport.SourceArticle> articles;
         await using (var inventory = new SqlConnection(destination))
