@@ -45,6 +45,22 @@ internal static class NativeInventoryReceiptTransportTests
         check((string?)serialXml.Element("Productos")?.Element("Serial")=="ABC12345678901234 MOTOR123456,DEF12345678901234 MOTOR-1234567"
             &&(string?)serialCreate.Element("Presentacion")=="MOD 2027 NEGRO"&&(int?)serialCreate.Element("ExigeSerie")==1,
             "Las motos usan un par chasis y motor por unidad y conservan la presentación al dar de alta");
+        var products=Enumerable.Range(1,5).Select(number=>line with
+            {Numero=number,Cantidad=1,PrecioUnitario=8772378,IvaDeclarado=1666752}).ToArray();
+        var freight=line with {Numero=6,Codigo="021",Nombre="Manejo de Transporte",Bodega="",Cantidad=1,
+            PrecioUnitario=438620,IvaDeclarado=83338,ConceptoFlete="021"};
+        var rounded=receipt with {Lineas=[..products,freight],TotalComprobante=52717605,AjusteAlPeso=-3};
+        ZeusInventoryReceiptTransport.Validate(key,rounded);
+        var concepts=ZeusInventoryReceiptTransport.BuildConcepts(rounded,"020");
+        var freightXml=XElement.Parse(ZeusInventoryReceiptTransport.EntryXml(rounded,marker,"EFE","00",
+            new Dictionary<string,ZeusInventoryReceiptTransport.Article>{{line.Codigo,article}},concepts:concepts));
+        check(freightXml.Elements("Productos").Count()==5
+            &&freightXml.Elements("Productos").All(product=>(decimal?)product.Element("PorcentajeIva")==19m
+                &&(decimal?)product.Element("PrecioUnidad")==8772378m)
+            &&freightXml.Elements("Servicios").Select(element=>((string?)element.Element("CodigoServicios"),
+                (decimal?)element.Element("PrecioUnidad"),(decimal?)element.Element("PorcentajeIva")))
+                .SequenceEqual([("021",438620m,0m),("020",83335m,0m)]),
+            "El XML registra flete e IVA con los conceptos nativos y conserva precio y tarifa de cada artículo");
         foreach(var invalid in new[]
         {
             receipt with { Lineas=[line with {RequiereSerial=true}] },
@@ -54,6 +70,8 @@ internal static class NativeInventoryReceiptTransportTests
             receipt with { Lineas=[line with {Cantidad=0.0000001m}] },
             receipt with { Moneda="USD" },
             receipt with { TotalComprobante=238.59m },
+            rounded with { TotalComprobante=52717604,AjusteAlPeso=-4 },
+            rounded with { Lineas=[..products,freight with {IvaDeclarado=83334}] },
         })
         {
             try

@@ -15,7 +15,8 @@ public sealed partial class ZeusRepository
     private sealed record InventoryReceiptSourceLine(int Number, string Classification, string? Code, string? Name,
         string? Warehouse, bool RequiresSerial, bool RequiresLot, bool TracksLocation, decimal OrderedQuantity,
         decimal? ReceivedQuantity, decimal? BaseQuantity, decimal? UnitFactor, decimal Price, decimal Subtotal, decimal Discount,
-        decimal Tax, decimal Charge, decimal Withholding, decimal Net, decimal? CapitalizedCost, long? ReceiptLineId);
+        decimal Tax, decimal Charge, decimal Withholding, decimal Net, decimal? CapitalizedCost, long? ReceiptLineId,
+        string Description);
 
     private sealed record InventoryReceiptUnit(string? Chassis, string? Vin, string? Engine, string? Model, string? Color);
 
@@ -86,7 +87,7 @@ public sealed partial class ZeusRepository
                    CONVERT(bit,COALESCE(a.ManejaSerial,0)),CONVERT(bit,CASE WHEN a.ManejaLote=1 OR a.RequiereVencimiento=1 OR l.LoteId IS NOT NULL THEN 1 ELSE 0 END),
                    CONVERT(bit,CASE WHEN l.UbicacionId IS NOT NULL OR b.UsaUbicaciones=1 THEN 1 ELSE 0 END),
                    d.Cantidad,l.CantidadDocumento,l.CantidadBase,l.FactorAUnidadBase,d.PrecioUnitario,d.SubtotalBruto,d.Descuento,d.Impuesto,d.Cargo,
-                   d.Retencion,d.TotalNeto,l.CostoTotalCapitalizable,l.RecepcionMercanciaLineaId
+                   d.Retencion,d.TotalNeto,l.CostoTotalCapitalizable,l.RecepcionMercanciaLineaId,d.Descripcion
             FROM inv.RecepcionMercancia r WITH(HOLDLOCK)
             JOIN comp.DocumentoProveedorLinea d WITH(HOLDLOCK)
               ON d.EmpresaId=r.EmpresaId AND d.DocumentoProveedorId=r.DocumentoProveedorId
@@ -120,7 +121,8 @@ public sealed partial class ZeusRepository
                     ReadOptionalText(reader, 4), reader.GetBoolean(5), reader.GetBoolean(6), reader.GetBoolean(7), reader.GetDecimal(8),
                     ReadOptionalDecimal(reader, 9), ReadOptionalDecimal(reader, 10), ReadOptionalDecimal(reader, 11), reader.GetDecimal(12),
                     reader.GetDecimal(13), reader.GetDecimal(14), reader.GetDecimal(15), reader.GetDecimal(16), reader.GetDecimal(17),
-                    reader.GetDecimal(18), ReadOptionalDecimal(reader, 19), reader.IsDBNull(20) ? null : reader.GetInt64(20)));
+                    reader.GetDecimal(18), ReadOptionalDecimal(reader, 19), reader.IsDBNull(20) ? null : reader.GetInt64(20),
+                    reader.GetString(21)));
                 if (sourceLines.Count > 1000)
                     throw new ArgumentException("La entrada supera las 1.000 líneas admitidas por el registro automático.");
             }
@@ -140,41 +142,51 @@ public sealed partial class ZeusRepository
             }
         }
 
-        if (sourceLines.Count == 0 || sourceLines.Any(line => line.Classification != "INVENTARIO"))
-            throw new ArgumentException("La entrada debe contener únicamente mercancía. Las facturas con servicios u otros conceptos necesitan conciliación en la integración de inventario.");
-        if (sourceLines.Count != header.GoodsLines || sourceLines.GroupBy(line => line.Number).Any(lines => lines.Count() != 1))
+        if (sourceLines.Count(line=>line.ReceiptLineId.HasValue) != header.GoodsLines ||
+            sourceLines.GroupBy(line => line.Number).Any(lines => lines.Count() != 1))
             throw new ArgumentException("La distribución de la entrada debe tener una sola recepción por línea de factura.");
         if (sourceLines.Any(line => line.Charge != 0 || line.Withholding != 0))
             throw new ArgumentException("Las compras con cargos o retenciones requieren enviar sus conceptos fiscales a inventario.");
 
-        var lineRates = ReadInventoryReceiptTaxRates(header.Xml, sourceLines);
+        var (lineTaxes,headerTaxes) = ReadInventoryReceiptTaxes(header.Xml, sourceLines);
         var chassis = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var lines = sourceLines.Select(line => BuildInventoryReceiptLine(line, lineRates,
-            line.ReceiptLineId is long id ? units.GetValueOrDefault(id) ?? [] : [], chassis)).ToArray();
-        if (sourceLines.Sum(line => line.Tax) != header.Tax || sourceLines.Sum(line => line.Net + line.Tax) != header.Total)
+        var lines = sourceLines.Select(line => BuildInventoryReceiptLine(line, lineTaxes,
+            line.ReceiptLineId is long id ? units.GetValueOrDefault(id) ?? [] : [], chassis,settings.ConceptoFleteInventario)).ToArray();
+        if(!lines.Any(line=>line.ConceptoFlete is null))
+            throw new ArgumentException("La entrada debe contener al menos una línea de mercancía.");
+        if (sourceLines.Sum(line => line.Net) + header.Tax != header.Total)
             throw new ArgumentException("Las líneas de mercancía y su IVA deben cuadrar exactamente con el total de la factura.");
+        var adjustment = ReadInventoryVatAdjustment(header.Tax,lines,lineTaxes,headerTaxes);
 
         return new(header.Server, header.InventoryDatabase, header.AccountingDatabase, source, series,
             InventoryReceiptText(settings.UsuarioZeus, 50, "usuario de inventario"),
             InventoryReceiptText(settings.UnidadNegocio, 25, "unidad de negocio"),
             InventoryReceiptText(settings.TipoFactura, 3, "tipo de factura"), header.Currency.Trim(), supplier, invoice, header.Reference,
-            header.PostedOn, header.IssuedOn, header.DueOn, header.Total, settings.PlantillaArticuloInventario, lines);
+            header.PostedOn, header.IssuedOn, header.DueOn, header.Total, settings.PlantillaArticuloInventario, lines,adjustment);
     }
 
     private static ZeusInventoryReceiptLine BuildInventoryReceiptLine(InventoryReceiptSourceLine line,
-        IReadOnlyDictionary<int, decimal> xmlRates, IReadOnlyList<InventoryReceiptUnit> units, HashSet<string> chassis)
+        IReadOnlyList<ZeusTax> xmlTaxes, IReadOnlyList<InventoryReceiptUnit> units, HashSet<string> chassis,string? freightConcept)
     {
-        if (line.RequiresLot || line.TracksLocation)
+        // The historical receipt classified this supplier description as an inventory item.
+        var freight=(line.Classification is "COSTO_ADQUISICION" or "INVENTARIO") && IsInventoryFreight(line.Description);
+        if(freight)
+            freightConcept=InventoryReceiptText(freightConcept,30,"el código del concepto de flete en Integraciones");
+        else if(line.Classification!="INVENTARIO")
+            throw new ArgumentException($"La línea {line.Number} requiere un concepto de compra homologado en inventario.");
+
+        if ((!freight && line.TracksLocation) || line.RequiresLot)
             throw new ArgumentException($"La línea {line.Number} requiere una distribución de lotes o ubicaciones compatible con el sistema de inventario.");
-        if (line.Warehouse is null)
+        if (!freight && line.Warehouse is null)
             throw new ArgumentException($"Vincula la bodega de la línea {line.Number} con una bodega activa de la base de inventario actual.");
-        if (line.ReceivedQuantity != line.OrderedQuantity || line.BaseQuantity is not > 0 ||
-            line.UnitFactor is not > 0 || line.CapitalizedCost != line.Net)
+        if ((!freight && (line.ReceivedQuantity != line.OrderedQuantity || line.BaseQuantity is not > 0 ||
+            line.UnitFactor is not > 0 || line.CapitalizedCost != line.Net)) ||
+            (freight && (line.RequiresSerial || units.Count>0 || line.OrderedQuantity<=0 || decimal.Round(line.Price,2)!=line.Price)))
             throw new ArgumentException($"La línea {line.Number} no concilia en cantidad o costo entre la factura y la recepción.");
 
-        var quantity = line.BaseQuantity.Value;
+        var quantity = freight ? line.OrderedQuantity : line.BaseQuantity!.Value;
         var (series, presentation) = BuildInventoryMotorcycleSeries(line.Number, line.RequiresSerial, quantity, units, chassis);
-        var unitPrice = decimal.Round(line.Price / line.UnitFactor.Value, 6, MidpointRounding.AwayFromZero);
+        var unitPrice = freight ? line.Price : decimal.Round(line.Price / line.UnitFactor!.Value, 6, MidpointRounding.AwayFromZero);
         if (quantity >= 1_000_000_000_000m || unitPrice is <= 0 or >= 1_000_000_000_000m ||
             InventoryMoney(quantity * unitPrice) != line.Subtotal ||
             line.Subtotal <= line.Discount || line.Subtotal - line.Discount != line.Net)
@@ -184,15 +196,33 @@ public sealed partial class ZeusRepository
         if (InventoryMoney(quantity * unitPrice * discount / 100) != line.Discount)
             throw new ArgumentException($"El descuento de la línea {line.Number} no se puede reproducir con la precisión de inventario.");
 
-        var rate = xmlRates.TryGetValue(line.Number, out var savedRate)
-            ? savedRate : line.Tax == 0 ? 0 : ResolveInventoryManualTax(line.Number, line.Net, line.Tax);
-        if (rate is < 0 or > 100 || decimal.Round(rate, 6) != rate || InventoryMoney(line.Net * rate / 100) != line.Tax)
-            throw new ArgumentException($"El IVA de la línea {line.Number} requiere un ajuste de redondeo que debe revisarse antes de enviarla.");
+        var detailTaxes = xmlTaxes.Where(tax => tax.BodegaId == line.Number).ToArray();
+        var candidates = (detailTaxes.Length>0?detailTaxes:xmlTaxes.Where(tax=>tax.BodegaId is null))
+            .Select(tax=>tax.Tarifa).Distinct().ToArray();
+        var rate = line.Tax==0&&detailTaxes.Length==0 ? 0
+            : candidates.Length==1 ? candidates[0]
+            : xmlTaxes.Count==0 ? ResolveInventoryManualTax(line.Number,line.Net,line.Tax)
+            : throw new ArgumentException($"El XML no asocia una tarifa de IVA única a la línea {line.Number}.");
+        var documented = detailTaxes.Length>0&&detailTaxes.Sum(tax=>tax.Base)==line.Net&&detailTaxes.Sum(tax=>tax.Valor)==line.Tax;
+        if (rate is < 0 or > 100 || decimal.Round(rate, 6) != rate ||
+            (InventoryMoney(line.Net*rate/100)!=line.Tax&&(!documented||!ZeusInventoryVat.Matches(line.Net,rate,line.Tax))))
+            throw new ArgumentException($"El IVA de la línea {line.Number} no coincide con la base, la tarifa y el redondeo del XML guardado.");
 
+        if(freight)
+            return new(line.Number,freightConcept!,InventoryReceiptText(line.Description,200,$"descripción de la línea {line.Number}"),
+                "",null,null,quantity,unitPrice,discount,rate,false,false,IvaDeclarado:line.Tax,ConceptoFlete:freightConcept);
         return new(line.Number, InventoryReceiptText(line.Code, 50, $"código de la línea {line.Number}"),
             InventoryReceiptText(line.Name, 100, $"nombre del artículo de la línea {line.Number}"),
             InventoryReceiptText(line.Warehouse, 30, $"bodega de la línea {line.Number}"), null, null, quantity, unitPrice,
-            discount, rate, line.RequiresSerial, false, series, presentation);
+            discount, rate, line.RequiresSerial, false, series, presentation,line.Tax);
+    }
+
+    private static bool IsInventoryFreight(string description)
+    {
+        var text=description.Trim();
+        return text.Equals("Manejo de Transporte",StringComparison.OrdinalIgnoreCase) ||
+            text.Equals("Flete",StringComparison.OrdinalIgnoreCase) ||
+            text.Equals("Fletes",StringComparison.OrdinalIgnoreCase);
     }
 
     private static (IReadOnlyList<string>? Series, string? Presentation) BuildInventoryMotorcycleSeries(int line, bool requiresSerial,
@@ -238,25 +268,44 @@ public sealed partial class ZeusRepository
         return (series, missingProfile ? null : presentation);
     }
 
-    private static IReadOnlyDictionary<int, decimal> ReadInventoryReceiptTaxRates(string? xml, IReadOnlyList<InventoryReceiptSourceLine> lines)
+    private static (ZeusTax[] Details,ZeusTax[] Header) ReadInventoryReceiptTaxes(string? xml, IReadOnlyList<InventoryReceiptSourceLine> lines)
     {
-        if (string.IsNullOrWhiteSpace(xml)) return new Dictionary<int, decimal>();
+        if (string.IsNullOrWhiteSpace(xml)) return ([],[]);
         var lineKeys = lines.ToDictionary(line => line.Number.ToString(CultureInfo.InvariantCulture), line => (long?)line.Number);
-        var taxes = ZeusXmlTaxes.Parse(xml, lineKeys, 0).Impuestos;
-        if (taxes.Any(tax => tax.Concepto != "IVA"))
+        var taxes = ZeusXmlTaxes.ParseWithHeaderTaxes(xml,lineKeys,out var header).Impuestos;
+        if (taxes.Concat(header).Any(tax => tax.Concepto != "IVA"))
             throw new ArgumentException("La factura contiene impuestos adicionales al IVA que requieren una homologación fiscal de inventario.");
-        var rates = new Dictionary<int, decimal>();
-        foreach (var line in lines)
+        return (taxes,header);
+    }
+
+    internal static decimal ReadInventoryVatAdjustment(decimal invoiceTax,IReadOnlyList<ZeusInventoryReceiptLine> lines,
+        IReadOnlyList<ZeusTax> itemTaxes,IReadOnlyList<ZeusTax> headerTaxes)
+    {
+        var adjustment=invoiceTax-lines.Sum(line=>line.IvaDeclarado??0);
+        if(adjustment==0)return 0;
+        var taxable=lines.Where(line=>line.IvaPct>0).ToArray();
+        const string message="El IVA declarado en las líneas y en el total de la factura excede el ajuste al peso verificable con el XML.";
+        if(headerTaxes.Count==0||headerTaxes.Sum(tax=>tax.Valor)!=invoiceTax||ZeusInventoryVat.Round(adjustment,2)!=adjustment
+            ||!taxable.Select(line=>line.IvaPct).ToHashSet().SetEquals(headerTaxes.Where(tax=>tax.Tarifa>0).Select(tax=>tax.Tarifa))
+            ||headerTaxes.Any(tax=>!ZeusInventoryVat.Matches(tax.Base,tax.Tarifa,tax.Valor)))
+            throw new ArgumentException(message);
+        foreach(var group in taxable.GroupBy(line=>line.IvaPct))
         {
-            var candidates = taxes.Where(tax => tax.BodegaId == line.Number).Select(tax => tax.Tarifa).Distinct().ToArray();
-            if (candidates.Length == 0 && line.Tax == 0) continue;
-            if (candidates.Length == 0)
-                candidates = taxes.Where(tax => tax.BodegaId is null).Select(tax => tax.Tarifa).Distinct().ToArray();
-            if (candidates.Length != 1)
-                throw new ArgumentException($"El XML no asocia una tarifa de IVA única a la línea {line.Number}.");
-            rates.Add(line.Number, candidates[0]);
+            var byRate=headerTaxes.Where(tax=>tax.Tarifa==group.Key).Sum(tax=>tax.Valor);
+            decimal limit=0;
+            foreach(var line in group)
+            {
+                var net=ZeusInventoryVat.Net(line);
+                var vat=line.IvaDeclarado??0;
+                var detail=itemTaxes.Where(tax=>tax.BodegaId==line.Numero&&tax.Tarifa==line.IvaPct).ToArray();
+                if(detail.Length==0||detail.Sum(tax=>tax.Base)!=net||detail.Sum(tax=>tax.Valor)!=vat||!ZeusInventoryVat.Matches(net,line.IvaPct,vat))
+                    throw new ArgumentException(message);
+                limit+=ZeusInventoryVat.RoundingLimit(net,line.IvaPct,vat);
+            }
+            if(Math.Abs(byRate-group.Sum(line=>line.IvaDeclarado??0))>limit)
+                throw new ArgumentException(message);
         }
-        return rates;
+        return adjustment;
     }
 
     private static decimal ResolveInventoryManualTax(int line, decimal basis, decimal tax)

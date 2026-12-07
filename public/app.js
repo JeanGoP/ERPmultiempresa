@@ -2388,7 +2388,7 @@ function extractCustomRetentions(root) {
 
 function inferLineClassification(description) {
   const normalized = String(description || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  if (/flete|transporte de mercanc|acarreo|seguro de transporte|nacionalizacion|arancel/.test(normalized)) return 'acquisition-cost';
+  if (/flete|manejo de transporte|transporte de mercanc|acarreo|seguro de transporte|nacionalizacion|arancel/.test(normalized)) return 'acquisition-cost';
   if (/servicio|honorario|asesoria|consultoria|mantenimiento|reparacion|vigilancia|arrendamiento|comision|publicidad/.test(normalized)) return 'service';
   return 'inventory';
 }

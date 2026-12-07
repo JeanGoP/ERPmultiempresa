@@ -135,6 +135,7 @@ function zeusRenderSettings(){
     <section class="zeus-card"><h2>Entradas desde inventario</h2><div class="zeus-grid">
     <label class="zeus-toggle"><input name="entradasDesdeInventario" type="checkbox" ${s.entradasDesdeInventario?'checked':''}><span><strong>Registrar entradas y su comprobante desde inventario</strong></span></label>
     <label>Código de artículo modelo para altas nuevas<input name="plantillaArticuloInventario" maxlength="50" value="${zeusEscape(s.plantillaArticuloInventario||'')}"></label>
+    <label>Código del concepto de flete<input name="conceptoFleteInventario" maxlength="30" value="${zeusEscape(s.conceptoFleteInventario||'')}"></label>
     </div></section>
     <section class="zeus-card zeus-save"><label class="zeus-toggle"><input name="habilitado" type="checkbox" ${s.habilitado?'checked':''}><span><strong>Activar los envíos automáticos</strong><small>Activa después de revisar las cuentas y probar la conexión. El despachador debe estar habilitado en el servidor.</small></span></label><button type="submit" class="button primary">Guardar configuración de empresa</button></section></form>`;
 }
@@ -142,6 +143,7 @@ function zeusReadSettings(){
   const form=$('#zeusSettingsForm'),s={habilitado:form.elements.habilitado.checked};
   s.entradasDesdeInventario=form.elements.entradasDesdeInventario?.checked||false;
   s.plantillaArticuloInventario=form.elements.plantillaArticuloInventario?.value.trim()||null;
+  s.conceptoFleteInventario=form.elements.conceptoFleteInventario?.value.trim()||null;
   ['servidorEsperado','baseEsperada','usuarioZeus'].forEach(k=>s[k]=zeusUI.settings[k]??'');
   ['fuente','serie','unidadNegocio','tipoFactura'].forEach(k=>s[k]=zeusUI.settings[k]??'');
   s.cuentas=zeusUI.settings.cuentas.filter(rule=>rule.concepto!=='PROVEEDOR'&&!['ANTICIPO','ANTICIPO_SOAT','ANTICIPO_MATRICULA','INTERES_MORA','INGRESO_RETENCION_MOTO','DESCUENTO_PRONTO_PAGO'].includes(rule.concepto)&&!zeusRetentionConcepts[rule.concepto]).map(rule=>({...rule}));

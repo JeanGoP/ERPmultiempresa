@@ -15,6 +15,13 @@ public static class ZeusXmlTaxes
     private static string Value(XElement parent,string name)=>parent.Elements().FirstOrDefault(e=>e.Name.LocalName==name)?.Value.Trim()??"";
     private static decimal Number(string value)=>decimal.TryParse(value,NumberStyles.AllowDecimalPoint|NumberStyles.AllowLeadingSign,CultureInfo.InvariantCulture,out var n)?n:throw new ArgumentException("El XML no contiene una base, tarifa o valor de impuesto válido para el sistema contable.");
     public static ZeusPreviewRequest Parse(string? xml,IReadOnlyDictionary<string,long?> warehouses,decimal savedRetention)
+        => ParseCore(xml,warehouses,savedRetention,false,out _);
+
+    internal static ZeusPreviewRequest ParseWithHeaderTaxes(string xml,IReadOnlyDictionary<string,long?> warehouses,out ZeusTax[] headerTaxes)
+        => ParseCore(xml,warehouses,0,true,out headerTaxes);
+
+    private static ZeusPreviewRequest ParseCore(string? xml,IReadOnlyDictionary<string,long?> warehouses,decimal savedRetention,
+        bool readHeaderTaxes,out ZeusTax[] headerTaxes)
     {
         if(string.IsNullOrWhiteSpace(xml))throw new ArgumentException("No hay XML guardado para obtener el desglose contable. La entrada ERP se conserva; requiere revisión de integración.");
         XElement root;
@@ -63,7 +70,9 @@ public static class ZeusXmlTaxes
             if(!warehouses.TryGetValue(id,out var warehouse))throw new ArgumentException("Las líneas del XML no coinciden con las líneas guardadas de la entrada.");
             taxes.AddRange(Extract(line,false,warehouse));retentions.AddRange(Extract(line,true,null));
         }
-        if(taxes.Count==0)taxes=Extract(root,false,null);
+        var header=taxes.Count==0||readHeaderTaxes?Extract(root,false,null):[];
+        headerTaxes=header.ToArray();
+        if(taxes.Count==0)taxes=header;
         var headerRetentions=Extract(root,true,null);if(headerRetentions.Count>0)retentions=headerRetentions;
         if(savedRetention==0)retentions.Clear();
         if(ZeusTaxRounding.Money(retentions.Sum(t=>t.Valor))!=savedRetention&&retentions.Sum(t=>ZeusTaxRounding.Money(t.Valor))!=savedRetention)

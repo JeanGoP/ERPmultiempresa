@@ -13,6 +13,7 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
     private const string Rejected = "RECHAZADO";
     private const string Uncertain = "INCIERTO";
     internal sealed record Article(string Presentacion,string? Grupo,string? Tipo,string? Valorizacion,bool ExigeSerie=false);
+    internal sealed record Concept(string Codigo,string Detalle,decimal Cantidad,decimal Precio,decimal Descuento,decimal Total);
     private sealed record Entry(decimal Consecutivo,string Documento,string Fuente,DateOnly Fecha,string Proveedor,string Factura,
         string Estado,string? Marcador);
 
@@ -32,9 +33,10 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
             var marker=Marker(key);
             await AcquireLockAsync(connection,transaction,receipt,ct);
             var existing=await ReadEntryAsync(connection,transaction,receipt,marker,ct);
+            var concepts=await ReadConceptsAsync(connection,transaction,receipt,ct);
             if(existing is not null)
             {
-                await VerifyAsync(connection,transaction,ledgerPrefix,receipt,existing,marker,ct);
+                await VerifyAsync(connection,transaction,ledgerPrefix,receipt,existing,marker,concepts,ct);
                 await transaction.RollbackAsync(CancellationToken.None);
                 return new(Confirmed,existing.Fuente,existing.Documento,existing.Consecutivo,null);
             }
@@ -42,7 +44,7 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
             var articles=new Dictionary<string,Article>(StringComparer.OrdinalIgnoreCase);
             var pending=new List<(ZeusInventoryReceiptLine Line,Article Template)>();
             Article? template=null;
-            foreach(var group in receipt.Lineas.GroupBy(line=>line.Codigo,StringComparer.OrdinalIgnoreCase))
+            foreach(var group in receipt.Productos.GroupBy(line=>line.Codigo,StringComparer.OrdinalIgnoreCase))
             {
                 var line=group.First();
                 if(group.Any(item=>item.RequiereSerial!=line.RequiereSerial||!Same(item.PresentacionNueva,line.PresentacionNueva)))
@@ -79,13 +81,13 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
                     throw new InvalidOperationException($"Inventario no confirmó el alta del artículo {line.Codigo} con los datos de la plantilla.");
                 articles.Add(line.Codigo,article);
             }
-            var xml=EntryXml(receipt,marker,currency,series,articles,lot);
+            var xml=EntryXml(receipt,marker,currency,series,articles,lot,concepts);
             writesStarted=true;
             var number=await CreateEntryAsync(connection,transaction,xml,ct);
             var entry=await ReadEntryAsync(connection,transaction,receipt,marker,ct);
             if(entry is null||entry.Consecutivo!=number)
                 throw new InvalidOperationException("Inventario no confirmó el consecutivo y la referencia de la entrada.");
-            await VerifyAsync(connection,transaction,ledgerPrefix,receipt,entry,marker,ct,lot);
+            await VerifyAsync(connection,transaction,ledgerPrefix,receipt,entry,marker,concepts,ct,lot);
             commitStarted=true;
             await transaction.CommitAsync(ct);
             return new(Confirmed,entry.Fuente,entry.Documento,entry.Consecutivo,null);
@@ -120,7 +122,8 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
             var entry=await ReadEntryAsync(connection,transaction,receipt,marker,ct);
             if(entry is null)
                 return new(Uncertain,null,null,null,"Inventario aún no confirma una entrada con la referencia de este envío.");
-            await VerifyAsync(connection,transaction,LedgerPrefix(receipt.BaseContable),receipt,entry,marker,ct);
+            var concepts=await ReadConceptsAsync(connection,transaction,receipt,ct);
+            await VerifyAsync(connection,transaction,LedgerPrefix(receipt.BaseContable),receipt,entry,marker,concepts,ct);
             return new(Confirmed,entry.Fuente,entry.Documento,entry.Consecutivo,null);
         }
         catch(Exception error) when(error is ArgumentException or InvalidOperationException or SqlException)
@@ -323,8 +326,52 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
         return value;
     }
 
+    private static async Task<IReadOnlyList<Concept>> ReadConceptsAsync(SqlConnection connection,SqlTransaction tx,
+        ZeusInventoryReceiptSnapshot receipt,CancellationToken ct)
+    {
+        var freight=receipt.Fletes.FirstOrDefault()?.ConceptoFlete;
+        if(freight is null&&receipt.AjusteAlPeso==0)return [];
+        await using var cmd=Command(connection,tx,"""
+            SELECT RTRIM(Codigo) FROM dbo.Concepto WITH(HOLDLOCK)
+            WHERE Tipo=2 AND Codigo=@Freight AND RTRIM(DBCR) COLLATE Latin1_General_100_CI_AI='DEBITO';
+            SELECT RTRIM(Codigo) FROM dbo.Concepto WITH(HOLDLOCK)
+            WHERE Tipo=2 AND LTRIM(RTRIM(Nombre)) COLLATE Latin1_General_100_CI_AI=@Name
+              AND AfectaInventario=0 AND RTRIM(DBCR) COLLATE Latin1_General_100_CI_AI=@Direction;
+            """);
+        cmd.Parameters.Add("@Freight",SqlDbType.VarChar,30).Value=(object?)freight??DBNull.Value;
+        cmd.Parameters.Add("@Name",SqlDbType.VarChar,30).Value=freight is null?"AJUSTE AL PESO":"IVA EN SERVICIOS";
+        cmd.Parameters.Add("@Direction",SqlDbType.VarChar,10).Value=freight is null&&receipt.AjusteAlPeso<0?"CREDITO":"DEBITO";
+        await using var reader=await cmd.ExecuteReaderAsync(ct);
+        if(freight is not null&&(!await reader.ReadAsync(ct)||await reader.ReadAsync(ct)))
+            throw new ArgumentException($"El concepto de flete {freight} debe identificar un concepto de débito de entrada en inventario.");
+        if(freight is not null&&receipt.IvaFletes==0)return BuildConcepts(receipt,null);
+        await reader.NextResultAsync(ct);
+        var code=await reader.ReadAsync(ct)?Text(reader,0):null;
+        if(string.IsNullOrWhiteSpace(code)||code.Length>30||await reader.ReadAsync(ct))
+            throw new ArgumentException(freight is not null
+                ? "Configura un único concepto IVA en servicios para el IVA de fletes en la entrada de inventario."
+                : "Configura un único concepto Ajuste al peso del signo requerido para conservar el valor de la factura.");
+        return BuildConcepts(receipt,code);
+    }
+
+    internal static IReadOnlyList<Concept> BuildConcepts(ZeusInventoryReceiptSnapshot receipt,string? taxOrAdjustmentCode)
+    {
+        var concepts=receipt.Fletes.Select(line=>new Concept(line.ConceptoFlete!,line.Nombre,line.Cantidad,
+            line.PrecioUnitario,line.DescuentoPct,ZeusInventoryVat.Net(line))).ToList();
+        var hasFreight=concepts.Count>0;
+        var amount=hasFreight?receipt.IvaFletes:Math.Abs(receipt.AjusteAlPeso);
+        if(amount==0)return concepts;
+        if(string.IsNullOrWhiteSpace(taxOrAdjustmentCode)||concepts.Any(concept=>Same(concept.Codigo,taxOrAdjustmentCode)))
+            throw new ArgumentException("El concepto de IVA o ajuste debe estar definido y ser distinto del flete.");
+        var detail=hasFreight
+            ? (receipt.AjusteAlPeso==0?"IVA DEL FLETE":"IVA DEL FLETE CON REDONDEO XML")
+            : "AJUSTE AL PESO";
+        concepts.Add(new(taxOrAdjustmentCode,detail,1,amount,0,amount));
+        return concepts;
+    }
+
     private static async Task VerifyAsync(SqlConnection connection,SqlTransaction tx,string ledgerPrefix,ZeusInventoryReceiptSnapshot receipt,
-        Entry entry,string marker,CancellationToken ct,string? lot=null)
+        Entry entry,string marker,IReadOnlyList<Concept> concepts,CancellationToken ct,string? lot=null)
     {
         if(entry.Consecutivo<=0||entry.Documento.Length is <1 or >10||!Same(entry.Fuente,receipt.Fuente)
             ||entry.Fecha!=receipt.FechaContable||!Same(entry.Estado,"Procesado")||!Same(entry.Marcador,marker))
@@ -332,28 +379,56 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
         await using var cmd=Command(connection,tx,$"""
             SELECT COUNT_BIG(*) FROM {ledgerPrefix}DOCUMENT
             WHERE FNTEDCTO=@Source AND NUMEDCTO=@Document AND TRY_CONVERT(date,FECHDCTO,111)=@Date
-              AND SUDBDCTO=@Total AND SUCRDCTO=@Total;
+              AND SUDBDCTO=@TotalComprobante AND SUCRDCTO=@TotalComprobante;
             SELECT COALESCE(SUM(CASE WHEN VALORTRA>0 THEN VALORTRA END),0),
                    COALESCE(-SUM(CASE WHEN VALORTRA<0 THEN VALORTRA END),0),
-                   COUNT_BIG(CASE WHEN VALORTRA<0 AND NUMEFAC=@Invoice AND (CLIPRV=@Supplier OR NITTRA=@Supplier) THEN 1 END)
+                   COALESCE(-SUM(CASE WHEN INDCPITRA='3' AND NUMEFAC=@Invoice AND (CLIPRV=@Supplier OR NITTRA=@Supplier) THEN VALORTRA END),0)
             FROM {ledgerPrefix}TRANSAC
             WHERE IDFUENTE=@Source AND NUMDOCTRA=@Document AND TRY_CONVERT(date,FECHATRA,111)=@Date AND BU=@BU AND STATUSTRA IN('AC','XA');
+            SELECT RTRIM(c.Codigo),COUNT_BIG(*),SUM(CONVERT(decimal(28,4),d.Total)),SUM(CONVERT(decimal(28,4),COALESCE(d.TotalIva,0)))
+            FROM dbo.DocumentoConcepto d JOIN dbo.Concepto c ON c.Id=d.Concepto AND c.Tipo=2
+            WHERE d.TipoDocumento=2 AND d.Documento=@Entry GROUP BY c.Codigo;
+            SELECT CONVERT(decimal(18,6),COALESCE(PorcentajeIVA,0)),SUM(CONVERT(decimal(28,4),COALESCE(TotalIVACompras,0)))
+            FROM dbo.MovimientoItems WHERE TipoDocumento=2 AND CodigoDocumento=@Entry
+            GROUP BY CONVERT(decimal(18,6),COALESCE(PorcentajeIVA,0));
             """);
         AddDocumentKey(cmd,receipt);
         cmd.Parameters.Add("@Source",SqlDbType.VarChar,2).Value=entry.Fuente;
         cmd.Parameters.Add("@Document",SqlDbType.VarChar,10).Value=entry.Documento;
         cmd.Parameters.Add("@Date",SqlDbType.Date).Value=receipt.FechaContable.ToDateTime(TimeOnly.MinValue);
         cmd.Parameters.Add("@BU",SqlDbType.VarChar,25).Value=receipt.UnidadNegocio;
-        var total=cmd.Parameters.Add("@Total",SqlDbType.Decimal);
+        var total=cmd.Parameters.Add("@TotalComprobante",SqlDbType.Decimal);
         total.Precision=20;
         total.Scale=4;
-        total.Value=receipt.TotalComprobante;
+        var journalTotal=receipt.Fletes.Any()?receipt.TotalComprobante:receipt.TotalComprobante-Math.Min(0,receipt.AjusteAlPeso);
+        total.Value=journalTotal;
+        var entryNumber=cmd.Parameters.Add("@Entry",SqlDbType.Decimal);
+        entryNumber.Precision=18;
+        entryNumber.Scale=0;
+        entryNumber.Value=entry.Consecutivo;
         await using(var reader=await cmd.ExecuteReaderAsync(ct))
         {
             if(!await reader.ReadAsync(ct)||reader.GetInt64(0)!=1||!await reader.NextResultAsync(ct)||!await reader.ReadAsync(ct)
-                ||reader.GetDecimal(0)!=receipt.TotalComprobante||reader.GetDecimal(1)!=receipt.TotalComprobante
-                ||reader.GetInt64(2)<1)
+                ||reader.GetDecimal(0)!=journalTotal||reader.GetDecimal(1)!=journalTotal
+                ||reader.GetDecimal(2)!=receipt.TotalComprobante)
                 throw new InvalidOperationException("El comprobante generado no coincide con el proveedor, la factura, el importe y el destino contable esperados.");
+            await reader.NextResultAsync(ct);
+            var expectedConcepts=concepts.GroupBy(concept=>concept.Codigo,StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(group=>group.Key,group=>(Count:group.LongCount(),Total:group.Sum(concept=>concept.Total)),StringComparer.OrdinalIgnoreCase);
+            while(await reader.ReadAsync(ct))
+                if(expectedConcepts.Remove(Text(reader,0)??"",out var expected)&&
+                    (reader.GetInt64(1)!=expected.Count||reader.GetDecimal(2)!=expected.Total||reader.GetDecimal(3)!=0))
+                    throw new InvalidOperationException("El importe de los conceptos de la entrada difiere del importe esperado.");
+            if(expectedConcepts.Count>0)throw new InvalidOperationException("Inventario no confirmó los conceptos de esta entrada.");
+            if(receipt.Productos.All(line=>line.IvaDeclarado.HasValue))
+            {
+                await reader.NextResultAsync(ct);
+                var expected=receipt.Productos.GroupBy(line=>line.IvaPct).ToDictionary(group=>group.Key,group=>group.Sum(line=>line.IvaDeclarado!.Value));
+                while(await reader.ReadAsync(ct))
+                    if(!expected.Remove(reader.GetDecimal(0),out var vat)||reader.GetDecimal(1)!=vat)
+                        throw new InvalidOperationException("El IVA de los productos registrado por inventario difiere del IVA de las líneas del XML.");
+                if(expected.Count>0)throw new InvalidOperationException("Inventario no confirmó el IVA de todos los productos de la entrada.");
+            }
         }
         await VerifyItemsAsync(connection,tx,receipt,entry.Consecutivo,ct,lot);
     }
@@ -374,9 +449,9 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
         id.Precision=18;
         id.Scale=0;
         id.Value=number;
-        var quantities=receipt.Lineas.GroupBy(line=>(line.Codigo.ToUpperInvariant(),line.Bodega.ToUpperInvariant()))
+        var quantities=receipt.Productos.GroupBy(line=>(line.Codigo.ToUpperInvariant(),line.Bodega.ToUpperInvariant()))
             .ToDictionary(group=>group.Key,group=>group.Sum(line=>line.Cantidad));
-        var series=receipt.Lineas.SelectMany(line=>(line.Series??[]).Select(pair=>(line.Codigo.ToUpperInvariant(),
+        var series=receipt.Productos.SelectMany(line=>(line.Series??[]).Select(pair=>(line.Codigo.ToUpperInvariant(),
             line.Bodega.ToUpperInvariant(),pair.ToUpperInvariant()))).ToHashSet();
         await using var reader=await cmd.ExecuteReaderAsync(ct);
         while(await reader.ReadAsync(ct))
@@ -398,7 +473,7 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
     }
 
     internal static string EntryXml(ZeusInventoryReceiptSnapshot receipt,string marker,string currency,string series,
-        IReadOnlyDictionary<string,Article> articles,string generalLot="0")
+        IReadOnlyDictionary<string,Article> articles,string generalLot="0",IReadOnlyList<Concept>? concepts=null)
     {
         var root=new XElement("EntradaMercancia",new XElement("Op","I"),new XElement("Cabecera",
             new XElement("Consecutivo",0),new XElement("NumeroDocumento",0),new XElement("Anotaciones",receipt.Referencia),
@@ -408,12 +483,17 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
             new XElement("Fuente",receipt.Fuente),new XElement("Serie",series),new XElement("Usuario",receipt.Usuario),
             new XElement("TipoFactura",receipt.TipoFactura),new XElement("Moneda",currency),new XElement("TasaCambio",1),
             new XElement("BU",receipt.UnidadNegocio),new XElement("DatoExterno2",marker)),
-            receipt.Lineas.Select(line=>new XElement("Productos",new XElement("CodigoArticulo",line.Codigo),
+            receipt.Productos.Select(line=>new XElement("Productos",new XElement("CodigoArticulo",line.Codigo),
                 new XElement("Presentacion",articles[line.Codigo].Presentacion),new XElement("CodigoBodega",line.Bodega),
                 new XElement("CodigoLote",line.Lote??generalLot),new XElement("CodigoUbicacion",line.Ubicacion??""),
                 new XElement("CodigoClasificacion",0),new XElement("CodigoReferencia",""),new XElement("Serial",string.Join(',',line.Series??[])),
                 new XElement("Detalle",line.Nombre),new XElement("Cantidad",line.Cantidad),new XElement("PorcentajeDcto",line.DescuentoPct),
-                new XElement("PorcentajeIva",line.IvaPct),new XElement("PrecioUnidad",line.PrecioUnitario),new XElement("Linea",line.Numero))));
+                new XElement("PorcentajeIva",line.IvaPct),new XElement("PrecioUnidad",line.PrecioUnitario),new XElement("Linea",line.Numero))),
+            (concepts??[]).Select(concept=>new XElement("Servicios",new XElement("CodigoServicios",concept.Codigo),
+                new XElement("Detalle",concept.Detalle),new XElement("Cantidad",concept.Cantidad),
+                new XElement("PrecioUnidad",concept.Precio),new XElement("PorcentajeDcto",concept.Descuento),
+                new XElement("PorcentajeIva",0),new XElement("BaseRetencion",0),new XElement("PorcentajeImpuesto",0),
+                new XElement("Moneda",currency),new XElement("Proveedor",receipt.Proveedor))));
         return root.ToString(SaveOptions.DisableFormatting);
     }
 
@@ -435,28 +515,39 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
             ||receipt.Vencimiento<receipt.FechaFactura||receipt.TotalComprobante is <=0 or >=10_000_000_000_000_000m
             ||decimal.Round(receipt.TotalComprobante,4)!=receipt.TotalComprobante)
             throw new ArgumentException("Completa el proveedor, la factura y la configuración contable de una entrada en COP.");
-        if(receipt.Lineas.Count==0||receipt.Lineas.Select(line=>line.Numero).Distinct().Count()!=receipt.Lineas.Count
-            ||receipt.Lineas.Any(line=>line.Numero<=0||!Safe(line.Codigo,50)||!Safe(line.Nombre,200)||!Safe(line.Bodega,30)
+        if(!receipt.Productos.Any()||receipt.Lineas.Select(line=>line.Numero).Distinct().Count()!=receipt.Lineas.Count
+            ||receipt.Lineas.Any(line=>line.Numero<=0||!Safe(line.Codigo,50)||!Safe(line.Nombre,200)
                 ||line.Cantidad<=0||line.PrecioUnitario<0||line.IvaPct is <0 or >100||line.DescuentoPct is <0 or >100
                 ||!DecimalScale(line.Cantidad)||!DecimalScale(line.PrecioUnitario)||!DecimalScale(line.DescuentoPct)||!DecimalScale(line.IvaPct)
                 ||line.Ubicacion is not null&&!Safe(line.Ubicacion,30)||line.PresentacionNueva is not null&&!Safe(line.PresentacionNueva,150)))
             throw new ArgumentException("La entrada contiene cantidades, valores, bodegas o códigos incompatibles con el contrato de inventario.");
+        if(receipt.Productos.Any(line=>!Safe(line.Bodega,30))
+            ||receipt.Fletes.Select(line=>line.ConceptoFlete).Distinct(StringComparer.OrdinalIgnoreCase).Count()>1
+            ||receipt.Fletes.Any(line=>!Safe(line.ConceptoFlete,30)||line.RequiereSerial||!line.IvaDeclarado.HasValue
+                ||decimal.Round(line.PrecioUnitario,2)!=line.PrecioUnitario||decimal.Round(ZeusInventoryVat.Net(line),2)!=ZeusInventoryVat.Net(line))
+            ||(receipt.Fletes.Any()&&(receipt.IvaFletes<0||decimal.Round(receipt.IvaFletes,2)!=receipt.IvaFletes)))
+            throw new ArgumentException("El flete y su IVA deben poder enviarse con el concepto y la precisión de inventario.");
         if(receipt.Lineas.Any(line=>line.RequiereLote||!string.IsNullOrWhiteSpace(line.Lote)))
             throw new ArgumentException("La entrada requiere una equivalencia de lotes antes de enviarla a inventario.");
         var pairs=receipt.Lineas.SelectMany(line=>line.Series??[]).ToArray();
         if(receipt.Lineas.Any(line=>line.RequiereSerial?(line.Series?.Count??0)!=line.Cantidad:(line.Series?.Count??0)>0)
             ||pairs.Any(pair=>!ValidSeriesPair(pair))||pairs.Distinct(StringComparer.OrdinalIgnoreCase).Count()!=pairs.Length)
             throw new ArgumentException("Registra un par de chasis/VIN y motor válido por cada unidad serializada, sin duplicados.");
-        var gross=receipt.Lineas.Sum(line=>
+        decimal gross=0,roundingLimit=0;
+        foreach(var line in receipt.Lineas)
         {
-            var value=line.Cantidad*line.PrecioUnitario;
-            var subtotal=decimal.Round(value,4,MidpointRounding.AwayFromZero);
-            var discount=decimal.Round(value*line.DescuentoPct/100,4,MidpointRounding.AwayFromZero);
-            var amount=subtotal-discount;
-            var tax=decimal.Round(amount*line.IvaPct/100,4,MidpointRounding.AwayFromZero);
-            return amount+tax;
-        });
-        if(gross!=receipt.TotalComprobante)
+            var net=ZeusInventoryVat.Net(line);
+            var vat=line.IvaDeclarado??ZeusInventoryVat.Round(net*line.IvaPct/100);
+            if(!ZeusInventoryVat.Matches(net,line.IvaPct,vat))
+                throw new ArgumentException("El IVA declarado de un producto difiere del redondeo de su tarifa.");
+            roundingLimit+=ZeusInventoryVat.RoundingLimit(net,line.IvaPct,vat);
+            gross+=net+vat;
+        }
+        if(receipt.AjusteAlPeso!=0&&receipt.Fletes.Any()&&
+            (!receipt.Fletes.Any(line=>line.IvaDeclarado>0)||receipt.Lineas.Where(line=>line.IvaPct>0).Select(line=>line.IvaPct).Distinct().Count()!=1))
+            throw new ArgumentException("El ajuste al IVA del flete requiere una sola tarifa gravada en la factura.");
+        if(gross+receipt.AjusteAlPeso!=receipt.TotalComprobante||Math.Abs(receipt.AjusteAlPeso)>roundingLimit
+            ||ZeusInventoryVat.Round(receipt.AjusteAlPeso,2)!=receipt.AjusteAlPeso)
             throw new ArgumentException("Los productos del XML nativo deben cuadrar con el total de la factura guardada.");
     }
 

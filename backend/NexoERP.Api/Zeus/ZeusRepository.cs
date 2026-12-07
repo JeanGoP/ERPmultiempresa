@@ -42,7 +42,11 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
         var template=input.Configuracion.PlantillaArticuloInventario?.Trim();
         if(template is {Length:>50}||template?.Any(char.IsControl)==true)
             throw new ArgumentException("Ingresa un código de artículo modelo válido de inventario.");
-        input=input with{Configuracion=input.Configuracion with{SucursalOperacion=null,PlantillaArticuloInventario=string.IsNullOrEmpty(template)?null:template}};
+        var freightConcept=input.Configuracion.ConceptoFleteInventario?.Trim();
+        if(freightConcept is {Length:>30}||freightConcept?.Any(char.IsControl)==true)
+            throw new ArgumentException("Ingresa un código de concepto de flete válido de inventario.");
+        input=input with{Configuracion=input.Configuracion with{SucursalOperacion=null,PlantillaArticuloInventario=string.IsNullOrEmpty(template)?null:template,
+            ConceptoFleteInventario=string.IsNullOrEmpty(freightConcept)?null:freightConcept}};
         ZeusJournal.Validate(input.Configuracion);
         if(input.OrdenCobroCartera is not null&&input.OrdenCobroCartera is not(CustomerPaymentPolicy.PerInvoice or CustomerPaymentPolicy.OldestAcrossInvoices))
             throw new ArgumentException("Selecciona un orden de cobro válido para la empresa.");
