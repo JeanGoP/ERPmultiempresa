@@ -13,7 +13,8 @@ public static class ZeusModule
         services.AddScoped<ZeusRepository>();services.AddSingleton<ZeusTransport>();
         services.AddSingleton<ZeusConnectionStore>();
         services.AddScoped<ZeusInventoryCatalog>();
-        services.AddScoped<ZeusInventoryArticleWriter>();
+        services.AddScoped<ZeusInventoryArticleImport>();
+        services.AddScoped<ZeusInventoryOpeningBalance>();
         services.AddScoped<ZeusInventoryArticleTrackingRepository>();
         services.AddScoped<ZeusInventoryWarehouseCatalog>();
         services.AddScoped<ZeusInventoryReceiptTransport>();

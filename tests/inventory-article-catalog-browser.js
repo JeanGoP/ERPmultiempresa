@@ -28,14 +28,26 @@ const { chromium } = require('playwright');
         const pagina = Number(url.searchParams.get('pagina'));
         const company = url.pathname.split('/')[4];
         const result = (items, hayMas = false) => ({ items, pagina, tamanoPagina: 50, hayMas });
-        calls.push({ route: url.pathname, q, pagina, cache: options.cache, signal: options.signal });
+        calls.push({ route: url.pathname, method: options.method || 'GET', q, pagina, cache: options.cache, signal: options.signal, body: options.body });
+        if (options.method === 'POST' && url.pathname.endsWith('/opening-balance')) {
+          return new Promise((resolve, reject) => {
+            window.completeOpeningBalance = yaAplicado => resolve({ movimientos: 112, unidades: 250, series: 32, valor: 12500.50, yaAplicado });
+            window.rejectOpeningBalance = () => reject(new Error('No hay un período abierto para esa fecha.'));
+          });
+        }
+        if (options.method === 'POST') {
+          return new Promise((resolve, reject) => {
+            window.completeCatalogImport = () => resolve({ total: 112, creados: 100, actualizados: 4, vinculados: 8 });
+            window.rejectCatalogImport = () => reject(new Error('La base de inventario no está disponible.'));
+          });
+        }
         if (company === '4') throw new Error('Configura la base de datos de inventario en Empresas.');
         if (q === 'ausente') return result([]);
         if (q === 'primero' || q === 'segundo & nuevo') {
           return new Promise(resolve => { pendingResponses[q] = () => resolve(result([{ codigo: q }])); });
         }
-        if (pagina === 2) return result([{ codigo: '00051', descripcion: 'Artículo B', activo: false }]);
-        return result([{ codigo: '00001', descripcion: '<img src=x>', codigoBarras: '0100', presentacion: 'Caja', activo: true }], true);
+        if (pagina === 2) return result([{ codigo: '00051', descripcion: 'Artículo B', manejaSeries: true, activo: false }]);
+        return result([{ codigo: '00001', descripcion: '<img src=x>', codigoBarras: '0100', presentacion: 'Caja', manejaSeries: false, activo: true }], true);
       };
       applyAccessControls();
     });
@@ -47,7 +59,14 @@ const { chromium } = require('playwright');
     const module = page.locator('#inventoryArticleCatalogModule');
     const rows = module.locator('tbody');
     const search = module.getByRole('searchbox');
-    const status = module.getByRole('status');
+    const status = module.locator('#inventoryArticleCatalogStatus');
+    const importButton = module.locator('#inventoryArticleCatalogImport');
+    const importStatus = module.locator('#inventoryArticleCatalogImportStatus');
+    const openingButton = module.locator('#inventoryArticleCatalogOpening');
+    const openingForm = module.locator('#inventoryArticleCatalogOpeningForm');
+    const openingDate = openingForm.getByLabel('Fecha contable');
+    const openingSubmit = openingForm.getByRole('button', { name: 'Confirmar saldo inicial' });
+    const openingStatus = module.locator('#inventoryArticleCatalogOpeningStatus');
     const inventoryTab = page.locator('[data-module="inventory"]');
     const opened = () => page.evaluate(selector => document.querySelector(selector).click(), nav);
 
@@ -58,14 +77,85 @@ const { chromium } = require('playwright');
       applyAccessControls();
     });
     await inventoryTab.click();
-    await page.getByRole('button', { name: 'Artículos de inventario', exact: true }).click();
+    await page.getByRole('button', { name: 'Catálogo de inventario', exact: true }).click();
+    await module.getByRole('heading', { name: 'Catálogo de inventario', exact: true }).waitFor();
     await rows.getByText('00001', { exact: true }).waitFor();
-    assert.deepEqual(await rows.locator('td').allTextContents(), ['00001', '<img src=x>', '0100', 'Caja', 'Activo']);
+    assert.equal(await importButton.isVisible(), false, 'Consultar inventario no autoriza importarlo');
+    assert.equal(await openingButton.isVisible(), false, 'Consultar inventario no autoriza una apertura');
+    assert.deepEqual(await rows.locator('td').allTextContents(), ['00001', '<img src=x>', '0100', 'Caja', 'No', 'Activo']);
     assert.equal(await rows.locator('img').count(), 0);
     await module.getByRole('button', { name: 'Siguiente' }).click();
     await rows.getByText('00051', { exact: true }).waitFor();
-    assert.deepEqual(await rows.locator('td').allTextContents(), ['00051', 'Artículo B', '—', '—', 'Inactivo']);
+    assert.deepEqual(await rows.locator('td').allTextContents(), ['00051', 'Artículo B', '—', '—', 'Sí', 'Inactivo']);
     assert.equal(await module.getByRole('button', { name: 'Siguiente' }).isDisabled(), true);
+
+    await page.evaluate(() => state.apiContext.permissionCodes.add('MAESTROS.ARTICULO.ADMINISTRAR'));
+    await opened();
+    assert.equal(await openingButton.isVisible(), false, 'Importar el maestro no autoriza aplicar el saldo inicial');
+    await search.fill('repuesto');
+    await search.press('Enter');
+    await rows.getByText('00001', { exact: true }).waitFor();
+    await module.getByRole('button', { name: 'Siguiente' }).click();
+    await rows.getByText('00051', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => calls.some(call => call.method === 'POST')), false);
+    await importButton.click();
+    await importStatus.getByText(/Importando a Nexo/).waitFor();
+    assert.equal(await importButton.isDisabled(), true);
+    assert.deepEqual(await page.evaluate(() => calls.filter(call => call.method === 'POST').map(({ route, q, pagina }) => ({ route, q, pagina }))), [
+      { route: '/api/v1/companies/3/inventory/article-catalog/import', q: null, pagina: 0 },
+    ]);
+    await page.evaluate(() => completeCatalogImport());
+    await importStatus.getByText('Importación completa. 112 revisados, 100 creados, 4 actualizados y 8 vinculados.').waitFor();
+    await rows.getByText('00051', { exact: true }).waitFor();
+    assert.equal(await search.inputValue(), 'repuesto');
+    assert.deepEqual(await page.evaluate(() => calls.filter(x => x.method === 'GET').slice(-1).map(x => [x.q,x.pagina])), [['repuesto', 2]]);
+    await importButton.click();
+    await page.evaluate(() => rejectCatalogImport());
+    await importStatus.getByText('La base de inventario no está disponible.').waitFor();
+    assert.equal(await importStatus.getAttribute('data-error'), 'true');
+    assert.equal(await importButton.isEnabled(), true);
+
+    await page.evaluate(() => state.apiContext.permissionCodes.add('INVENTARIO.CONTEO.APLICAR'));
+    await opened();
+    await search.fill('repuesto');
+    await search.press('Enter');
+    await rows.getByText('00001', { exact: true }).waitFor();
+    await module.getByRole('button', { name: 'Siguiente' }).click();
+    await rows.getByText('00051', { exact: true }).waitFor();
+    await openingButton.click();
+    await openingForm.waitFor();
+    await openingSubmit.click();
+    assert.equal(await page.evaluate(() => calls.some(call => call.route.endsWith('/opening-balance'))), false);
+    await openingDate.fill('2026-11-30');
+    const dismissOpening = page.waitForEvent('dialog').then(async dialog => {
+      assert.match(dialog.message(), /2026-11-30.*cantidades, los costos y las series.*una sola vez/);
+      await dialog.dismiss();
+    });
+    await Promise.all([dismissOpening, openingSubmit.click()]);
+    assert.equal(await page.evaluate(() => calls.some(call => call.route.endsWith('/opening-balance'))), false);
+    const confirmOpening = page.waitForEvent('dialog').then(dialog => dialog.accept());
+    await Promise.all([confirmOpening, openingSubmit.click()]);
+    await openingStatus.getByText(/Importando el catálogo y cargando el saldo/).waitFor();
+    assert.equal(await importButton.isDisabled(), true);
+    const openingCalls = await page.evaluate(() => calls.filter(call => call.route.endsWith('/opening-balance')));
+    assert.deepEqual(openingCalls.map(call => [call.route, JSON.parse(call.body)]), [
+      ['/api/v1/companies/3/inventory/article-catalog/opening-balance', { fechaContable: '2026-11-30' }],
+    ]);
+    await page.evaluate(() => completeOpeningBalance(false));
+    await openingStatus.getByText(/Saldo inicial registrado en Nexo.*112 movimientos, 250 unidades, 32 series/).waitFor();
+    await rows.getByText('00051', { exact: true }).waitFor();
+    assert.equal(await openingForm.isVisible(), false);
+    assert.equal(await search.inputValue(), 'repuesto');
+
+    await openingButton.click();
+    await openingDate.fill('2026-12-07');
+    const confirmAnotherOpening = page.waitForEvent('dialog').then(dialog => dialog.accept());
+    await Promise.all([confirmAnotherOpening, openingSubmit.click()]);
+    await page.evaluate(() => rejectOpeningBalance());
+    await openingStatus.getByText('No hay un período abierto para esa fecha.').waitFor();
+    assert.equal(await openingStatus.getAttribute('data-error'), 'true');
+    assert.equal(await openingSubmit.isEnabled(), true);
+    assert.equal(await openingDate.inputValue(), '2026-12-07');
 
     await search.fill('primero');
     await page.waitForFunction(() => pendingResponses.primero);
@@ -85,18 +175,24 @@ const { chromium } = require('playwright');
 
     await search.fill('primero');
     await page.waitForFunction(() => calls.filter(call => call.q === 'primero').length === 2);
+    await importButton.click();
+    await importStatus.getByText(/Importando a Nexo/).waitFor();
     await page.evaluate(() => {
       hideWorkspaces();
       state.erpSession.company = { id: 4 };
     });
     await opened();
     await status.getByText('Configura la base de datos de inventario en Empresas.').waitFor();
-    await page.evaluate(() => pendingResponses.primero());
+    await page.evaluate(() => {
+      pendingResponses.primero();
+      completeCatalogImport();
+    });
     assert.equal(await rows.getByText('primero', { exact: true }).count(), 0);
+    assert.equal(await importStatus.isVisible(), false);
     assert.equal(await search.inputValue(), '');
     await module.getByRole('button', { name: 'Reintentar' }).waitFor();
-    assert.ok(await page.evaluate(() => calls.every(call => /^\/api\/v1\/companies\/\d+\/inventory\/article-catalog$/.test(call.route) && call.cache === 'no-store')));
-    console.log('Catálogo de inventario en navegador: permisos, datos externos, paginación, búsqueda, cambio de empresa y reintento.');
+    assert.ok(await page.evaluate(() => calls.filter(call => call.method === 'GET').every(call => /^\/api\/v1\/companies\/\d+\/inventory\/article-catalog$/.test(call.route) && call.cache === 'no-store')));
+    console.log('Catálogo de inventario en navegador: permisos, búsqueda, importación, saldo inicial y cambio de empresa.');
   } finally {
     await browser.close();
   }

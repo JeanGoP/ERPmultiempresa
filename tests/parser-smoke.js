@@ -132,4 +132,46 @@ if (fs.existsSync(realSamplesDir)) {
   }
 }
 
-console.log('Pruebas correctas: extrae motor, chasis, VIN, colores, año modelo e impuestos retenidos.');
+// The same document payload is sent for drafts and for immediate posting.
+const fieldsEditor=vm.createContext({
+  document:{createElement:()=>({setAttribute(){},addEventListener(name,handler){this[name]=handler;}})},
+  buildDataTable:(headers,rows)=>({tBodies:[{rows:rows.map(row=>({cells:row.map(textContent=>({textContent,replaceChildren(input){this.input=input;}}))}))}]}),
+  invoiceCard:(title,description,table)=>({title,description,table}),
+  requireSupplierIdentity(){},mappedLine:()=>null,findById:()=>null,getCompanyMasterData:()=>({data:{articles:[]}}),
+  externalProductCode:item=>item.code,elements:{xmlInput:{value:'<Invoice />'}}
+});
+vm.runInContext(appSource.slice(appSource.indexOf('function documentTypeForApi('),appSource.indexOf('async function refreshPurchaseWorkflow(')),fieldsEditor);
+vm.runInContext(appSource.slice(appSource.indexOf('function savedPurchaseSerialRows('),appSource.indexOf('let savedPurchaseDetailVersion=')),fieldsEditor);
+const supplementInvoice={
+  number:'FACT-PRUEBA',documentType:'Invoice',supplier:{identification:'123'},totals:{},taxes:[],
+  items:[
+    {line:'1',code:'REF-01',classification:'inventory',serials:[{number:1,motor:'MOTOR-X',chassis:'CHASIS-X',vin:'VIN-X',raw:'Datos originales'}]},
+    {line:'2',code:'REF-02',classification:'inventory',serials:[{number:1,color:'AZUL',model:'2026'}]},
+    {line:'3',code:'S-01',classification:'service',serials:[{number:1}]},
+    {line:'4',code:'REF-04',classification:'inventory',serials:[{number:1}]}
+  ]
+};
+const serialCells=(card,index)=>card.table.tBodies[0].rows[index].cells;
+let serialCard=fieldsEditor.buildXmlSerialsCard(supplementInvoice,true);
+const [,colorCell,modelCell]=serialCells(serialCard,0).slice(6);
+assert.equal(serialCells(serialCard,0)[4].textContent,'MOTOR-X');
+assert.equal(colorCell.input.maxLength,80);
+assert.equal(modelCell.input.inputMode,'numeric');
+assert.strictEqual(serialCells(serialCard,1)[7].input,undefined);
+assert.strictEqual(serialCells(serialCard,2)[8].input,undefined);
+colorCell.input.value=' ROJO '; colorCell.input.input();
+modelCell.input.value='26'; modelCell.input.input();
+assert.throws(()=>fieldsEditor.buildSupplierDocumentPayload(supplementInvoice),/cuatro dígitos.*línea 1/);
+modelCell.input.value='2027'; modelCell.input.input();
+serialCard=fieldsEditor.buildXmlSerialsCard(supplementInvoice,true);
+assert.equal(serialCells(serialCard,0)[7].input.value,'ROJO');
+assert.equal(serialCells(serialCard,0)[8].input.value,'2027');
+const draftPayload=fieldsEditor.buildSupplierDocumentPayload(supplementInvoice,{bodegaId:3});
+assert.equal(draftPayload.xmlOriginal,'<Invoice />');
+assert.equal(draftPayload.bodegaId,3);
+assert.equal(draftPayload.lineas[3].seriales[0].modelo,null,'Asigna un año solo si se confirma');
+const reopened=fieldsEditor.savedPurchaseSerialRows({lineas:JSON.parse(JSON.stringify(draftPayload.lineas))})[0];
+assert.deepStrictEqual(Array.from(reopened.slice(5)),['MOTOR-X','CHASIS-X','VIN-X','ROJO','2027']);
+assert.equal(serialCells(fieldsEditor.buildXmlSerialsCard(supplementInvoice,false),0)[7].input,undefined);
+
+console.log('Pruebas correctas: extracción de XML y confirmación de campos faltantes de las motos para guardar y reabrir.');

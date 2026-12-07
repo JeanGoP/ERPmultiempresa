@@ -3,7 +3,7 @@ using Microsoft.Data.SqlClient;
 
 namespace NexoERP.Api.Zeus;
 
-public sealed record ZeusInventoryArticle(string Codigo, string? Descripcion, string? CodigoBarras, string? Presentacion, bool? Activo);
+public sealed record ZeusInventoryArticle(string Codigo, string? Descripcion, string? CodigoBarras, string? Presentacion, bool? Activo, bool? ManejaSeries);
 public sealed record ZeusInventoryArticlePage(IReadOnlyList<ZeusInventoryArticle> Items, int Pagina, int TamanoPagina, bool HayMas);
 
 public sealed class ZeusInventoryCatalog(ZeusConnectionStore connections)
@@ -11,11 +11,12 @@ public sealed class ZeusInventoryCatalog(ZeusConnectionStore connections)
     internal const int PageSize = 50;
     private const string ArticlesSql = """
         WITH Catalogo AS (
-            SELECT RTRIM(Codigo) AS Codigo,
+            SELECT ISNULL(RTRIM(Codigo),'') AS Codigo,
                 COALESCE(NULLIF(RTRIM(Nombre), ''), NULLIF(RTRIM(Descripcion), '')) AS Descripcion,
                 NULLIF(RTRIM(CodigoBarra), '') AS CodigoBarras,
                 NULLIF(RTRIM(Presentacion), '') AS Presentacion,
                 CONVERT(bit, CASE DesHabilitado WHEN 0 THEN 1 WHEN 1 THEN 0 END) AS Activo,
+                CONVERT(bit, ExigeSerie) AS ManejaSeries,
                 ROW_NUMBER() OVER (ORDER BY Codigo, IdArticulo) AS Fila
             FROM dbo.Articulo
             WHERE @Q = N''
@@ -25,7 +26,7 @@ public sealed class ZeusInventoryCatalog(ZeusConnectionStore connections)
                 OR CHARINDEX(@Q, CodigoBarra COLLATE Latin1_General_100_CI_AI) > 0
                 OR CHARINDEX(@Q, Presentacion COLLATE Latin1_General_100_CI_AI) > 0
         )
-        SELECT Codigo, Descripcion, CodigoBarras, Presentacion, Activo
+        SELECT Codigo, Descripcion, CodigoBarras, Presentacion, Activo, ManejaSeries
         FROM Catalogo WHERE Fila > @Offset AND Fila <= @Hasta ORDER BY Fila;
         """;
 
@@ -60,7 +61,7 @@ public sealed class ZeusInventoryCatalog(ZeusConnectionStore connections)
         while (await reader.ReadAsync(ct))
         {
             articles.Add(new(reader.GetString(0), ReadText(reader, 1), ReadText(reader, 2), ReadText(reader, 3),
-                reader.IsDBNull(4) ? null : reader.GetBoolean(4)));
+                reader.IsDBNull(4) ? null : reader.GetBoolean(4),reader.IsDBNull(5) ? null : reader.GetBoolean(5)));
         }
         var hasMore = articles.Count > PageSize;
         if (hasMore) articles.RemoveAt(PageSize);

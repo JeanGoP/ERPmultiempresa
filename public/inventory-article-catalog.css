@@ -3,13 +3,21 @@
   justify-content: start;
 }
 .inventory-article-catalog .cash-report-panel { padding: 14px; }
+.inventory-catalog-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.inventory-article-catalog .cash-report-heading .inventory-catalog-actions { justify-content: flex-end; }
+.inventory-catalog-actions button { max-width: 100%; white-space: normal; }
+.inventory-article-catalog .inventory-catalog-opening { grid-template-columns: minmax(0, 14rem) auto; align-items: end; }
+.inventory-catalog-opening p { grid-column: 1 / -1; margin: 0; color: #63766d; }
 .inventory-article-catalog .cash-report-table { margin-top: 0; }
-.inventory-article-catalog .cash-report-table table { min-width: 670px; }
+.inventory-article-catalog .cash-report-table table { min-width: 710px; }
 .inventory-article-catalog th:first-child { width: 15%; }
 .inventory-article-catalog th:nth-child(3) { width: 18%; }
 .inventory-article-catalog th:nth-child(4) { width: 16%; }
 .inventory-article-catalog th:last-child { width: 12%; }
 .inventory-article-catalog td { overflow-wrap: anywhere; }
 @media (max-width: 520px) {
-  .inventory-article-catalog .cash-report-filters { grid-template-columns: minmax(0, 1fr); }
+  .inventory-article-catalog .cash-report-filters, .inventory-article-catalog .inventory-catalog-opening { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 650px) {
+  .inventory-article-catalog .cash-report-heading .inventory-catalog-actions { justify-content: start; }
 }

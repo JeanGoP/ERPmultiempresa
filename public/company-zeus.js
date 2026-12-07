@@ -47,12 +47,12 @@ function companyZeusFields(form,record,token){
             :result.bodegasDisponibles===false
               ?' Revisa que exista Bodega y que el usuario SQL tenga permiso de lectura.'
               :'';
-          const articleStatus=result.altaArticuloDisponible===true
-            ?' Permiso de alta de artículos confirmado.'
-            :result.altaArticuloDisponible===false
-              ?' Revisa el permiso de ejecución de SpWSG_Articulo para crear artículos.'
+          const stockStatus=result.existenciasDisponibles===true
+            ?' Acceso de lectura a existencias y series confirmado.'
+            :result.existenciasDisponibles===false
+              ?' Revisa los permisos de lectura de Existencia y ExistenciaSeries para cargar el saldo inicial.'
               :'';
-          message.textContent=catalogStatus+warehousesStatus+articleStatus;
+          message.textContent=catalogStatus+warehousesStatus+stockStatus;
         }
       }else{
         message.textContent=result.contratoDisponible?`Conexión contable correcta a ${result.baseDatos}. No se contabilizó nada.`:`Conecta a ${result.baseDatos}, pero faltan objetos o permisos para la integración contable.`;

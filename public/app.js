@@ -2057,18 +2057,6 @@ function openMasterForm(record=null) {
   if(state.masterView==='articles'){
     addMasterField('Tipo de inventario','inventoryFamily','text',[['SIN_CLASIFICAR','Sin clasificar'],['MOTO','Motos'],['ELECTRO','Electrodomésticos'],['REPUESTO','Repuestos'],['OTRO','Otros']]);
     addMasterField('Marca','brandId','text',[['','Sin marca'],...(data.brands||[]).filter(x=>x.activa||x.id===record?.brandId).map(x=>[x.id,x.nombre])],false,false);
-    if(!editingArticle){
-      const presentation=addMasterField('Presentación en el catálogo de inventario','inventoryPresentation','text',null,true,false);
-      presentation.maxLength=150;
-      presentation.placeholder='Opcional. Si queda vacía, se usa la unidad base para el alta.';
-      const type=elements.masterRecordForm.elements.type;
-      const updatePresentation=()=>{
-        presentation.disabled=!['INVENTARIO','ACTIVO_FIJO'].includes(type.value);
-        presentation.parentElement.hidden=presentation.disabled;
-      };
-      type.addEventListener('change',updatePresentation);
-      updatePresentation();
-    }
   }
   if(state.masterView==='suppliers'||state.masterView==='clients'){
     const identification=elements.masterRecordForm.elements.identificationType;
@@ -2159,7 +2147,7 @@ async function saveMasterRecord(event) {
       path='clients';payload={...supplierApiPayload({identificationType:values.identificationType,identification:values.identification,name:values.name,verificationDigit:values.verificationDigit,commercialName:values.commercialName,taxResponsibility:values.taxResponsibility,taxSchemeCode:values.taxSchemeCode,taxSchemeName:values.taxSchemeName,address:values.address,cityCode:values.cityCode,city:values.city,departmentCode:values.departmentCode,department:values.department,postalCode:values.postalCode,countryCode:values.countryCode,country:values.country,contactName:values.contactName,phone:values.phone,email:values.email,website:values.website}),tipoPersona:values.personType,nombre1:values.firstName?.trim()||null,apellido1:values.lastName?.trim()||null,vendedorZeus:values.seller,tipoClienteZeus:values.clientType};
     }
     else if(state.masterView==='units'){path='units';payload={codigo:values.code.trim().toUpperCase(),nombre:values.name.trim(),simbolo:values.symbol.trim()};}
-    else if(state.masterView==='articles'){path='articles';payload={codigo:values.code.trim().toUpperCase(),descripcion:values.description.trim(),tipo:values.type,unidadBaseId:Number(values.unitId),manejaInventario:values.type==='SERVICIO'?false:checkbox('inventory'),manejaLote:checkbox('lot'),manejaSerial:checkbox('serial'),requiereVencimiento:checkbox('expiry'),pesoBaseKg:null,volumenBaseM3:null,porcentajeIvaVenta:values.ivaVenta===''?null:Number(values.ivaVenta),precioListaConIva:values.precioListaConIva===''?null:Number(values.precioListaConIva),tipoInventario:values.inventoryFamily||'SIN_CLASIFICAR',marcaId:values.brandId?Number(values.brandId):null,actualizarMarca:true,presentacionInventario:values.inventoryPresentation?.trim()||null};}
+    else if(state.masterView==='articles'){path='articles';payload={codigo:values.code.trim().toUpperCase(),descripcion:values.description.trim(),tipo:values.type,unidadBaseId:Number(values.unitId),manejaInventario:values.type==='SERVICIO'?false:checkbox('inventory'),manejaLote:checkbox('lot'),manejaSerial:checkbox('serial'),requiereVencimiento:checkbox('expiry'),pesoBaseKg:null,volumenBaseM3:null,porcentajeIvaVenta:values.ivaVenta===''?null:Number(values.ivaVenta),precioListaConIva:values.precioListaConIva===''?null:Number(values.precioListaConIva),tipoInventario:values.inventoryFamily||'SIN_CLASIFICAR',marcaId:values.brandId?Number(values.brandId):null,actualizarMarca:true};}
     else{path='item-mappings';payload={terceroId:Number(values.supplierId),codigoExterno:values.externalCode.trim(),descripcionExterna:values.externalDescription.trim()||null,articuloId:Number(values.articleId),unidadMedidaId:values.unitId?Number(values.unitId):null,factorAUnidadBase:Number(values.factor)||1};}
     if(state.masterView==='suppliers'){
       if(!['J','N'].includes(values.personType))throw new Error('Confirma el tipo de persona del proveedor.');
@@ -3008,11 +2996,50 @@ function buildInvoiceClassificationTable(invoice) {
 function mappedLine(invoice,item) { return mappingForLine(getCompanyMasterData().data,invoice,item); }
 function documentTypeForApi(value) { return ({Invoice:'FACTURA',CreditNote:'NOTA_CREDITO',DebitNote:'NOTA_DEBITO'})[value]||'FACTURA'; }
 
+const xmlSerialMissingFields = new WeakMap();
+function buildXmlSerialsCard(invoice, editable) {
+  const units = invoice.items.flatMap(item => item.serials.map(serial => ({ item, serial })));
+  if (!units.length) return null;
+
+  const table = buildDataTable(
+    ['Línea', 'Código', 'Moto #', 'Descripción', 'Motor', 'Chasis', 'VIN', 'Color', 'Modelo (año)'],
+    units.map(({ item, serial }) => [item.line, item.code, serial.number, item.description, serial.motor, serial.chassis, serial.vin, serial.color, serial.model]),
+  );
+  let hasInputs = false;
+  if (editable) units.forEach(({ item, serial }, index) => {
+    if (item.classification !== 'inventory') return;
+    const missing = xmlSerialMissingFields.get(serial) ?? { color: !serial.color, model: !serial.model };
+    xmlSerialMissingFields.set(serial, missing);
+    const fields = [
+      { key: 'color', column: 7, label: 'Color', hint: 'Color confirmado', maxLength: 80 },
+      { key: 'model', column: 8, label: 'Año modelo', hint: '4 dígitos', maxLength: 4 },
+    ];
+    for (const { key, column, label, hint, maxLength } of fields) {
+      if (!missing[key]) continue;
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'classification-select';
+      input.maxLength = maxLength;
+      input.placeholder = hint;
+      input.value = serial[key] ?? '';
+      input.setAttribute('aria-label', `${label} de la moto ${serial.number ?? 1}, línea ${item.line}`);
+      if (key === 'model') { input.inputMode = 'numeric'; input.pattern = '[0-9]{4}'; }
+      input.addEventListener('input', () => { serial[key] = input.value.trim(); });
+      table.tBodies[0].rows[index].cells[column].replaceChildren(input);
+      hasInputs = true;
+    }
+  });
+  const summary = `${units.length} motos identificadas`;
+  return invoiceCard('Seriales de motos', hasInputs ? `${summary}. Completa el color y el año modelo cuando tengas el dato confirmado.` : summary, table, 'invoice-table-card serials-card');
+}
+
 function buildSupplierDocumentPayload(invoice,preparation=null) {
   requireSupplierIdentity(invoice.supplier);
   const classification={inventory:'INVENTARIO',service:'SERVICIO_GASTO','acquisition-cost':'COSTO_ADQUISICION'};
   const lineas=invoice.items.map((item,index)=>{
     const mapping=mappedLine(invoice,item); const serials=item.serials.length?item.serials:(item.motor||item.chassis?[{number:1,motor:item.motor,chassis:item.chassis,raw:item.description}]:[]);
+    if(item.classification==='inventory'&&serials.some(serial=>xmlSerialMissingFields.get(serial)?.model&&serial.model&&!/^[0-9]{4}$/.test(serial.model)))
+      throw new Error(`Ingresa el año modelo en cuatro dígitos para la línea ${item.line||index+1}.`);
     return {
       numeroLinea:Number(item.line)||index+1,articuloId:mapping?.articleId||null,codigoExterno:externalProductCode(item),descripcion:item.description||`Línea ${index+1}`,
       clasificacion:classification[item.classification],cantidad:item.quantity||1,unidadMedidaId:mapping?.unitId||findById(getCompanyMasterData().data.articles,mapping?.articleId)?.unitId||null,
@@ -3186,14 +3213,16 @@ function renderInvoice() {
   });
 
   const items = invoiceCard('Clasificación de artículos y servicios', `${invoice.items.length} líneas encontradas · revisa la propuesta antes de continuar`, buildInvoiceClassificationTable(invoice), 'invoice-table-card articles-card');
-  const serialRows = invoice.items.flatMap((item) => item.serials.map((serial) => [item.line, item.code, serial.number, item.description, serial.motor, serial.chassis, serial.vin, serial.color, serial.model]));
-  const serials = serialRows.length ? invoiceCard('Seriales de motos', `${serialRows.length} motos identificadas`, buildDataTable(['Línea', 'Código', 'Moto #', 'Descripción', 'Motor', 'Chasis', 'VIN', 'Color', 'Modelo (año)'], serialRows), 'invoice-table-card serials-card') : null;
+  const serials = buildXmlSerialsCard(invoice, !state.purchaseWorkflow);
+  const serialsEditable = Boolean(serials?.querySelector('input'));
   const taxes = invoiceCard('Impuestos', `${invoice.taxes.length} conceptos encontrados`, buildDataTable(['Impuesto', 'Tarifa %', 'Base', 'Valor'], invoice.taxes.map((tax) => [tax.name, tax.rate, formatCurrency(tax.taxableAmount, invoice.currency), formatCurrency(tax.amount, invoice.currency)])));
   const retentions = invoiceCard('Retenciones', invoice.retentionEdited?'Valor ajustado desde el resumen superior':'Se excluyen las autorretenciones identificadas por nombre. Las demás se conservan sin límite mínimo de tarifa.', invoice.retentions.length ? buildDataTable(['Retención', 'Tarifa %', 'Base', 'Valor'], invoice.retentions.map((retention) => [retention.name, retention.rate, formatCurrency(retention.taxableAmount, invoice.currency), formatCurrency(retention.amount, invoice.currency)])) : emptyMessage('No hay retenciones aplicables. Puedes ajustar el valor total arriba.'));
   const charges = invoiceCard('Fletes y otros cargos', `${invoice.charges.length} cargos encontrados`, buildDataTable(['Concepto', 'Base', 'Valor', 'Clasificación'], invoice.charges.map((charge) => [charge.reason, formatCurrency(charge.baseAmount, invoice.currency), formatCurrency(charge.amount, invoice.currency), charge.isFreight ? 'Flete' : 'Otro cargo'])));
   const support = document.createElement('div'); support.className = 'invoice-support-grid'; support.append(taxes, retentions, charges);
-  elements.invoicePanel.append(hero, meta, amounts, invoiceOperationalSummary(invoice), buildHomologationPanel(invoice), buildPurchaseWorkflowPanel(invoice));
-  if (serials) elements.invoicePanel.append(serials);
+  elements.invoicePanel.append(hero, meta, amounts, invoiceOperationalSummary(invoice), buildHomologationPanel(invoice));
+  if (serialsEditable) elements.invoicePanel.append(serials);
+  elements.invoicePanel.append(buildPurchaseWorkflowPanel(invoice));
+  if (serials && !serialsEditable) elements.invoicePanel.append(serials);
   elements.invoicePanel.append(items, support);
 }
 function emptyMessage(text) { const node = document.createElement('div'); node.className = 'empty'; node.textContent = text; return node; }

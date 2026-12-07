@@ -16,7 +16,7 @@ public sealed record SaveSupplierRequest(
     string? Direccion,string? CiudadCodigo,string? Ciudad,string? DepartamentoCodigo,string? Departamento,string? CodigoPostal,
     string? PaisCodigo,string? Pais,string? ContactoNombre,string? Telefono,string? Correo,string? SitioWeb,string? DatosXmlJson,long? UsuarioId);
 public sealed record SaveUnitRequest(string Codigo,string Nombre,string Simbolo,long? UsuarioId);
-public sealed record SaveArticleRequest(string Codigo,string Descripcion,string Tipo,long UnidadBaseId,bool ManejaInventario,bool ManejaLote,bool ManejaSerial,bool RequiereVencimiento,decimal? PesoBaseKg,decimal? VolumenBaseM3,long? UsuarioId,decimal? PorcentajeIvaVenta=null,decimal? PrecioListaConIva=null,string? TipoInventario=null,long? MarcaId=null,bool ActualizarMarca=false,string? PresentacionInventario=null);
+public sealed record SaveArticleRequest(string Codigo,string Descripcion,string Tipo,long UnidadBaseId,bool ManejaInventario,bool ManejaLote,bool ManejaSerial,bool RequiereVencimiento,decimal? PesoBaseKg,decimal? VolumenBaseM3,long? UsuarioId,decimal? PorcentajeIvaVenta=null,decimal? PrecioListaConIva=null,string? TipoInventario=null,long? MarcaId=null,bool ActualizarMarca=false);
 public sealed record SaveArticleUnitRequest(long UnidadMedidaId,decimal FactorAUnidadBase,bool EsUnidadCompra,bool EsUnidadVenta,long? UsuarioId);
 public sealed record SaveWarehouseRequest(string Codigo,string Nombre,bool UsaUbicaciones,bool EsTransito,long? UsuarioId,long? SucursalId=null);
 public sealed record SaveItemMappingRequest(long TerceroId,string CodigoExterno,string? DescripcionExterna,long ArticuloId,long? UnidadMedidaId,decimal FactorAUnidadBase,long? UsuarioId);

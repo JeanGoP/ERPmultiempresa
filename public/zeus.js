@@ -196,16 +196,10 @@ function zeusRenderSettings(){
   $('#zeusContent').innerHTML=`<form id="zeusSettingsForm"><section class="zeus-card"><h2>1. Fuentes y medios de pago por sucursal</h2><p>Conexión: ${zeusEscape(s.baseEsperada||'Pendiente de configurar en Seguridad → Empresas')}${s.baseEsperada?' · '+zeusEscape(s.servidorEsperado):''}</p>${typeof zeusSourcesSection==='function'?zeusSourcesSection(s):''}<div id="zeusCashAccounts"></div></section>
     ${zeusGeneralSupplierSection(s)}${zeusMotorcycleRetentionAccountSection(s)}${zeusRetentionSection(s)}
     <section class="zeus-card"><h2>4. Política de recaudo</h2><div class="zeus-grid"><label>Orden de cobro de créditos múltiples<select name="ordenCobroCartera"><option value="POR_FACTURA" ${zeusUI.collectionPolicy?.ordenCobroCartera==='MAS_VENCIDA'?'':'selected'}>Permitir cualquier factura; cuotas en orden</option><option value="MAS_VENCIDA" ${zeusUI.collectionPolicy?.ordenCobroCartera==='MAS_VENCIDA'?'selected':''}>Exigir la cuota más vencida del cliente</option></select></label><label>Interés de mora mensual %<input name="moraMensualPct" type="number" min="0" max="100" step="0.0001" required value="${zeusEscape(zeusUI.collectionPolicy?.moraMensualPct??0)}"></label></div></section>
-    <section class="zeus-card"><h2>Alta de artículos en inventario</h2><p>Indica una referencia activa del catálogo. Su grupo, tipo y valorización se aplican a las altas de Maestros y Entrada automática. El IVA del modelo se usa cuando la ficha no especifica uno.</p><div class="zeus-grid">
-      <label>Código del artículo modelo<input name="plantillaArticuloInventario" maxlength="50" value="${zeusEscape(s.plantillaArticuloInventario??'')}"></label>
-      <label>Presentación del artículo modelo<input name="presentacionPlantillaArticuloInventario" maxlength="150" value="${zeusEscape(s.presentacionPlantillaArticuloInventario??'')}"><small>Completa este campo si el código tiene varias presentaciones.</small></label>
-    </div></section>
     <section class="zeus-card zeus-save"><label class="zeus-toggle"><input name="habilitado" type="checkbox" ${s.habilitado?'checked':''}><span><strong>Activar los envíos automáticos</strong><small>Activa después de revisar las cuentas y probar la conexión. El despachador debe estar habilitado en el servidor.</small></span></label><button type="submit" class="button primary">Guardar configuración de empresa</button></section></form>`;
 }
 function zeusReadSettings(){
   const form=$('#zeusSettingsForm'),s={habilitado:form.elements.habilitado.checked};
-  s.plantillaArticuloInventario=form.elements.plantillaArticuloInventario.value.trim();
-  s.presentacionPlantillaArticuloInventario=form.elements.presentacionPlantillaArticuloInventario.value.trim();
   ['servidorEsperado','baseEsperada','usuarioZeus'].forEach(k=>s[k]=zeusUI.settings[k]??'');
   ['fuente','serie','unidadNegocio','tipoFactura'].forEach(k=>s[k]=zeusUI.settings[k]??'');
   s.cuentas=zeusUI.settings.cuentas.filter(rule=>rule.concepto!=='PROVEEDOR'&&!['ANTICIPO','ANTICIPO_SOAT','ANTICIPO_MATRICULA','INTERES_MORA','INGRESO_RETENCION_MOTO','DESCUENTO_PRONTO_PAGO'].includes(rule.concepto)&&!zeusRetentionConcepts[rule.concepto]).map(rule=>({...rule}));

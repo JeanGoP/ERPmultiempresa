@@ -7,7 +7,7 @@ using NexoERP.Api.Zeus;
 
 namespace NexoERP.Api.MasterData;
 
-public sealed class MasterDataRepository(TenantConnectionFactory connections, ZeusInventoryArticleWriter inventoryArticles)
+public sealed class MasterDataRepository(TenantConnectionFactory connections)
 {
     public async Task<IReadOnlyList<SupplierResponse>> GetSuppliersAsync(long empresaId,CancellationToken ct)
     {
@@ -112,31 +112,7 @@ public sealed class MasterDataRepository(TenantConnectionFactory connections, Ze
 
     public Task<MasterSaveResponse> SaveUnitAsync(long e,SaveUnitRequest r,CancellationToken ct)=>ExecuteSaveAsync(e,"inv.usp_GuardarUnidadMedida",r.UsuarioId,ct,c=>{Add(c,"@Codigo",SqlDbType.NVarChar,r.Codigo,20);Add(c,"@Nombre",SqlDbType.NVarChar,r.Nombre,80);Add(c,"@Simbolo",SqlDbType.NVarChar,r.Simbolo,15);});
     public Task<MasterSaveResponse> SaveWarehouseAsync(long e,SaveWarehouseRequest r,CancellationToken ct)=>ExecuteSaveAsync(e,"inv.usp_GuardarBodega",r.UsuarioId,ct,c=>{Add(c,"@Codigo",SqlDbType.NVarChar,r.Codigo,30);Add(c,"@Nombre",SqlDbType.NVarChar,r.Nombre,120);Add(c,"@UsaUbicaciones",SqlDbType.Bit,r.UsaUbicaciones);Add(c,"@EsTransito",SqlDbType.Bit,r.EsTransito);Add(c,"@SucursalId",SqlDbType.BigInt,r.SucursalId);});
-    public Task<MasterSaveResponse> SaveArticleAsync(long company, SaveArticleRequest input, CancellationToken ct)
-    {
-        ValidateArticleClassification(input);
-        var type = input.Tipo?.Trim().ToUpperInvariant();
-        if (type is not ("INVENTARIO" or "ACTIVO_FIJO" or "SERVICIO" or "CONCEPTO"))
-            throw new ArgumentException("Selecciona un tipo de artículo válido.");
-
-        return ExecuteSaveAsync(company, "inv.usp_GuardarArticulo", input.UsuarioId, ct, command =>
-        {
-            Add(command, "@Codigo", SqlDbType.NVarChar, input.Codigo, 50);
-            Add(command, "@Descripcion", SqlDbType.NVarChar, input.Descripcion, 300);
-            Add(command, "@Tipo", SqlDbType.VarChar, type, 20);
-            Add(command, "@UnidadBaseId", SqlDbType.BigInt, input.UnidadBaseId);
-            Add(command, "@ManejaInventario", SqlDbType.Bit, input.ManejaInventario);
-            Add(command, "@ManejaLote", SqlDbType.Bit, input.ManejaLote);
-            Add(command, "@ManejaSerial", SqlDbType.Bit, input.ManejaSerial);
-            Add(command, "@RequiereVencimiento", SqlDbType.Bit, input.RequiereVencimiento);
-            AddDecimal(command, "@PesoBaseKg", input.PesoBaseKg, 20, 8);
-            AddDecimal(command, "@VolumenBaseM3", input.VolumenBaseM3, 20, 10);
-            AddDecimal(command, "@PorcentajeIvaVenta", input.PorcentajeIvaVenta, 9, 4);
-            AddDecimal(command, "@PrecioListaConIva", input.PrecioListaConIva, 18, 2);
-            Add(command, "@TipoInventario", SqlDbType.VarChar, input.TipoInventario, 20);
-            Add(command, "@MarcaId", SqlDbType.BigInt, input.MarcaId);
-        }, registerInventoryArticle: type is "INVENTARIO" or "ACTIVO_FIJO", inventoryPresentation: input.PresentacionInventario);
-    }
+    public Task<MasterSaveResponse> SaveArticleAsync(long e,SaveArticleRequest r,CancellationToken ct)=>ExecuteSaveAsync(e,"inv.usp_GuardarArticulo",r.UsuarioId,ct,c=>{ValidateArticleClassification(r);Add(c,"@Codigo",SqlDbType.NVarChar,r.Codigo,50);Add(c,"@Descripcion",SqlDbType.NVarChar,r.Descripcion,300);Add(c,"@Tipo",SqlDbType.VarChar,r.Tipo,20);Add(c,"@UnidadBaseId",SqlDbType.BigInt,r.UnidadBaseId);Add(c,"@ManejaInventario",SqlDbType.Bit,r.ManejaInventario);Add(c,"@ManejaLote",SqlDbType.Bit,r.ManejaLote);Add(c,"@ManejaSerial",SqlDbType.Bit,r.ManejaSerial);Add(c,"@RequiereVencimiento",SqlDbType.Bit,r.RequiereVencimiento);AddDecimal(c,"@PesoBaseKg",r.PesoBaseKg,20,8);AddDecimal(c,"@VolumenBaseM3",r.VolumenBaseM3,20,10);AddDecimal(c,"@PorcentajeIvaVenta",r.PorcentajeIvaVenta,9,4);AddDecimal(c,"@PrecioListaConIva",r.PrecioListaConIva,18,2);Add(c,"@TipoInventario",SqlDbType.VarChar,r.TipoInventario,20);Add(c,"@MarcaId",SqlDbType.BigInt,r.MarcaId);});
     public Task<MasterSaveResponse> SaveArticleUnitAsync(long e,long articleId,SaveArticleUnitRequest r,CancellationToken ct)=>ExecuteSaveAsync(e,"inv.usp_GuardarArticuloUnidad",r.UsuarioId,ct,c=>{Add(c,"@ArticuloId",SqlDbType.BigInt,articleId);Add(c,"@UnidadMedidaId",SqlDbType.BigInt,r.UnidadMedidaId);AddDecimal(c,"@FactorAUnidadBase",r.FactorAUnidadBase,20,10);Add(c,"@EsUnidadCompra",SqlDbType.Bit,r.EsUnidadCompra);Add(c,"@EsUnidadVenta",SqlDbType.Bit,r.EsUnidadVenta);});
     public Task<MasterSaveResponse> SaveMappingAsync(long e,SaveItemMappingRequest r,CancellationToken ct)=>ExecuteSaveAsync(e,"comp.usp_GuardarHomologacionArticulo",r.UsuarioId,ct,c=>{Add(c,"@TerceroId",SqlDbType.BigInt,r.TerceroId);Add(c,"@CodigoExterno",SqlDbType.NVarChar,r.CodigoExterno,80);Add(c,"@DescripcionExterna",SqlDbType.NVarChar,r.DescripcionExterna,300);Add(c,"@ArticuloId",SqlDbType.BigInt,r.ArticuloId);Add(c,"@UnidadMedidaId",SqlDbType.BigInt,r.UnidadMedidaId);AddDecimal(c,"@FactorAUnidadBase",r.FactorAUnidadBase,20,10);});
 
@@ -275,11 +251,10 @@ public sealed class MasterDataRepository(TenantConnectionFactory connections, Ze
         await command.ExecuteNonQueryAsync(ct);
     }
 
-    private async Task<MasterSaveResponse> ExecuteSaveAsync(long e,string procedure,long? userId,CancellationToken ct,Action<SqlCommand> parameters,
-        bool enqueueSupplier=false,bool registerInventoryArticle=false,string? inventoryPresentation=null)
+    private async Task<MasterSaveResponse> ExecuteSaveAsync(long e,string procedure,long? userId,CancellationToken ct,Action<SqlCommand> parameters,bool enqueueSupplier=false)
     {
         await using var connection=await connections.OpenAsync(e,false,ct); await using var command=connection.CreateCommand(); command.CommandType=CommandType.StoredProcedure; command.CommandText=procedure;
-        await using var tx=(enqueueSupplier||registerInventoryArticle)?(SqlTransaction)await connection.BeginTransactionAsync(ct):null;
+        await using var tx=enqueueSupplier?(SqlTransaction)await connection.BeginTransactionAsync(ct):null;
         command.Transaction=tx;
         Add(command,"@EmpresaId",SqlDbType.BigInt,e); parameters(command); Add(command,"@UsuarioId",SqlDbType.BigInt,userId);
         MasterSaveResponse saved;
@@ -291,13 +266,8 @@ public sealed class MasterDataRepository(TenantConnectionFactory connections, Ze
         }
         if(tx is not null)
         {
-            if(enqueueSupplier)
-                await ZeusSupplierSync.EnqueueAsync(connection,tx,e,saved.Id,userId??throw new ArgumentException("Falta el usuario que importa el XML."),ct);
-            var syncArticle=registerInventoryArticle && saved.Creado;
-            if(syncArticle)
-                await inventoryArticles.EnsureCreatedAsync(e,connection,tx,
-                    new Dictionary<long,string?> { [saved.Id]=inventoryPresentation },"MAESTROS",null,ct);
-            await tx.CommitAsync(syncArticle ? CancellationToken.None : ct);
+            await ZeusSupplierSync.EnqueueAsync(connection,tx,e,saved.Id,userId??throw new ArgumentException("Falta el usuario que importa el XML."),ct);
+            await tx.CommitAsync(ct);
         }
         return saved;
     }

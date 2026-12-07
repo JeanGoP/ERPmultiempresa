@@ -119,7 +119,7 @@
             <button class="nav-subitem" type="button" data-advanced-view="closing">Períodos de inventario</button>
             <button class="nav-subitem" type="button" data-inventory-view="receipt-issues">Novedades de recepción</button>
             <button class="nav-subitem" type="button" data-inventory-view="receipt-history">Historial de recepciones</button>
-            <button id="inventoryArticleCatalogNav" class="nav-subitem" type="button" hidden>Artículos de inventario</button>
+            <button id="inventoryArticleCatalogNav" class="nav-subitem" type="button" hidden>Catálogo de inventario</button>
             <button id="inventoryNav" class="nav-subitem" type="button" data-inventory-view="stock">Existencias</button>
             <button class="nav-subitem" type="button" data-inventory-view="operations">Movimientos entre bodegas</button>
             <button class="nav-subitem" type="button" data-inventory-view="kardex">Kardex</button>
@@ -420,20 +420,33 @@
         <section id="inventoryArticleCatalogModule" class="cash-report inventory-article-catalog" aria-labelledby="inventoryArticleCatalogTitle" hidden>
           <header class="cash-report-heading">
             <div>
-              <h1 id="inventoryArticleCatalogTitle">Artículos de inventario</h1>
+              <h1 id="inventoryArticleCatalogTitle">Catálogo de inventario</h1>
               <p>Consulta el catálogo de la base de inventario configurada para esta empresa.</p>
             </div>
-            <span class="cash-report-source">Solo lectura</span>
+            <div class="inventory-catalog-actions">
+              <button id="inventoryArticleCatalogImport" class="button secondary" type="button" hidden>Importar catálogo a Nexo</button>
+              <button id="inventoryArticleCatalogOpening" class="button secondary" type="button" aria-expanded="false" aria-controls="inventoryArticleCatalogOpeningForm" hidden>Cargar saldo inicial</button>
+            </div>
           </header>
+          <p id="inventoryArticleCatalogImportStatus" class="cash-report-status" role="status" hidden></p>
+          <form id="inventoryArticleCatalogOpeningForm" class="cash-report-filters inventory-catalog-opening" aria-describedby="inventoryArticleCatalogOpeningHelp" hidden>
+            <p id="inventoryArticleCatalogOpeningHelp">La carga importa primero el catálogo y registra en Nexo las cantidades, los costos y las series como saldo de apertura. Elige una fecha de un período de inventario abierto.</p>
+            <label for="inventoryArticleCatalogOpeningDate">Fecha contable<input id="inventoryArticleCatalogOpeningDate" name="fechaContable" type="date" required></label>
+            <div class="inventory-catalog-actions">
+              <button class="button secondary" type="button" data-opening-cancel>Cancelar</button>
+              <button class="button primary" type="submit">Confirmar saldo inicial</button>
+            </div>
+          </form>
+          <p id="inventoryArticleCatalogOpeningStatus" class="cash-report-status" role="status" hidden></p>
           <form id="inventoryArticleCatalogForm" class="cash-report-filters" role="search">
             <label for="inventoryArticleCatalogSearch">Buscar artículo<input id="inventoryArticleCatalogSearch" type="search" name="q" maxlength="100" placeholder="Código, descripción o código de barras" autocomplete="off"></label>
             <button class="button primary" type="submit">Consultar</button>
           </form>
           <p id="inventoryArticleCatalogStatus" class="cash-report-status" role="status"></p>
           <div id="inventoryArticleCatalogPanel" class="cash-report-panel">
-            <div class="cash-report-table" role="region" aria-label="Tabla de artículos de inventario" tabindex="0">
+            <div class="cash-report-table" role="region" aria-label="Tabla del catálogo de inventario" tabindex="0">
               <table>
-                <thead><tr><th scope="col">Código</th><th scope="col">Descripción</th><th scope="col">Código de barras</th><th scope="col">Presentación</th><th scope="col">Estado</th></tr></thead>
+                <thead><tr><th scope="col">Código</th><th scope="col">Descripción</th><th scope="col">Código de barras</th><th scope="col">Presentación</th><th scope="col">Series</th><th scope="col">Estado</th></tr></thead>
                 <tbody id="inventoryArticleCatalogRows"></tbody>
               </table>
             </div>

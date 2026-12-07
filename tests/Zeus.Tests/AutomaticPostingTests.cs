@@ -1,9 +1,7 @@
 using System.Text.Json;
 using System.Xml.Linq;
-using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
-using Microsoft.Extensions.Logging.Abstractions;
 using NexoERP.Api.Data;
 using NexoERP.Api.Purchasing;
 using NexoERP.Api.Zeus;
@@ -93,9 +91,7 @@ static class AutomaticPostingTests
             END
             """;await q.ExecuteNonQueryAsync();
         var config=new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string,string?>{{"ConnectionStrings:NexoErp",cs}}).Build();
-        var factory=new TenantConnectionFactory(config);var purchasing=new PurchasingRepository(factory,
-            new ZeusInventoryArticleWriter(new ZeusConnectionStore(factory,config,new EphemeralDataProtectionProvider()),
-                new ZeusInventoryArticleTrackingRepository(factory), NullLogger<ZeusInventoryArticleWriter>.Instance));var repo=new ZeusRepository(factory);
+        var factory=new TenantConnectionFactory(config);var purchasing=new PurchasingRepository(factory);var repo=new ZeusRepository(factory);
         var result=await purchasing.PostReceiptAsync(1,20,new(1,null),default);
         check(result.Zeus?.Estado=="PENDIENTE","Contabilizar ERP encola automáticamente Zeus en la misma acción");
         q.CommandText="SELECT Snapshot FROM core.ZeusEnvio WHERE EmpresaId=1 AND RecepcionMercanciaId=20";
