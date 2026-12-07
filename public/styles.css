@@ -439,6 +439,7 @@ footer p { margin: 0; }
 .master-catalog { overflow: hidden; border: 1px solid var(--line); border-radius: 14px; background: white; box-shadow: var(--shadow); }
 .master-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 21px 23px; border-bottom: 1px solid var(--line); }
 .master-toolbar > div:first-child { display: flex; align-items: center; gap: 13px; }
+.master-toolbar-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .master-toolbar h2 { margin: 0 0 4px; font-size: 19px; }
 .master-toolbar p { margin: 0; color: var(--muted); font-size: 11px; }
 .master-filter { display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 12px 18px; border-bottom: 1px solid var(--line); background: #fafbfa; }
@@ -1006,6 +1007,7 @@ footer p { margin: 0; }
   .master-stats,.payable-bands{grid-template-columns:repeat(2,minmax(0,1fr))}
   .master-toolbar>div:first-child{min-width:0;flex-wrap:wrap}
   .master-toolbar>.button,.security-toolbar>.button{width:100%}
+  .master-toolbar-actions>.button{flex:1}
   .editor-actions>div,.export-actions{flex-wrap:wrap}
   .editor-actions .button,.export-actions .button{flex:1 1 100%}
   .manual-submit-actions{display:grid;grid-template-columns:minmax(0,1fr)}

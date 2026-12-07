@@ -234,7 +234,10 @@
           <section class="master-catalog">
             <div class="master-toolbar">
               <div><span class="section-number">03</span><div><h2 id="masterViewTitle">Proveedores</h2><p id="masterViewSubtitle">Terceros habilitados para compras.</p></div></div>
-              <button id="addMasterRecord" class="button primary" type="button">＋ Nuevo registro</button>
+              <div class="master-toolbar-actions">
+                <button id="importMasterArticles" class="button secondary" type="button" hidden>Importar catálogo a Nexo</button>
+                <button id="addMasterRecord" class="button primary" type="button">＋ Nuevo registro</button>
+              </div>
             </div>
             <div class="master-filter"><input id="masterSearch" type="search" placeholder="Buscar en este maestro…"><span id="masterCount"></span></div>
             <div id="masterNotice" class="master-notice" hidden role="status"></div>
@@ -424,13 +427,11 @@
               <p>Consulta el catálogo de la base de inventario configurada para esta empresa.</p>
             </div>
             <div class="inventory-catalog-actions">
-              <button id="inventoryArticleCatalogImport" class="button secondary" type="button" hidden>Importar catálogo a Nexo</button>
               <button id="inventoryArticleCatalogOpening" class="button secondary" type="button" aria-expanded="false" aria-controls="inventoryArticleCatalogOpeningForm" hidden>Cargar saldo inicial</button>
             </div>
           </header>
-          <p id="inventoryArticleCatalogImportStatus" class="cash-report-status" role="status" hidden></p>
           <form id="inventoryArticleCatalogOpeningForm" class="cash-report-filters inventory-catalog-opening" aria-describedby="inventoryArticleCatalogOpeningHelp" hidden>
-            <p id="inventoryArticleCatalogOpeningHelp">La carga importa primero el catálogo y registra en Nexo las cantidades, los costos y las series como saldo de apertura. Elige una fecha de un período de inventario abierto.</p>
+            <p id="inventoryArticleCatalogOpeningHelp">Registra en Nexo las cantidades, los costos y las series como saldo de apertura. Elige una fecha de un período de inventario abierto.</p>
             <label for="inventoryArticleCatalogOpeningDate">Fecha contable<input id="inventoryArticleCatalogOpeningDate" name="fechaContable" type="date" required></label>
             <div class="inventory-catalog-actions">
               <button class="button secondary" type="button" data-opening-cancel>Cancelar</button>

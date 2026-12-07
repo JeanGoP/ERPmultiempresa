@@ -26,7 +26,7 @@ const elements = {
   securityRoleDialog:$('#securityRoleDialog'),securityRoleForm:$('#securityRoleForm'),securityRolePermissions:$('#securityRolePermissions'),securityRoleError:$('#securityRoleError'),
   securityPasswordDialog:$('#securityPasswordDialog'),securityPasswordForm:$('#securityPasswordForm'),securityPasswordError:$('#securityPasswordError'),
   masterStats: $('#masterStats'), masterViewTitle: $('#masterViewTitle'), masterViewSubtitle: $('#masterViewSubtitle'),
-  masterTable: $('#masterTable'), masterClientPager: $('#masterClientPager'), masterSearch: $('#masterSearch'), masterCount: $('#masterCount'), masterNotice: $('#masterNotice'), addMasterRecord: $('#addMasterRecord'),
+  masterTable: $('#masterTable'), masterClientPager: $('#masterClientPager'), masterSearch: $('#masterSearch'), masterCount: $('#masterCount'), masterNotice: $('#masterNotice'), addMasterRecord: $('#addMasterRecord'), importMasterArticles: $('#importMasterArticles'),
   masterRecordDialog: $('#masterRecordDialog'), masterRecordForm: $('#masterRecordForm'), masterFormFields: $('#masterFormFields'), masterFormError: $('#masterFormError'), masterDialogTitle: $('#masterDialogTitle'), masterDialogSubtitle: $('#masterDialogSubtitle'),
   superAdminCompanyPanel:$('#superAdminCompanyPanel'),companyCreateForm:$('#companyCreateForm'),companyCreateError:$('#companyCreateError'),companiesAdminNav:$('#companiesAdminNav')
 };
@@ -562,19 +562,31 @@ function apiArticleToMaster(article) {
   };
 }
 
+function apiUnitToMaster(unit) {
+  return {id:unit.unidadMedidaId,code:unit.codigo,name:unit.nombre,symbol:unit.simbolo,active:unit.activa};
+}
+
 let articleRefreshVersion = 0;
-async function refreshArticleMaster() {
+async function refreshArticleMaster({includeUnits=false}={}) {
   const context = state.apiContext;
   const company = state.erpSession?.company;
   if (!context || !company || !state.erpSession.api || state.runtimeMode !== 'api') return;
   const version = ++articleRefreshVersion;
   try {
-    const articles = await apiRequest(`/api/v1/companies/${company.id}/master-data/articles`, {cache:'no-store'});
+    const base = `/api/v1/companies/${company.id}/master-data`;
+    const [articles, units] = await Promise.all([
+      apiRequest(`${base}/articles`, {cache:'no-store'}),
+      includeUnits ? apiRequest(`${base}/units`, {cache:'no-store'}) : null
+    ]);
     if (version !== articleRefreshVersion || context !== state.apiContext || company !== state.erpSession?.company) return;
     const current = articles.map(apiArticleToMaster);
-    if (JSON.stringify(context.masterData.articles) === JSON.stringify(current)) return;
+    if (!units && JSON.stringify(context.masterData.articles) === JSON.stringify(current)) return;
     context.masterData.articles = current;
-    if (state.masterView === 'articles' && !elements.masterDataModule.hidden) renderArticleMasterPage();
+    if (units) context.masterData.units = units.map(apiUnitToMaster);
+    if (state.masterView === 'articles' && !elements.masterDataModule.hidden) {
+      renderMasterStats(context.masterData);
+      renderArticleMasterPage();
+    }
   } catch (error) {
     if (version === articleRefreshVersion && context === state.apiContext && company === state.erpSession?.company && state.masterView === 'articles' && !elements.masterDataModule.hidden) {
       showMasterNotice(`No fue posible actualizar los artículos. ${error.message}`, true);
@@ -655,7 +667,7 @@ async function loadApiCompanyContext() {
       branches:branches.rows,branchesError:branches.error,
       clients:clients.page.items.map(apiClientToMaster),clientsPage:clients.page,clientsError:clients.error,
       suppliers:suppliers.map(x=>({id:x.terceroId,identificationType:x.tipoIdentificacion,identification:x.numeroIdentificacion,verificationDigit:x.digitoVerificacion||'',name:x.razonSocial,commercialName:x.nombreComercial||'',taxResponsibility:x.codigoResponsabilidadFiscal||'',taxSchemeCode:x.regimenFiscalCodigo||'',taxSchemeName:x.regimenFiscalNombre||'',address:x.direccion||'',cityCode:x.ciudadCodigo||'',city:x.ciudad||'',departmentCode:x.departamentoCodigo||'',department:x.departamento||'',postalCode:x.codigoPostal||'',countryCode:x.paisCodigo||'',country:x.pais||'',contactName:x.contactoNombre||'',phone:x.telefono||'',email:x.correo||'',website:x.sitioWeb||'',xmlData:x.datosXmlJson||null,zeusEstado:x.zeusEstado,zeusMensaje:x.zeusMensaje,active:x.activo})),
-      units:units.map(x=>({id:x.unidadMedidaId,code:x.codigo,name:x.nombre,symbol:x.simbolo,active:x.activa})),
+      units:units.map(apiUnitToMaster),
       articles:articles.map(apiArticleToMaster),
       mappings:mappings.map(x=>({id:x.homologacionArticuloProveedorId,supplierId:x.terceroId,externalCode:x.codigoExterno,externalDescription:x.descripcionExterna||'',articleId:x.articuloId,unitId:null,factor:x.factorAUnidadBase,active:x.activa})),
     }};
@@ -883,7 +895,49 @@ function showMasterNotice(message,isError=false) {
   elements.masterNotice.textContent=message; elements.masterNotice.classList.toggle('error',isError); elements.masterNotice.hidden=!message;
 }
 
+const masterArticleImports = new Set();
+
+function updateMasterArticleImport() {
+  const button = elements.importMasterArticles;
+  const companyId = state.erpSession?.company?.id;
+  const allowed = state.masterView === 'articles' && state.runtimeMode === 'api' && state.erpSession?.api
+    && companyId && hasPermission('MAESTROS.ARTICULO.ADMINISTRAR');
+  const importing = masterArticleImports.has(companyId);
+  button.hidden = !allowed;
+  button.disabled = !allowed || importing;
+  button.textContent = importing ? 'Importando catálogo…' : 'Importar catálogo a Nexo';
+}
+
+async function importMasterArticles() {
+  const button = elements.importMasterArticles;
+  const companyId = state.erpSession?.company?.id;
+  const token = apiToken();
+  const visible = () => companyId === state.erpSession?.company?.id && token === apiToken()
+    && state.masterView === 'articles' && !elements.masterDataModule.hidden;
+  updateMasterArticleImport();
+  if (!visible() || button.hidden || button.disabled) return;
+
+  masterArticleImports.add(companyId);
+  updateMasterArticleImport();
+  showMasterNotice('Importando a Nexo todos los artículos del catálogo conectado…');
+  try {
+    const {total,creados,actualizados,vinculados} = await apiRequest(
+      `/api/v1/companies/${companyId}/inventory/article-catalog/import`, {method:'POST'});
+    window.notifySaleCatalogChange?.(companyId);
+    if (companyId !== state.erpSession?.company?.id || token !== apiToken()) return;
+    const number = new Intl.NumberFormat('es-CO');
+    if (visible()) showMasterNotice(`Importación completa. ${number.format(total)} revisados, ${number.format(creados)} creados, ${number.format(actualizados)} actualizados y ${number.format(vinculados)} vinculados.`);
+    await refreshArticleMaster({includeUnits:true});
+  } catch (error) {
+    if (visible()) showMasterNotice(error.message || 'No fue posible importar el catálogo a Nexo.', true);
+  } finally {
+    masterArticleImports.delete(companyId);
+    if (visible()) updateMasterArticleImport();
+  }
+}
+
 function renderMasterView() {
+  updateMasterArticleImport();
   elements.masterTable.closest('.master-catalog').classList.toggle('article-master',state.masterView==='articles');
   const context=getCompanyMasterData(); const data=context.data; const config=masterViewConfig[state.masterView];
   elements.masterClientPager.hidden=!['clients','articles'].includes(state.masterView);
@@ -957,7 +1011,10 @@ function showMasterView(view) {
   document.querySelectorAll('[data-registration-mode],[data-inventory-view]').forEach(x=>x.classList.remove('active'));
   document.querySelectorAll('[data-master-view]').forEach(x=>x.classList.toggle('active',x.dataset.masterView===view));
   elements.masterSearch.value=''; renderMasterView();if(view==='clients')void loadClientMasterPage(1);window.scrollTo({top:0,behavior:'smooth'});
-  if (view === 'articles') void refreshArticleMaster();
+  if (view === 'articles') {
+    if (masterArticleImports.has(state.erpSession?.company?.id)) showMasterNotice('La importación del catálogo está en curso.');
+    void refreshArticleMaster();
+  }
 }
 
 function securityBase(){return `/api/v1/companies/${state.erpSession.company.id}/security`;}
@@ -3842,6 +3899,7 @@ elements.securityUserForm.addEventListener('submit',saveSecurityUser);
 elements.securityRoleForm.addEventListener('submit',saveSecurityRole);
 elements.securityPasswordForm.addEventListener('submit',saveSecurityPassword);
 document.querySelectorAll('[data-master-view]').forEach((button) => button.addEventListener('click', () => showMasterView(button.dataset.masterView)));
+elements.importMasterArticles.addEventListener('click', () => void importMasterArticles());
 elements.addMasterRecord.addEventListener('click',async()=>{
   if(state.masterView!=='warehouses'){openMasterForm();return;}
   const company=state.erpSession?.company;

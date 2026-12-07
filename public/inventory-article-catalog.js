@@ -11,8 +11,6 @@
   const pageLabel = $('#inventoryArticleCatalogPage');
   const previous = $('#inventoryArticleCatalogPrevious');
   const next = $('#inventoryArticleCatalogNext');
-  const importButton = $('#inventoryArticleCatalogImport');
-  const importStatus = $('#inventoryArticleCatalogImportStatus');
   const openingButton = $('#inventoryArticleCatalogOpening');
   const openingForm = $('#inventoryArticleCatalogOpeningForm');
   const openingDate = $('#inventoryArticleCatalogOpeningDate');
@@ -20,7 +18,6 @@
   const openingSubmit = openingForm.querySelector('button[type="submit"]');
   const openingCancel = openingForm.querySelector('[data-opening-cancel]');
   const submit = form.querySelector('button[type="submit"]');
-  const importsInProgress = new Set();
   const openingSubmissions = new Set();
   const formatNumber = new Intl.NumberFormat('es-CO');
   const formatValue = new Intl.NumberFormat('es-CO', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
@@ -30,8 +27,6 @@
   let searchTimer = null;
   let page = 1;
   let failedPage = null;
-  let requestedPage = 1;
-  let requestedQuery = '';
   let openingProgress = null;
   let openingRequest = null;
   let openingTimer = null;
@@ -95,15 +90,12 @@
     renderPending();
 
     const q = search.value.trim();
-    requestedQuery = q;
-    requestedPage = newPage;
     const params = new URLSearchParams({ q, pagina: newPage });
     try {
       const data = await apiRequest(`/api/v1/companies/${companyId}/inventory/article-catalog?${params}`, { cache: 'no-store', signal: request.signal });
       if (!activeRequest()) return;
 
       page = data.pagina;
-      requestedPage = page;
       previous.disabled = page <= 1;
       next.disabled = !data.hayMas;
       pageLabel.textContent = `Página ${page}`;
@@ -139,14 +131,10 @@
 
   function updateActions() {
     const companyId = state.erpSession?.company?.id;
-    const importing = importsInProgress.has(companyId);
     const opening = openingIsPending(companyId);
     const completed = openingProgress?.estado === 'COMPLETADO';
-    importButton.hidden = !hasPermission('MAESTROS.ARTICULO.ADMINISTRAR');
-    importButton.disabled = importing || opening;
-    importButton.textContent = importing ? 'Importando catálogo…' : 'Importar catálogo a Nexo';
     openingButton.hidden = !canLoadOpening();
-    openingButton.disabled = opening || importing || completed || Boolean(openingRequest);
+    openingButton.disabled = opening || completed || Boolean(openingRequest);
     openingButton.textContent = completed ? 'Saldo inicial cargado' : opening ? 'Cargando saldo inicial…' : 'Cargar saldo inicial';
     openingSubmit.disabled = openingButton.disabled;
     openingDate.disabled = openingButton.disabled;
@@ -157,32 +145,6 @@
     if (target.textContent !== message) target.textContent = message;
     target.hidden = !message;
     target.dataset.error = String(error);
-  }
-
-  async function importCatalog() {
-    const companyId = state.erpSession?.company?.id;
-    if (root.hidden || !companyId || !hasPermission('MAESTROS.ARTICULO.ADMINISTRAR')
-      || importsInProgress.has(companyId) || openingIsPending(companyId)) return;
-    const sameCompany = () => companyId === state.erpSession?.company?.id;
-    const visible = () => sameCompany() && !root.hidden;
-    importsInProgress.add(companyId);
-    updateActions();
-    setActionStatus(importStatus, 'Importando a Nexo todos los artículos del catálogo de la empresa…');
-    try {
-      const { total, creados, actualizados, vinculados } = await apiRequest(
-        `/api/v1/companies/${companyId}/inventory/article-catalog/import`, { method: 'POST' },
-      );
-      window.notifySaleCatalogChange?.(companyId);
-      if (sameCompany()) void loadApiCompanyContext();
-      if (!visible()) return;
-      setActionStatus(importStatus, `Importación completa. ${formatNumber.format(total)} revisados, ${formatNumber.format(creados)} creados, ${formatNumber.format(actualizados)} actualizados y ${formatNumber.format(vinculados)} vinculados.`);
-      await load(search.value.trim() === requestedQuery ? requestedPage : 1);
-    } catch (error) {
-      if (visible()) setActionStatus(importStatus, error.message || 'No fue posible importar el catálogo a Nexo.', true);
-    } finally {
-      importsInProgress.delete(companyId);
-      if (visible()) updateActions();
-    }
   }
 
   function showOpeningForm(visible) {
@@ -284,7 +246,6 @@
     form.reset();
     rows.replaceChildren();
     failedPage = null;
-    setActionStatus(importStatus, '');
     setActionStatus(openingStatus, '');
     showOpeningForm(false);
   }
@@ -298,8 +259,6 @@
     document.querySelector('.breadcrumb span').textContent = 'Inventario';
     elements.breadcrumbCurrent.textContent = 'Catálogo de inventario';
     updateActions();
-    if (importsInProgress.has(state.erpSession.company.id))
-      setActionStatus(importStatus, 'Importando a Nexo todos los artículos del catálogo de la empresa…');
     if (openingSubmissions.has(state.erpSession.company.id))
       setActionStatus(openingStatus, 'Solicitando la carga del saldo inicial…');
     else if (canLoadOpening()) void fetchOpeningStatus(state.erpSession.company.id);
@@ -325,7 +284,6 @@
   });
   previous.addEventListener('click', () => void load(page - 1));
   next.addEventListener('click', () => void load(page + 1));
-  importButton.addEventListener('click', () => void importCatalog());
   openingButton.addEventListener('click', () => {
     if (canLoadOpening()) showOpeningForm(openingForm.hidden);
   });
