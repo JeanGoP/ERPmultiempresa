@@ -4,6 +4,14 @@ namespace NexoERP.Api.Zeus;
 public static class ZeusTaxRounding
 {
     public static decimal Money(decimal value)=>decimal.Round(value,2,MidpointRounding.AwayFromZero);
+    internal static decimal? DeclaredVatRoundingLimit(decimal basis,decimal rate,decimal amount)
+    {
+        if(basis<=0||rate<=0||amount<=0)return null;
+        var calculated=basis*rate/100;
+        if(amount==decimal.Round(calculated,4,MidpointRounding.AwayFromZero))return 0;
+        if(amount==decimal.Round(calculated,0,MidpointRounding.AwayFromZero))return 0.50m;
+        return amount==Money(calculated)?0.005m:null;
+    }
     private static bool Consistent(decimal basis,decimal rate,decimal amount,bool vat)
     {
         var calculated=basis*rate/100;

@@ -1,8 +1,5 @@
 using System.Data;
 using System.Globalization;
-using System.Security.Cryptography;
-using System.Text;
-using System.Xml.Linq;
 using Microsoft.Data.SqlClient;
 
 namespace NexoERP.Api.Zeus;
@@ -12,103 +9,9 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
     private const string Confirmed = "CONTABILIZADO";
     private const string Rejected = "RECHAZADO";
     private const string Uncertain = "INCIERTO";
-    internal sealed record Article(string Presentacion,string? Grupo,string? Tipo,string? Valorizacion,bool ExigeSerie=false);
     internal sealed record Concept(string Codigo,string Detalle,decimal Cantidad,decimal Precio,decimal Descuento,decimal Total);
     private sealed record Entry(decimal Consecutivo,string Documento,string Fuente,DateOnly Fecha,string Proveedor,string Factura,
         string Estado,string? Marcador);
-
-    internal async Task<ZeusInventoryReceiptResult> SendAsync(long company,Guid key,ZeusInventoryReceiptSnapshot receipt,CancellationToken ct)
-    {
-        SqlConnection? connection=null;
-        SqlTransaction? transaction=null;
-        var writesStarted=false;
-        var commitStarted=false;
-        try
-        {
-            Validate(key,receipt);
-            connection=await OpenAsync(company,receipt,ct);
-            transaction=(SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable,ct);
-            await CheckLedgerRouteAsync(connection,transaction,receipt.BaseContable,ct);
-            var ledgerPrefix=LedgerPrefix(receipt.BaseContable);
-            var marker=Marker(key);
-            await AcquireLockAsync(connection,transaction,receipt,ct);
-            var existing=await ReadEntryAsync(connection,transaction,receipt,marker,ct);
-            var concepts=await ReadConceptsAsync(connection,transaction,receipt,ct);
-            if(existing is not null)
-            {
-                await VerifyAsync(connection,transaction,ledgerPrefix,receipt,existing,marker,concepts,ct);
-                await transaction.RollbackAsync(CancellationToken.None);
-                return new(Confirmed,existing.Fuente,existing.Documento,existing.Consecutivo,null);
-            }
-            var (currency,series,lot)=await CheckDestinationAsync(connection,transaction,receipt,ledgerPrefix,ct);
-            var articles=new Dictionary<string,Article>(StringComparer.OrdinalIgnoreCase);
-            var pending=new List<(ZeusInventoryReceiptLine Line,Article Template)>();
-            Article? template=null;
-            foreach(var group in receipt.Productos.GroupBy(line=>line.Codigo,StringComparer.OrdinalIgnoreCase))
-            {
-                var line=group.First();
-                if(group.Any(item=>item.RequiereSerial!=line.RequiereSerial||!Same(item.PresentacionNueva,line.PresentacionNueva)))
-                    throw new ArgumentException($"La referencia {line.Codigo} tiene controles de serie o presentaciones distintos en el mismo documento.");
-                var existingArticle=await ReadArticleAsync(connection,transaction,line.Codigo,line.PresentacionNueva,ct);
-                if(existingArticle is not null)
-                {
-                    if(existingArticle.ExigeSerie!=line.RequiereSerial)
-                        throw new ArgumentException($"El artículo {line.Codigo} tiene un control de series distinto en inventario.");
-                    articles.Add(line.Codigo,existingArticle);
-                    continue;
-                }
-                if(string.IsNullOrWhiteSpace(receipt.PlantillaArticulo))
-                    throw new ArgumentException($"El artículo {line.Codigo} falta en inventario. Configura una referencia activa como plantilla para crearlo.");
-                template??=await ReadArticleAsync(connection,transaction,receipt.PlantillaArticulo,null,ct)
-                    ?? throw new ArgumentException("La referencia configurada como plantilla no existe en inventario.");
-                if(line.Nombre.Length>100||string.IsNullOrWhiteSpace(template.Grupo)||string.IsNullOrWhiteSpace(template.Tipo)||string.IsNullOrWhiteSpace(template.Valorizacion)
-                    ||group.Any(item=>item.IvaPct!=line.IvaPct||!Same(item.Nombre,line.Nombre)))
-                    throw new ArgumentException($"No se puede crear {line.Codigo}. Revisa grupo, tipo y valorización de la plantilla, el nombre y el IVA de sus líneas.");
-                if(template.ExigeSerie!=line.RequiereSerial)
-                    throw new ArgumentException($"Usa una plantilla con el mismo control de series que el artículo {line.Codigo}.");
-                if(line.RequiereSerial&&string.IsNullOrWhiteSpace(line.PresentacionNueva))
-                    throw new ArgumentException($"Completa el modelo y el color de {line.Codigo} para crear su presentación de inventario.");
-                pending.Add((line,template with{Presentacion=line.PresentacionNueva??template.Presentacion}));
-            }
-            foreach(var (line,articleTemplate) in pending)
-            {
-                writesStarted=true;
-                await CreateArticleAsync(connection,transaction,line,articleTemplate,ct);
-                var article=await ReadArticleAsync(connection,transaction,line.Codigo,articleTemplate.Presentacion,ct);
-                if(article is null||!Same(article.Presentacion,articleTemplate.Presentacion)
-                    ||!Same(article.Grupo,articleTemplate.Grupo)||!Same(article.Tipo,articleTemplate.Tipo)||!Same(article.Valorizacion,articleTemplate.Valorizacion)
-                    ||article.ExigeSerie!=line.RequiereSerial)
-                    throw new InvalidOperationException($"Inventario no confirmó el alta del artículo {line.Codigo} con los datos de la plantilla.");
-                articles.Add(line.Codigo,article);
-            }
-            var xml=EntryXml(receipt,marker,currency,series,articles,lot,concepts);
-            writesStarted=true;
-            var number=await CreateEntryAsync(connection,transaction,xml,ct);
-            var entry=await ReadEntryAsync(connection,transaction,receipt,marker,ct);
-            if(entry is null||entry.Consecutivo!=number)
-                throw new InvalidOperationException("Inventario no confirmó el consecutivo y la referencia de la entrada.");
-            await VerifyAsync(connection,transaction,ledgerPrefix,receipt,entry,marker,concepts,ct,lot);
-            commitStarted=true;
-            await transaction.CommitAsync(ct);
-            return new(Confirmed,entry.Fuente,entry.Documento,entry.Consecutivo,null);
-        }
-        catch(Exception error) when (error is ArgumentException or InvalidOperationException or SqlException or OperationCanceledException)
-        {
-            var rolledBack=await RollbackAsync(transaction);
-            if(commitStarted||(writesStarted&&!rolledBack))
-                return new(Uncertain,null,null,null,"No se pudo confirmar el resultado. Conciliación requerida antes de volver a enviar.");
-            if(error is OperationCanceledException && ct.IsCancellationRequested) throw;
-            var message=error is SqlException sql && sql.Number is not (50000 or 52166)
-                ? $"La base de inventario rechazó el envío (SQL {sql.Number}). Revisa los permisos y la configuración de los maestros."
-                : error.Message;
-            return new(Rejected,null,null,null,message);
-        }
-        finally
-        {
-            if(transaction is not null) await transaction.DisposeAsync();
-            if(connection is not null) await connection.DisposeAsync();
-        }
-    }
 
     internal async Task<ZeusInventoryReceiptResult> ReconcileAsync(long company,Guid key,ZeusInventoryReceiptSnapshot receipt,CancellationToken ct)
     {
@@ -145,7 +48,8 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
         if(!Same(inv.DataSource,receipt.Servidor)||!Same(ledger.DataSource,receipt.Servidor)
             ||!Same(inv.InitialCatalog,receipt.BaseInventario)||!Same(ledger.InitialCatalog,receipt.BaseContable))
             throw new ArgumentException("El destino configurado cambió desde que se guardó la entrada.");
-        inv.ApplicationName="NexoERP.Inventario.Entrada";
+        inv.ApplicationName="NexoERP.Inventario.Conciliacion";
+        inv.ApplicationIntent=ApplicationIntent.ReadOnly;
         var connection=new SqlConnection(inv.ConnectionString);
         try
         {
@@ -193,38 +97,14 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
         await cmd.ExecuteNonQueryAsync(ct);
     }
 
-    private static async Task<bool> RollbackAsync(SqlTransaction? transaction)
-    {
-        if(transaction is null) return false;
-        try
-        {
-            await transaction.RollbackAsync(CancellationToken.None);
-            return true;
-        }
-        catch(Exception error) when (error is SqlException or InvalidOperationException) { return false; }
-    }
-
-    private static async Task AcquireLockAsync(SqlConnection connection,SqlTransaction tx,ZeusInventoryReceiptSnapshot receipt,CancellationToken ct)
-    {
-        await using var cmd=Command(connection,tx,"""
-            SET XACT_ABORT ON;
-            DECLARE @LockResult int;
-            EXEC @LockResult=sys.sp_getapplock @Resource=@Lock,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=10000;
-            IF @LockResult<0 THROW 52166,'La factura del proveedor está siendo procesada. Consulta su estado antes de reintentar.',1;
-            """);
-        var identity=Encoding.UTF8.GetBytes($"{receipt.Proveedor.ToUpperInvariant()}\n{receipt.Factura.ToUpperInvariant()}");
-        cmd.Parameters.Add("@Lock",SqlDbType.NVarChar,100).Value="Nexo.Recepcion:"+Convert.ToHexString(SHA256.HashData(identity));
-        await cmd.ExecuteNonQueryAsync(ct);
-    }
-
     private static async Task<Entry?> ReadEntryAsync(SqlConnection connection,SqlTransaction tx,ZeusInventoryReceiptSnapshot receipt,string marker,CancellationToken ct)
     {
         await using var cmd=Command(connection,tx,"""
             SELECT e.Consecutivo,RTRIM(CONVERT(varchar(30),e.Documento)),RTRIM(CONVERT(varchar(30),e.Fuente)),
                    CONVERT(date,e.Fecha),RTRIM(CONVERT(varchar(50),e.Proveedor)),RTRIM(CONVERT(varchar(50),e.FacturaProveedor)),
                    RTRIM(CONVERT(varchar(30),e.Estado)),a.DatoExterno2
-            FROM dbo.Entrada e WITH(UPDLOCK,HOLDLOCK)
-            LEFT JOIN dbo.DocumentosDatosAdicionales a WITH(UPDLOCK,HOLDLOCK) ON a.TipoDocumento=2 AND a.Documento=e.Consecutivo
+            FROM dbo.Entrada e WITH(HOLDLOCK)
+            LEFT JOIN dbo.DocumentosDatosAdicionales a WITH(HOLDLOCK) ON a.TipoDocumento=2 AND a.Documento=e.Consecutivo
             WHERE (e.Proveedor=@Supplier AND e.FacturaProveedor=@Invoice) OR a.DatoExterno2=@Marker;
             """);
         AddDocumentKey(cmd,receipt,marker);
@@ -235,95 +115,6 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
         if(await reader.ReadAsync(ct)||!Same(marker,entry.Marcador)||!Same(receipt.Proveedor,entry.Proveedor)||!Same(receipt.Factura,entry.Factura))
             throw new ArgumentException("Inventario ya tiene una entrada para esta factura con otra referencia. Revisa el documento original.");
         return entry;
-    }
-
-    private static async Task<Article?> ReadArticleAsync(SqlConnection connection,SqlTransaction tx,string code,string? presentation,CancellationToken ct)
-    {
-        await using var cmd=Command(connection,tx,"""
-            IF @Presentation IS NOT NULL AND EXISTS(SELECT 1 FROM dbo.Articulo WITH(UPDLOCK,HOLDLOCK) WHERE Codigo=@Code)
-               AND NOT EXISTS(SELECT 1 FROM dbo.Articulo WITH(UPDLOCK,HOLDLOCK) WHERE Codigo=@Code AND Presentacion=@Presentation)
-                THROW 52166,'La referencia existe con otra presentación. Revisa su modelo y color en el catálogo de inventario.',1;
-            SELECT TOP(2) RTRIM(Presentacion),RTRIM(CONVERT(varchar(100),Grupo)),RTRIM(CONVERT(varchar(30),Tipo)),
-                   RTRIM(CONVERT(varchar(30),[Valorización])),CONVERT(bit,ISNULL(DesHabilitado,0)),
-                   COUNT(*) OVER(PARTITION BY Presentacion),CONVERT(bit,ISNULL(ExigeSerie,0))
-            FROM dbo.Articulo WITH(UPDLOCK,HOLDLOCK) WHERE Codigo=@Code AND (@Presentation IS NULL OR Presentacion=@Presentation)
-            ORDER BY ISNULL(DesHabilitado,0),Presentacion;
-            """);
-        cmd.Parameters.Add("@Code",SqlDbType.VarChar,50).Value=code;
-        cmd.Parameters.Add("@Presentation",SqlDbType.VarChar,150).Value=(object?)presentation??DBNull.Value;
-        await using var reader=await cmd.ExecuteReaderAsync(ct);
-        if(!await reader.ReadAsync(ct))return null;
-        var found=Text(reader,0);
-        var article=new Article(found??"",Text(reader,1),Text(reader,2),Text(reader,3),reader.GetBoolean(6));
-        if(reader.GetBoolean(4)||reader.GetInt32(5)!=1||string.IsNullOrWhiteSpace(found)||(presentation is not null&&!Same(presentation,found))
-            ||(await reader.ReadAsync(ct)&&!reader.GetBoolean(4)))
-            throw new ArgumentException($"El artículo {code} está inactivo o no tiene una presentación única. Revisa su maestro en inventario.");
-        return article;
-    }
-
-    private static async Task<(string Currency,string Series,string GeneralLot)> CheckDestinationAsync(SqlConnection connection,SqlTransaction tx,
-        ZeusInventoryReceiptSnapshot receipt,string ledgerPrefix,CancellationToken ct)
-    {
-        await using var cmd=Command(connection,tx,$"""
-            IF NOT EXISTS(SELECT 1 FROM dbo.Parametros WHERE Id=3 AND UPPER(RTRIM(Valor))='S')
-               OR EXISTS(SELECT 1 FROM dbo.Parametros WHERE Id=18 AND UPPER(RTRIM(Valor))='LOTE')
-               OR EXISTS(SELECT 1 FROM dbo.Parametros WHERE Id=10923 AND UPPER(RTRIM(Valor))='S')
-                THROW 52166,'El destino no tiene habilitada la contabilización inmediata compatible de entradas.',1;
-            IF ISNULL(HAS_PERMS_BY_NAME('dbo.spWSG_EntradaMercancia','OBJECT','EXECUTE'),0)<>1
-                THROW 52166,'La conexión de inventario requiere permiso para registrar entradas de mercancía.',1;
-            IF NOT EXISTS(SELECT 1 FROM dbo.FUENTES f JOIN dbo.TipoDocumento t ON t.DocumentoContable=f.IDTIPDOC
-                          WHERE f.IDFUENTE=@Source AND t.Id=2)
-                THROW 52166,'La fuente configurada debe pertenecer al tipo de documento entrada de mercancía.',1;
-            IF NOT EXISTS(SELECT 1 FROM dbo.Ubicacion WHERE Codigo='')
-               OR NOT EXISTS(SELECT 1 FROM dbo.Clasificacion WHERE Codigo=0)
-                THROW 52166,'Inventario requiere los códigos de ubicación y clasificación para estas líneas.',1;
-            IF EXISTS(SELECT 1 FROM {ledgerPrefix}TRANSAC WITH(HOLDLOCK)
-                      WHERE NUMEFAC=@Invoice AND (CLIPRV=@Supplier OR NITTRA=@Supplier) AND VALORTRA<0 AND STATUSTRA IN('AC','XA'))
-                THROW 52166,'La factura ya tiene un comprobante en contabilidad. Identifica el registro de inventario antes de continuar.',1;
-            SELECT RTRIM(CONVERT(varchar(3),p.Valor))
-            FROM dbo.Parametros p JOIN dbo.Monedas m ON m.IDMONEDA=RTRIM(p.Valor)
-            WHERE p.Id=5;
-            SELECT DISTINCT RTRIM(CONVERT(varchar(30),Inicio)) FROM dbo.NumCons WHERE IDFUENTE=@Source AND RTRIM(CONVERT(varchar(30),Inicio))=@Series;
-            SELECT TOP(1) RTRIM(Codigo),COUNT(*) OVER(PARTITION BY Codigo)
-            FROM dbo.Lote WITH(HOLDLOCK) WHERE Codigo IN('0','')
-            ORDER BY CASE WHEN Codigo='0' THEN 0 ELSE 1 END;
-            """);
-        AddDocumentKey(cmd,receipt);
-        cmd.Parameters.Add("@Source",SqlDbType.VarChar,2).Value=receipt.Fuente;
-        cmd.Parameters.Add("@Series",SqlDbType.VarChar,30).Value=receipt.Serie;
-        await using var reader=await cmd.ExecuteReaderAsync(ct);
-        if(!await reader.ReadAsync(ct))throw new ArgumentException("La moneda local de la base de inventario no está configurada.");
-        var currency=reader.GetString(0);
-        await reader.NextResultAsync(ct);
-        if(!await reader.ReadAsync(ct))throw new ArgumentException("La serie contable configurada no está disponible para la fuente en inventario.");
-        var series=reader.GetString(0);
-        await reader.NextResultAsync(ct);
-        if(!await reader.ReadAsync(ct)||reader.GetInt32(1)!=1)
-            throw new ArgumentException("Inventario requiere un código de lote general único para estas líneas.");
-        return (currency,series,reader.GetString(0));
-    }
-
-    private static async Task CreateArticleAsync(SqlConnection connection,SqlTransaction tx,ZeusInventoryReceiptLine line,Article template,CancellationToken ct)
-    {
-        await using var cmd=Procedure(connection,tx,"dbo.spWSG_Articulo",ArticleXml(line,template));
-        var result=cmd.Parameters.Add("@Result",SqlDbType.Int);
-        result.Direction=ParameterDirection.ReturnValue;
-        await cmd.ExecuteNonQueryAsync(ct);
-        if(Convert.ToInt32(result.Value)!=0)throw new InvalidOperationException($"Inventario rechazó el alta del artículo {line.Codigo}.");
-    }
-
-    private static async Task<decimal> CreateEntryAsync(SqlConnection connection,SqlTransaction tx,string xml,CancellationToken ct)
-    {
-        await using var cmd=Procedure(connection,tx,"dbo.spWSG_EntradaMercancia",xml);
-        cmd.Parameters.Add("@DevolverConsecutivo",SqlDbType.Bit).Value=false;
-        var number=cmd.Parameters.Add("@ConsecutivoDevuelto",SqlDbType.Decimal);
-        number.Precision=18;
-        number.Scale=0;
-        number.Direction=ParameterDirection.Output;
-        await cmd.ExecuteNonQueryAsync(ct);
-        if(number.Value is not decimal value||value<=0)
-            throw new InvalidOperationException("Inventario no devolvió un consecutivo de entrada válido.");
-        return value;
     }
 
     private static async Task<IReadOnlyList<Concept>> ReadConceptsAsync(SqlConnection connection,SqlTransaction tx,
@@ -472,37 +263,6 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
         if(series.Count>0)throw new InvalidOperationException("La entrada generada no contiene todos los chasis y motores de la recepción.");
     }
 
-    internal static string EntryXml(ZeusInventoryReceiptSnapshot receipt,string marker,string currency,string series,
-        IReadOnlyDictionary<string,Article> articles,string generalLot="0",IReadOnlyList<Concept>? concepts=null)
-    {
-        var root=new XElement("EntradaMercancia",new XElement("Op","I"),new XElement("Cabecera",
-            new XElement("Consecutivo",0),new XElement("NumeroDocumento",0),new XElement("Anotaciones",receipt.Referencia),
-            new XElement("Proveedor",receipt.Proveedor),new XElement("FacturaProveedor",receipt.Factura),
-            new XElement("Fecha",Date(receipt.FechaContable)),new XElement("FechaFactura",Date(receipt.FechaFactura)),
-            new XElement("Vencimiento",Date(receipt.Vencimiento)),new XElement("DiasCredito",Math.Max(0,receipt.Vencimiento.DayNumber-receipt.FechaFactura.DayNumber)),
-            new XElement("Fuente",receipt.Fuente),new XElement("Serie",series),new XElement("Usuario",receipt.Usuario),
-            new XElement("TipoFactura",receipt.TipoFactura),new XElement("Moneda",currency),new XElement("TasaCambio",1),
-            new XElement("BU",receipt.UnidadNegocio),new XElement("DatoExterno2",marker)),
-            receipt.Productos.Select(line=>new XElement("Productos",new XElement("CodigoArticulo",line.Codigo),
-                new XElement("Presentacion",articles[line.Codigo].Presentacion),new XElement("CodigoBodega",line.Bodega),
-                new XElement("CodigoLote",line.Lote??generalLot),new XElement("CodigoUbicacion",line.Ubicacion??""),
-                new XElement("CodigoClasificacion",0),new XElement("CodigoReferencia",""),new XElement("Serial",string.Join(',',line.Series??[])),
-                new XElement("Detalle",line.Nombre),new XElement("Cantidad",line.Cantidad),new XElement("PorcentajeDcto",line.DescuentoPct),
-                new XElement("PorcentajeIva",line.IvaPct),new XElement("PrecioUnidad",line.PrecioUnitario),new XElement("Linea",line.Numero))),
-            (concepts??[]).Select(concept=>new XElement("Servicios",new XElement("CodigoServicios",concept.Codigo),
-                new XElement("Detalle",concept.Detalle),new XElement("Cantidad",concept.Cantidad),
-                new XElement("PrecioUnidad",concept.Precio),new XElement("PorcentajeDcto",concept.Descuento),
-                new XElement("PorcentajeIva",0),new XElement("BaseRetencion",0),new XElement("PorcentajeImpuesto",0),
-                new XElement("Moneda",currency),new XElement("Proveedor",receipt.Proveedor))));
-        return root.ToString(SaveOptions.DisableFormatting);
-    }
-
-    internal static string ArticleXml(ZeusInventoryReceiptLine line,Article template)=>new XElement("Articulo",
-        new XElement("Op","I"),new XElement("Codigo",line.Codigo),new XElement("Nombre",line.Nombre),new XElement("Descripcion",line.Nombre),
-        new XElement("Grupo",template.Grupo),new XElement("Tipo",template.Tipo),new XElement("Valorizacion",template.Valorizacion),
-        new XElement("Presentacion",template.Presentacion),new XElement("DesHabilitado",0),new XElement("ExigeSerie",line.RequiereSerial?1:0),
-        new XElement("Lote",0),new XElement("PorcentajeIva",line.IvaPct)).ToString(SaveOptions.DisableFormatting);
-
     internal static string Marker(Guid key)=>"NEXO-ENT-"+key.ToString("N");
 
     internal static void Validate(Guid key,ZeusInventoryReceiptSnapshot receipt)
@@ -554,14 +314,6 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
     private static SqlCommand Command(SqlConnection connection,SqlTransaction tx,string sql)
         => new(sql,connection,tx){CommandTimeout=90};
 
-    private static SqlCommand Procedure(SqlConnection connection,SqlTransaction tx,string name,string xml)
-    {
-        var cmd=Command(connection,tx,name);
-        cmd.CommandType=CommandType.StoredProcedure;
-        cmd.Parameters.Add("@XML",SqlDbType.VarChar,-1).Value=xml;
-        return cmd;
-    }
-
     private static void AddDocumentKey(SqlCommand command,ZeusInventoryReceiptSnapshot receipt,string? marker=null)
     {
         command.Parameters.Add("@Supplier",SqlDbType.VarChar,50).Value=receipt.Proveedor;
@@ -573,6 +325,5 @@ public sealed class ZeusInventoryReceiptTransport(ZeusConnectionStore connection
     private static bool Same(string? left,string? right)=>string.Equals(left,right,StringComparison.OrdinalIgnoreCase);
     private static bool ValidSeriesPair(string? pair)=>pair is {Length: >18 and <=100}&&pair[17]==' '
         &&pair[..17].All(char.IsAsciiLetterOrDigit)&&pair[18..].All(ch=>char.IsAsciiLetterOrDigit(ch)||ch=='-');
-    private static string Date(DateOnly date)=>date.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture)+"T00:00:00";
     private static string LedgerPrefix(string database)=>"["+database.Replace("]","]]",StringComparison.Ordinal)+"].dbo.";
 }

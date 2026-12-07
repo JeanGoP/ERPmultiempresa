@@ -10,10 +10,7 @@ public sealed record ZeusSettings(bool Habilitado, string ServidorEsperado, stri
     string Serie, string UnidadNegocio, string UsuarioZeus, string TipoFactura,
     ZeusAccount[] Cuentas, ZeusSupplier[] Proveedores,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ZeusSourceRoute[]? FuentesAutomaticas=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? SucursalOperacion=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? PlantillaArticuloInventario=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] bool EntradasDesdeInventario=false,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ConceptoFleteInventario=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? SucursalOperacion=null);
 public sealed record ZeusSettingsRequest(int Version, ZeusSettings Configuracion,
     string? OrdenCobroCartera=null,decimal? MoraMensualPct=null);
 public sealed record ZeusTax(string Concepto, decimal Tarifa, decimal Base, decimal Valor,long? BodegaId=null);
@@ -23,7 +20,8 @@ public sealed record ZeusSourceLine(long ArticuloId, decimal Base,long? BodegaId
 public sealed record ZeusSource(long RecepcionId, long ProveedorId, string Factura, DateTime FechaContable,
     DateTime FechaFactura, DateTime Vencimiento, decimal Total, decimal Impuestos, decimal Retenciones,
     ZeusSourceLine[] Lineas,string? DivisionPoliticaZeus=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ProveedorNombre=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? ProveedorNombre=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)] decimal Flete=0);
 public sealed record ZeusMovement(ZeusAccount Regla, decimal Valor, decimal Base = 0, decimal Tarifa = 0,long? BodegaId=null,
     DateTime? VencimientoCartera=null,int? NumeroCuota=null);
 public sealed record ZeusSnapshot(ZeusSettings Configuracion, ZeusSource Origen, ZeusSupplier Proveedor,
@@ -196,6 +194,16 @@ public static class ZeusJournal
             if(line.Base<=0 || decimal.Round(line.Base,2)!=line.Base)
                 throw new ArgumentException("Esta versión requiere bases positivas con máximo dos decimales; revisa descuentos y redondeos.");
             lines.Add(new(line.CuentaInventario is null?Resolve("INVENTARIO",line.ArticuloId):new ZeusAccount("INVENTARIO",line.CuentaInventario),line.Base,BodegaId:line.BodegaId));
+        }
+        if(source.Flete<0||ZeusTaxRounding.Money(source.Flete)!=source.Flete)
+            throw new ArgumentException("El flete debe tener un valor no negativo con máximo dos decimales.");
+        if(source.Flete>0)
+        {
+            var capitalization=lines.Select(line=>line.Regla with{Concepto="FLETE",ArticuloId=null,ProveedorId=null}).Distinct().ToArray();
+            if(capitalization.Length!=1)
+                throw new ArgumentException("Distribuye el flete antes de contabilizar. La entrada no tiene una única cuenta de inventario con las mismas dimensiones.");
+            var warehouses=lines.Select(line=>line.BodegaId).Distinct().ToArray();
+            lines.Add(new(capitalization[0],source.Flete,BodegaId:warehouses.Length==1?warehouses[0]:null));
         }
         void Taxes(ZeusTax[] taxes, bool withholding)
         {

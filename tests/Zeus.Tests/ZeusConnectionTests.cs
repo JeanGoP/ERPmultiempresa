@@ -31,7 +31,8 @@ internal static class ZeusConnectionTests
         await command.ExecuteNonQueryAsync();
         await Run(cs,root,check);
         await CheckWarehouseCatalogAsync(connection,cs,root,check);
-        await ZeusInventoryReceiptLoadingTests.RunAsync(connection,cs,root,check);
+        await AccountingOnlyMigrationTests.RunAsync(connection,cs,root,check);
+        await AutomaticPostingTests.FreightSql(connection,cs,check);
     }
 
     public static async Task Run(string cs,string root,Action<bool,string> check)
@@ -109,13 +110,8 @@ internal static class ZeusConnectionTests
         check(await store.ResolveAsync(999,default) is null,"Sin conexión no reutiliza credenciales de otra empresa");
         var missingCatalog=await ZeusConnectionStore.ProbeInventoryAsync(c,default);
         check(missingCatalog.BaseDatos==c.Database&&!missingCatalog.CatalogoDisponible,"Distingue conexión SQL de acceso al catálogo de artículos");
-        check(!missingCatalog.EntradaMercanciaDisponible,"Detecta que falta el procedimiento de entrada");
-        check(!missingCatalog.AltaArticuloDisponible,"Detecta que falta el procedimiento de alta del artículo");
+        check(!missingCatalog.BodegasDisponibles,"Detecta que falta el catálogo de bodegas");
         await CheckCatalogAsync(c,check);
-        q.CommandText="CREATE PROCEDURE dbo.spWSG_EntradaMercancia AS THROW 50000, 'La prueba de permisos no debe ejecutar el procedimiento.', 1;";
-        await q.ExecuteNonQueryAsync();
-        q.CommandText="CREATE PROCEDURE dbo.spWSG_Articulo AS THROW 50000, 'La prueba de permisos no debe ejecutar el procedimiento.', 1;";
-        await q.ExecuteNonQueryAsync();
         q.CommandText="CREATE USER consulta_inventario WITHOUT LOGIN; GRANT VIEW DEFINITION ON OBJECT::dbo.Articulo TO consulta_inventario; EXECUTE AS USER='consulta_inventario';";
         await q.ExecuteNonQueryAsync();
         try { check(!(await ZeusConnectionStore.ProbeInventoryAsync(c,default)).CatalogoDisponible,"Detecta tabla visible sin permiso de lectura"); }
@@ -125,22 +121,8 @@ internal static class ZeusConnectionTests
         try
         {
             var readOnly=await ZeusConnectionStore.ProbeInventoryAsync(c,default);
-            check(readOnly.CatalogoDisponible,"Reconoce el permiso de lectura sobre la tabla que consulta el catálogo");
-            check(!readOnly.EntradaMercanciaDisponible,"El permiso de lectura no habilita entradas de mercancía");
-            check(!readOnly.AltaArticuloDisponible,"El permiso de lectura no habilita altas de artículos");
+            check(readOnly.CatalogoDisponible&&!readOnly.BodegasDisponibles,"Consulta Articulo con permiso de lectura y distingue la falta de Bodega");
         }
-        finally { q.CommandText="REVERT;";await q.ExecuteNonQueryAsync(); }
-        q.CommandText="GRANT EXECUTE ON OBJECT::dbo.spWSG_EntradaMercancia TO consulta_inventario; EXECUTE AS USER='consulta_inventario';";
-        await q.ExecuteNonQueryAsync();
-        try
-        {
-            var receiptOnly=await ZeusConnectionStore.ProbeInventoryAsync(c,default);
-            check(receiptOnly.EntradaMercanciaDisponible&&!receiptOnly.AltaArticuloDisponible,"Reconoce el permiso de entrada independientemente del permiso de alta de artículos");
-        }
-        finally { q.CommandText="REVERT;";await q.ExecuteNonQueryAsync(); }
-        q.CommandText="GRANT EXECUTE ON OBJECT::dbo.spWSG_Articulo TO consulta_inventario; EXECUTE AS USER='consulta_inventario';";
-        await q.ExecuteNonQueryAsync();
-        try { check((await ZeusConnectionStore.ProbeInventoryAsync(c,default)).AltaArticuloDisponible,"Comprueba el permiso de alta de artículos sin ejecutar el procedimiento"); }
         finally { q.CommandText="REVERT;";await q.ExecuteNonQueryAsync(); }
     }
 
@@ -202,6 +184,14 @@ internal static class ZeusConnectionTests
             .Single(batch=>batch.TrimStart().StartsWith("CREATE OR ALTER PROCEDURE inv.usp_GuardarBodega"));
         await command.ExecuteNonQueryAsync();
 
+        command.CommandText="GRANT SELECT ON OBJECT::dbo.Bodega TO consulta_inventario; EXECUTE AS USER='consulta_inventario';";
+        await command.ExecuteNonQueryAsync();
+        try
+        {
+            var probe=await ZeusConnectionStore.ProbeInventoryAsync(connection,default);
+            check(probe.CatalogoDisponible&&probe.BodegasDisponibles,"Los catálogos funcionan con permisos de lectura de Articulo y Bodega");
+        }
+        finally { command.CommandText="REVERT;";await command.ExecuteNonQueryAsync(); }
         var rows=await ZeusInventoryWarehouseCatalog.ReadExternalAsync(connection,null,default);
         var remote=rows.Single(w=>w.Codigo=="01");
         check(rows.Count==2&&remote.Nombre=="Bodega externa"&&remote.Activa&&!rows.Single(w=>w.Codigo=="02").Activa,

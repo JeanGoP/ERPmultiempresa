@@ -113,7 +113,6 @@ Check(ZeusRepository.Fingerprint(journal)==ZeusRepository.Fingerprint(journal),"
 Check(ZeusRepository.Fingerprint(journal)!=ZeusRepository.Fingerprint(resolved),"Huella detecta cambio de cuentas");
 Check(ZeusRepository.Fingerprint(journal)==ZeusRepository.Fingerprint(journal with{Origen=source with{Total=116.5000m}}),"Huella ignora ceros decimales sin cambio de valor");
 AutomaticPostingTests.Unit(Check);
-NativeInventoryReceiptTransportTests.Run(Check);
 TransferPostingTests.Unit(Check,Reject,journal);
 if(args.Contains("--transfer-queue-sql")) await TransferQueueTests.SqlAsync(settings,Check);
 var validateTransferSql=args.Contains("--transfer-sql");
@@ -195,6 +194,9 @@ if(args.Contains("--sql")||validateTransferSql||validateConnectionSql)
         var repeated=await transport.SendAsync(1,testJournal,key,default);
         q.CommandText="SELECT COUNT(*) FROM dbo.DOCUMENT";
         Check(repeated.Estado=="CONTABILIZADO" && Convert.ToInt32(await q.ExecuteScalarAsync())==1,"Reenvío con misma clave no duplica");
+        var separatelyPosted=await transport.SendAsync(1,testJournal,Guid.NewGuid(),default);
+        Check(separatelyPosted.Estado=="RECHAZADO"&&separatelyPosted.Error!.Contains("ya tiene un comprobante contable")
+            &&Convert.ToInt32(await q.ExecuteScalarAsync())==1,"La misma factura contabilizada con otra clave conserva un solo comprobante");
         Check((await transport.ReconcileAsync(1,testJournal,key,default)).Estado=="CONTABILIZADO","Conciliación de éxito incierto");
         q.CommandText="UPDATE dbo.DOCUMENT SET DESCDCTO=XmlAdicionales,XmlAdicionales=NULL";await q.ExecuteNonQueryAsync();
         Check((await transport.ReconcileAsync(1,testJournal,key,default)).Estado=="CONTABILIZADO","Conciliacion compatible con clave historica en descripcion");
@@ -250,7 +252,8 @@ if(args.Contains("--sql")||validateTransferSql||validateConnectionSql)
             INSERT comp.DocumentoProveedorLinea VALUES(1000,1,100,1,50,100,2.5,'INVENTARIO',0);
             INSERT inv.RecepcionMercanciaLinea VALUES(1,20,1000);
             ALTER TABLE ter.Tercero ADD NumeroIdentificacion nvarchar(30) NOT NULL DEFAULT '901528333';
-            ALTER TABLE comp.DocumentoProveedorLinea ADD SubtotalBruto decimal(20,4) NOT NULL DEFAULT 100,Descuento decimal(20,4) NOT NULL DEFAULT 0;
+            ALTER TABLE comp.DocumentoProveedorLinea ADD SubtotalBruto decimal(20,4) NOT NULL DEFAULT 100,Descuento decimal(20,4) NOT NULL DEFAULT 0,
+                Descripcion nvarchar(300) NOT NULL DEFAULT 'Compra QA',Impuesto decimal(20,4) NOT NULL DEFAULT 19;
             ALTER TABLE comp.DocumentoProveedor ADD XmlOriginal nvarchar(max);
             """;await q.ExecuteNonQueryAsync();
         q.CommandText="""

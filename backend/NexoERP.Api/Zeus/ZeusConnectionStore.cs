@@ -52,7 +52,9 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
         if(await r.ReadAsync(ct))
         {
             if(r.IsDBNull(1)||string.IsNullOrWhiteSpace(r.GetString(1)))return null;
-            return Builder(r.GetString(0),r.GetString(1),r.GetString(2),Unprotect(company,r.GetString(3)),r.GetBoolean(4)).ConnectionString;
+            var destination=Builder(r.GetString(0),r.GetString(1),r.GetString(2),Unprotect(company,r.GetString(3)),r.GetBoolean(4));
+            if(inventory)destination.ApplicationIntent=ApplicationIntent.ReadOnly;
+            return destination.ConnectionString;
         }
         return inventory?null:Legacy(company)?.ConnectionString;
     }
@@ -167,13 +169,15 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
             if(b.DataSource!=server||b.InitialCatalog!=database||b.UserID!=user)throw new ArgumentException("Escribe la contraseña para probar el nuevo destino.");
             password=b.Password;
         }
-        await using var c=new SqlConnection(Builder(server,target,user,password,input.ConfiarCertificado).ConnectionString);
+        var destination=Builder(server,target,user,password,input.ConfiarCertificado);
+        if(inventory)destination.ApplicationIntent=ApplicationIntent.ReadOnly;
+        await using var c=new SqlConnection(destination.ConnectionString);
         await c.OpenAsync(ct);
         if(inventory)
         {
             var catalog=await ProbeInventoryAsync(c,ct);
             return new{conectado=true,baseDatos=catalog.BaseDatos,catalogoDisponible=catalog.CatalogoDisponible,
-                entradaMercanciaDisponible=catalog.EntradaMercanciaDisponible,altaArticuloDisponible=catalog.AltaArticuloDisponible};
+                bodegasDisponibles=catalog.BodegasDisponibles};
         }
         await using var q=c.CreateCommand();q.CommandTimeout=15;
         q.CommandText="SELECT DB_NAME(),IIF(OBJECT_ID('dbo.spWSG_Contabilidad','P') IS NOT NULL AND OBJECT_ID('dbo.DOCUMENT','U') IS NOT NULL AND OBJECT_ID('dbo.TRANSAC','U') IS NOT NULL,1,0)";
@@ -181,7 +185,7 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
         return new{conectado=true,baseDatos=r.GetString(0),contratoDisponible=r.GetInt32(1)==1};
     }
 
-    internal static async Task<(string BaseDatos,bool CatalogoDisponible,bool EntradaMercanciaDisponible,bool AltaArticuloDisponible)> ProbeInventoryAsync(SqlConnection connection,CancellationToken ct)
+    internal static async Task<(string BaseDatos,bool CatalogoDisponible,bool BodegasDisponibles)> ProbeInventoryAsync(SqlConnection connection,CancellationToken ct)
     {
         await using var command=connection.CreateCommand();
         command.CommandTimeout=15;
@@ -189,13 +193,11 @@ public sealed class ZeusConnectionStore(TenantConnectionFactory connections,ICon
             SELECT DB_NAME(),
                 CONVERT(bit,CASE WHEN OBJECT_ID(N'dbo.Articulo','U') IS NOT NULL
                     AND HAS_PERMS_BY_NAME(N'dbo.Articulo','OBJECT','SELECT')=1 THEN 1 ELSE 0 END),
-                CONVERT(bit,CASE WHEN OBJECT_ID(N'dbo.spWSG_EntradaMercancia','P') IS NOT NULL
-                    AND HAS_PERMS_BY_NAME(N'dbo.spWSG_EntradaMercancia','OBJECT','EXECUTE')=1 THEN 1 ELSE 0 END),
-                CONVERT(bit,CASE WHEN OBJECT_ID(N'dbo.spWSG_Articulo','P') IS NOT NULL
-                    AND HAS_PERMS_BY_NAME(N'dbo.spWSG_Articulo','OBJECT','EXECUTE')=1 THEN 1 ELSE 0 END);
+                CONVERT(bit,CASE WHEN OBJECT_ID(N'dbo.Bodega','U') IS NOT NULL
+                    AND HAS_PERMS_BY_NAME(N'dbo.Bodega','OBJECT','SELECT')=1 THEN 1 ELSE 0 END);
             """;
         await using var reader=await command.ExecuteReaderAsync(ct);
         await reader.ReadAsync(ct);
-        return (reader.GetString(0),reader.GetBoolean(1),reader.GetBoolean(2),reader.GetBoolean(3));
+        return (reader.GetString(0),reader.GetBoolean(1),reader.GetBoolean(2));
     }
 }

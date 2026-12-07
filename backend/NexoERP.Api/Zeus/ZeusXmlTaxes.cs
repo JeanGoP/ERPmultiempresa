@@ -20,6 +20,47 @@ public static class ZeusXmlTaxes
     internal static ZeusPreviewRequest ParseWithHeaderTaxes(string xml,IReadOnlyDictionary<string,long?> warehouses,out ZeusTax[] headerTaxes)
         => ParseCore(xml,warehouses,0,true,out headerTaxes);
 
+    internal static ZeusPreviewRequest ParseFreightReceipt(string xml,
+        IReadOnlyDictionary<int,(decimal Net,decimal Vat,long? Warehouse)> lines,decimal savedTax,decimal savedRetention)
+    {
+        var lineIds=lines.Keys.ToDictionary(id=>id.ToString(CultureInfo.InvariantCulture),id=>(long?)id);
+        var parsed=ParseCore(xml,lineIds,savedRetention,true,out var header);
+        var details=parsed.Impuestos;
+        if(ZeusTaxRounding.Money(details.Sum(tax=>tax.Valor))==savedTax
+            ||details.Sum(tax=>ZeusTaxRounding.Money(tax.Valor))==savedTax)
+        {
+            return parsed with
+            {
+                Impuestos=details.Select(tax=>tax.BodegaId is long id
+                    ?tax with{BodegaId=lines[(int)id].Warehouse}:tax).ToArray()
+            };
+        }
+
+        // El IVA de cabecera del XML sustituye los redondeos por línea únicamente cuando
+        // el detalle firmado concilia con el documento y las tarifas coinciden.
+        const string message="El IVA de cabecera difiere del IVA por línea y el XML no demuestra un redondeo compatible.";
+        if(header.Length==0||header.Sum(tax=>tax.Valor)!=savedTax
+            ||header.Any(tax=>tax.Concepto!="IVA"||ZeusTaxRounding.DeclaredVatRoundingLimit(tax.Base,tax.Tarifa,tax.Valor) is null)
+            ||details.Any(tax=>tax.Concepto!="IVA"||tax.BodegaId is null||ZeusTaxRounding.DeclaredVatRoundingLimit(tax.Base,tax.Tarifa,tax.Valor) is null)
+            ||!header.Select(tax=>tax.Tarifa).ToHashSet().SetEquals(details.Select(tax=>tax.Tarifa)))
+            throw new ArgumentException(message);
+        var byLine=details.ToLookup(tax=>tax.BodegaId!.Value);
+        foreach(var (number,line) in lines)
+        {
+            var lineTaxes=byLine[number];
+            if(lineTaxes.Sum(tax=>tax.Valor)!=line.Vat||(line.Vat!=0&&lineTaxes.Sum(tax=>tax.Base)!=line.Net))
+                throw new ArgumentException(message);
+        }
+        foreach(var group in details.GroupBy(tax=>tax.Tarifa))
+        {
+            var declared=header.Where(tax=>tax.Tarifa==group.Key).Sum(tax=>tax.Valor);
+            var maximum=group.Sum(tax=>ZeusTaxRounding.DeclaredVatRoundingLimit(tax.Base,tax.Tarifa,tax.Valor)!.Value);
+            if(Math.Abs(declared-group.Sum(tax=>tax.Valor))>maximum)throw new ArgumentException(message);
+        }
+        // Una línea de IVA consolidada exige una sola cuenta de IVA en ZeusJournal.
+        return parsed with{Impuestos=header};
+    }
+
     private static ZeusPreviewRequest ParseCore(string? xml,IReadOnlyDictionary<string,long?> warehouses,decimal savedRetention,
         bool readHeaderTaxes,out ZeusTax[] headerTaxes)
     {

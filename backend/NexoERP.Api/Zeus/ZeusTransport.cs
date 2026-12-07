@@ -346,6 +346,23 @@ public sealed partial class ZeusTransport(IConfiguration configuration,ZeusConne
             q.Parameters.AddWithValue("@PurchaseReversal",s.ReversionEntrada is null?0:1);
             q.Parameters.AddWithValue("@Payment",s.Egreso is null&&s.ClienteDocumento?.Tipo is not("RECIBO" or "REVERSO_RECIBO")&&s.NotaCartera is null?0:1);
             await q.ExecuteNonQueryAsync(ct);q.Parameters.Clear();
+            if(s.ReversionEntrada is null&&s.Egreso is null&&s.Traslado is null&&s.ClienteDocumento is null&&s.NotaCartera is null
+                &&s.Movimientos.Any(m=>m.Regla.Concepto=="PROVEEDOR"&&m.Valor<0))
+            {
+                stage="comprobación de la factura del proveedor";
+                q.CommandText="""
+                    SELECT TOP(1) 1
+                    FROM dbo.TRANSAC WITH(UPDLOCK,HOLDLOCK)
+                    WHERE NUMEFAC=@Invoice AND (CLIPRV=@Supplier OR NITTRA=@Third)
+                        AND INDCPITRA='3' AND STATUSTRA IN('AC','XA') AND VALORTRA<0;
+                    """;
+                q.Parameters.AddWithValue("@Invoice",s.Origen.Factura);
+                q.Parameters.AddWithValue("@Supplier",s.Proveedor.CodigoProveedor);
+                q.Parameters.AddWithValue("@Third",s.Proveedor.CodigoTercero);
+                if(await q.ExecuteScalarAsync(ct) is not null)
+                    throw new ArgumentException("La factura del proveedor ya tiene un comprobante contable. Concilia el documento existente antes de reenviar.");
+                q.Parameters.Clear();
+            }
             stage="dbo.spWSG_Contabilidad";
             string? invoiceDocument=null;
             if(s.ClienteDocumento is { Tipo:"FACTURA",FacturaUsaConsecutivoZeus:true })

@@ -306,13 +306,7 @@ public sealed class ZeusWorker(IServiceScopeFactory scopes,IConfiguration config
                     if(job is { } j)
                     {
                         using var deadline=CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);deadline.CancelAfter(TimeSpan.FromMinutes(3));
-                        if(j.Inventory is { } inventory)
-                        {
-                            var result=await scope.ServiceProvider.GetRequiredService<ZeusInventoryReceiptTransport>().SendAsync(j.Company,j.Key,inventory,deadline.Token);
-                            using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(15));
-                            await repo.FinishAsync(j.Company,j.Id,result.Estado,result.Fuente,result.Documento,result.Error,finish.Token,result.Consecutivo);
-                        }
-                        else if(j.Accounting is { } accounting)
+                        if(j.Accounting is { } accounting)
                         {
                             var result=await repo.SupplierStillSendingAsync(j.Company,accounting.Origen.ProveedorId,deadline.Token)
                                 ? new ZeusResult("PENDIENTE",Error:"El comprobante está pendiente de que se confirme la sincronización del proveedor.")

@@ -42,17 +42,12 @@ function companyZeusFields(form,record,token){
           const catalogStatus=result.catalogoDisponible
             ?`Conexión de inventario correcta a ${result.baseDatos}. Acceso de lectura a Articulo confirmado.`
             :`Conexión correcta a ${result.baseDatos}. Revisa que exista Articulo y que el usuario SQL tenga permiso de lectura.`;
-          const receiptStatus=result.entradaMercanciaDisponible===true
-            ?' Permiso de ejecución del procedimiento de entrada de mercancía confirmado.'
-            :result.entradaMercanciaDisponible===false
-              ?' Para registrar entradas, revisa que exista el procedimiento de entrada de mercancía y que el usuario SQL tenga permiso para ejecutarlo.'
+          const warehousesStatus=result.bodegasDisponibles===true
+            ?' Acceso de lectura a Bodega confirmado.'
+            :result.bodegasDisponibles===false
+              ?' Revisa que exista Bodega y que el usuario SQL tenga permiso de lectura.'
               :'';
-          const articleStatus=result.altaArticuloDisponible===true
-            ?' Permiso de ejecución del procedimiento de alta de artículos confirmado.'
-            :result.altaArticuloDisponible===false
-              ?' Para crear artículos, revisa que exista el procedimiento de alta y que el usuario SQL tenga permiso para ejecutarlo.'
-              :'';
-          message.textContent=catalogStatus+receiptStatus+articleStatus;
+          message.textContent=catalogStatus+warehousesStatus;
         }
       }else{
         message.textContent=result.contratoDisponible?`Conexión contable correcta a ${result.baseDatos}. No se contabilizó nada.`:`Conecta a ${result.baseDatos}, pero faltan objetos o permisos para la integración contable.`;

@@ -39,14 +39,7 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
     public async Task SaveSettingsAsync(long company,long user,ZeusSettingsRequest input,CancellationToken ct)
     {
         if(input.Configuracion is null) throw new ArgumentException("Falta la configuración.");
-        var template=input.Configuracion.PlantillaArticuloInventario?.Trim();
-        if(template is {Length:>50}||template?.Any(char.IsControl)==true)
-            throw new ArgumentException("Ingresa un código de artículo modelo válido de inventario.");
-        var freightConcept=input.Configuracion.ConceptoFleteInventario?.Trim();
-        if(freightConcept is {Length:>30}||freightConcept?.Any(char.IsControl)==true)
-            throw new ArgumentException("Ingresa un código de concepto de flete válido de inventario.");
-        input=input with{Configuracion=input.Configuracion with{SucursalOperacion=null,PlantillaArticuloInventario=string.IsNullOrEmpty(template)?null:template,
-            ConceptoFleteInventario=string.IsNullOrEmpty(freightConcept)?null:freightConcept}};
+        input=input with{Configuracion=input.Configuracion with{SucursalOperacion=null}};
         ZeusJournal.Validate(input.Configuracion);
         if(input.OrdenCobroCartera is not null&&input.OrdenCobroCartera is not(CustomerPaymentPolicy.PerInvoice or CustomerPaymentPolicy.OldestAcrossInvoices))
             throw new ArgumentException("Selecciona un orden de cobro válido para la empresa.");
@@ -54,12 +47,6 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
             throw new ArgumentException("La tasa mensual de mora debe estar entre 0 y 100 %, con máximo cuatro decimales.");
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var tx=(SqlTransaction)await c.BeginTransactionAsync(IsolationLevel.Serializable,ct);
-        if(input.Configuracion.EntradasDesdeInventario)
-        {
-            await using var inventory=Command(c,"SELECT BaseDatosInventario FROM core.ZeusConexion WHERE EmpresaId=@E",company,tx);
-            if(string.IsNullOrWhiteSpace(await inventory.ExecuteScalarAsync(ct) as string))
-                throw new ArgumentException("Configura la base de inventario antes de activar esta forma de registrar compras.");
-        }
         await using(var configLock=Command(c,"SELECT EmpresaId FROM core.ZeusConfiguracion WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E",company,tx))await configLock.ExecuteScalarAsync(ct);
         if(input.Configuracion.FuentesAutomaticas is not null)
         {
@@ -167,25 +154,46 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
         q.CommandText="""
             SELECT l.ArticuloId,l.TotalNeto,l.Retencion,l.Clasificacion,l.Cargo,
               (SELECT COUNT(*) FROM inv.RecepcionMercanciaLinea rl WHERE rl.EmpresaId=l.EmpresaId AND rl.RecepcionMercanciaId=@R AND rl.DocumentoProveedorLineaId=l.DocumentoProveedorLineaId),
-              l.SubtotalBruto,l.Descuento,l.NumeroLinea
+              l.SubtotalBruto,l.Descuento,l.NumeroLinea,l.Descripcion,l.Impuesto
             FROM comp.DocumentoProveedorLinea l WITH(HOLDLOCK) WHERE l.EmpresaId=@E AND l.DocumentoProveedorId=@D ORDER BY l.NumeroLinea;
             """;
         Add(q,"@D",document);
-        var lines=new List<ZeusSourceLine>(); decimal withholding=0;
+        var lines=new List<ZeusSourceLine>();
+        var goodsLineNumbers=new List<int>();
+        var taxLines=new Dictionary<int,(decimal Net,decimal Vat,long? Warehouse)>();
+        decimal withholding=0,freight=0;
         await using(var r=await q.ExecuteReaderAsync(ct))
         {
             while(await r.ReadAsync(ct))
             {
-                if(r.IsDBNull(0) || r.GetString(3)!="INVENTARIO" || r.GetInt32(5)!=1)
-                    throw new ArgumentException("Solo se admiten facturas completas de mercancía, sin servicios por distribuir.");
+                var classification=r.GetString(3);
+                var net=r.GetDecimal(1);
+                var number=r.GetInt32(8);
+                var isFreight=classification=="COSTO_ADQUISICION"&&r.IsDBNull(0)&&r.GetInt32(5)==0
+                    &&IsAccountingFreight(r.GetString(9));
+                if(!isFreight&&(r.IsDBNull(0)||classification!="INVENTARIO"||r.GetInt32(5)!=1))
+                    throw new ArgumentException("El comprobante admite mercancía y flete identificado. Otros cargos requieren su distribución contable.");
                 // TotalNeto ya contiene el cargo de línea: nunca sumarlo otra vez.
-                if(r.GetDecimal(4)<0 || (r.GetDecimal(1)!=r.GetDecimal(6)-r.GetDecimal(7)+r.GetDecimal(4)
-                    &&!ZeusLineRounding.Matches(originalXml,r.GetInt32(8),r.GetDecimal(1),r.GetDecimal(6),r.GetDecimal(7),r.GetDecimal(4))))
-                    throw new ArgumentException($"El neto de la línea {r.GetInt32(8)} no coincide con subtotal menos descuento más cargo ni con un redondeo verificable del XML. No se cambian los importes guardados.");
-                lines.Add(new(r.GetInt64(0),r.GetDecimal(1))); withholding+=r.GetDecimal(2);
+                if(r.GetDecimal(4)<0 || (net!=r.GetDecimal(6)-r.GetDecimal(7)+r.GetDecimal(4)
+                    &&!ZeusLineRounding.Matches(originalXml,number,net,r.GetDecimal(6),r.GetDecimal(7),r.GetDecimal(4))))
+                    throw new ArgumentException($"El neto de la línea {number} no coincide con subtotal menos descuento más cargo ni con un redondeo verificable del XML. No se cambian los importes guardados.");
+                if(isFreight)
+                {
+                    if(net<=0||net!=ZeusTaxRounding.Money(net))
+                        throw new ArgumentException("El flete debe tener un valor positivo con máximo dos decimales.");
+                    freight+=net;
+                }
+                else
+                {
+                    lines.Add(new(r.GetInt64(0),net));
+                    goodsLineNumbers.Add(number);
+                }
+                if(!taxLines.TryAdd(number,(net,r.GetDecimal(10),null)))
+                    throw new ArgumentException("El documento repite un número de línea.");
+                withholding+=r.GetDecimal(2);
             }
         }
-        if(lines.Count==0 || lines.Count>1000) throw new ArgumentException("La entrada debe tener entre 1 y 1000 líneas.");
+        if(lines.Count==0 || taxLines.Count>1000) throw new ArgumentException("La entrada debe tener entre 1 y 1000 líneas y al menos una de mercancía.");
         if(byWarehouse)
         {
             q.CommandText="""
@@ -203,11 +211,25 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
                 if(!string.Equals(r.GetString(2),settings.ServidorEsperado,StringComparison.OrdinalIgnoreCase)||!string.Equals(r.GetString(3),settings.BaseEsperada,StringComparison.OrdinalIgnoreCase))
                     throw new ArgumentException("El destino contable cambió. Revisa y guarda nuevamente las cuentas de las bodegas.");
                 var accounts=JsonSerializer.Deserialize<ZeusWarehouseAccounts>(r.GetString(1))!;
-                lines[index]=lines[index] with{BodegaId=r.GetInt64(0),CuentaInventario=accounts.Inventario,CuentaIvaCompras=accounts.IvaCompras};index++;
+                var warehouse=r.GetInt64(0);
+                lines[index]=lines[index] with{BodegaId=warehouse,CuentaInventario=accounts.Inventario,CuentaIvaCompras=accounts.IvaCompras};
+                var number=goodsLineNumbers[index++];
+                var line=taxLines[number];
+                taxLines[number]=(line.Net,line.Vat,warehouse);
             }
             if(index!=lines.Count)throw new ArgumentException("La distribución de bodegas no coincide con la entrada.");
         }
-        return ZeusJournal.Build(settings,new(receipt,supplier,invoice,date,issued,due,total,taxes,withholding,lines.ToArray(),division,supplierName),input);
+        if(freight>0&&!string.IsNullOrWhiteSpace(originalXml))
+            input=ZeusXmlTaxes.ParseFreightReceipt(originalXml,taxLines,taxes,withholding);
+        return ZeusJournal.Build(settings,new(receipt,supplier,invoice,date,issued,due,total,taxes,withholding,lines.ToArray(),division,supplierName,freight),input);
+    }
+    private static bool IsAccountingFreight(string description)
+    {
+        var text=description.Trim();
+        return text.StartsWith("Flete",StringComparison.OrdinalIgnoreCase)
+            ||text.Equals("Manejo de Transporte",StringComparison.OrdinalIgnoreCase)
+            ||text.StartsWith("Transporte de mercanc",StringComparison.OrdinalIgnoreCase)
+            ||text.StartsWith("Acarreo",StringComparison.OrdinalIgnoreCase);
     }
     public static string Fingerprint(ZeusSnapshot snapshot)=>Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(SerializeSnapshot(snapshot))));
     public async Task<object> PreviewAsync(long company,long receipt,ZeusPreviewRequest input,CancellationToken ct,long user=0)
@@ -348,13 +370,11 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
         await using var command=Command(connection,"""
             SELECT COUNT(*)
             FROM core.ZeusEnvio e WITH(UPDLOCK,HOLDLOCK)
-            LEFT JOIN core.ZeusConfiguracion z ON z.EmpresaId=e.EmpresaId
-            WHERE e.EmpresaId=@E AND e.RecepcionMercanciaId=@R AND
-                (e.InventarioNativo=1 OR (e.Snapshot IS NULL AND e.Intentos=0 AND JSON_VALUE(z.Configuracion,'$.EntradasDesdeInventario')='true'));
+            WHERE e.EmpresaId=@E AND e.RecepcionMercanciaId=@R AND e.InventarioNativo=1;
             """,company,transaction);
         Add(command,"@R",receipt);
         if(Convert.ToInt32(await command.ExecuteScalarAsync(ct))>0)
-            throw new ArgumentException("Esta entrada utiliza el envío desde inventario. Consulta su estado en Seguimiento.");
+            throw new ArgumentException("Esta entrada tiene un envío de inventario anterior. Consulta su estado en Seguimiento.");
     }
 
     internal async Task<ZeusReceiptJob?> ClaimAsync(CancellationToken ct)
@@ -364,7 +384,8 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
             SET TRANSACTION ISOLATION LEVEL READ COMMITTED;
             UPDATE core.ZeusEnvio SET Estado='INCIERTO',Error=N'El proceso fue interrumpido. Conciliar antes de reenviar.',ActualizadoEnUtc=SYSUTCDATETIME()
             WHERE Estado='ENVIANDO' AND ActualizadoEnUtc<DATEADD(minute,-15,SYSUTCDATETIME());
-            ;WITH nextJob AS(SELECT TOP(1) * FROM core.ZeusEnvio WITH(UPDLOCK,READPAST,READCOMMITTEDLOCK) WHERE Estado='PENDIENTE' ORDER BY ZeusEnvioId)
+            ;WITH nextJob AS(SELECT TOP(1) * FROM core.ZeusEnvio WITH(UPDLOCK,READPAST,READCOMMITTEDLOCK)
+                          WHERE Estado='PENDIENTE' AND InventarioNativo=0 ORDER BY ZeusEnvioId)
             UPDATE nextJob SET Estado='ENVIANDO',Intentos=Intentos+1,ActualizadoEnUtc=SYSUTCDATETIME()
             OUTPUT inserted.ZeusEnvioId,inserted.EmpresaId,inserted.Clave,inserted.Snapshot,inserted.SnapshotInventario;
             """;
