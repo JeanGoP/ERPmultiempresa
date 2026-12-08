@@ -10,7 +10,7 @@
   const day=value=>/^\d{4}-\d{2}-\d{2}/.test(String(value))?String(value).slice(0,10).split('-').reverse().join('/'):'—';
   const companyId=()=>String(state.erpSession?.company?.id||'');
   let report=null,company=null,loadedFilters=null,version=0,exportVersion=0,controller=null,timer=null,busy=false,exporting=false,stale=true;
-  const parameters=()=>new URLSearchParams(keys.map(key=>[key,String(lookups.value(key)).trim()]));
+  const parameters=()=>window.reportQueryParams(keys,lookups.value);
   function message(text,error=false){status.textContent=text;status.dataset.error=String(error);}
   function buttons(){const disabled=busy||exporting||stale||!report||companyId()!==company;excel.disabled=disabled;print.disabled=disabled;get('Previous').disabled=disabled||report.pagina<=1;get('Next').disabled=disabled||report.pagina>=report.totalPaginas;get('Detail').setAttribute('aria-busy',String(busy));}
   function invalidate(){clearTimeout(timer);controller?.abort();version++;stale=true;busy=false;buttons();}

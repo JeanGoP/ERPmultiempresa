@@ -8,7 +8,7 @@
   const day=value=>/^\d{4}-\d{2}-\d{2}/.test(String(value))?String(value).slice(0,10).split('-').reverse().join('/'):String(value||'');
   let report=null,company=null,version=0,optionsVersion=0,exportVersion=0,controller=null,timer=null,busy=false,exporting=false,stale=true;
   const companyId=()=>String(state.erpSession?.company?.id||'');
-  const parameters=()=>new URLSearchParams(['desde','hasta','cuenta','centro'].map(key=>[key,form.elements[key].value]));
+  const parameters=()=>window.reportQueryParams(['desde','hasta','cuenta','centro'],key=>form.elements[key].value);
   function buttons(){
     const invalid=busy||exporting||stale||!report||companyId()!==company;
     excel.disabled=invalid;print.disabled=invalid;

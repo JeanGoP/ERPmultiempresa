@@ -18,7 +18,7 @@
   const types={MOTO:'Motos',ELECTRO:'Electrodomésticos',REPUESTO:'Repuestos',OTRO:'Otros',SIN_CLASIFICAR:'Sin clasificar'};
   const companyId=()=>String(state.erpSession?.company?.id||'');
   let report=null,company=null,loadedFilters=null,version=0,exportVersion=0,controller=null,timer=null,busy=false,exporting=false,stale=true,suppressReset=false;
-  const parameters=()=>new URLSearchParams(keys.map(key=>[key,String(lookups.value(key)).trim()]));
+  const parameters=()=>window.reportQueryParams(keys,lookups.value);
   const selectionsReady=()=>lookupKeys.every(key=>!form.elements[key].value.trim()||lookups.selected(key));
   function message(text,error=false){status.textContent=text;status.dataset.error=String(error);}
   function buttons(){const disabled=busy||exporting||stale||!report||companyId()!==company;excel.disabled=disabled;print.disabled=disabled;get('Previous').disabled=disabled||report.pagina<=1;get('Next').disabled=disabled||report.pagina>=report.totalPaginas;get('Detail').setAttribute('aria-busy',String(busy));}

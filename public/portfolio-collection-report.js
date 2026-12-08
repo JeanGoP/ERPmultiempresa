@@ -10,7 +10,7 @@
   const day=value=>/^\d{4}-\d{2}-\d{2}/.test(String(value))?String(value).slice(0,10).split('-').reverse().join('/'):'—';
   const companyId=()=>String(state.erpSession?.company?.id||'');
   let report=null,company=null,loadedFilters=null,version=0,exportVersion=0,controller=null,timer=null,busy=false,exporting=false,stale=true;
-  function parameters(){const query=new URLSearchParams(keys.map(key=>[key,String(lookups.value(key)).trim()]));if(lookups.selected('tercero'))query.set('terceroExacto','true');return query;}
+  function parameters(){const query=window.reportQueryParams(keys,lookups.value);if(lookups.selected('tercero'))query.set('terceroExacto','true');return query;}
   function message(text,error=false){status.textContent=text;status.dataset.error=String(error);}
   function buttons(){
     const disabled=busy||exporting||stale||!report||companyId()!==company;

@@ -1,5 +1,14 @@
-/* Autocompletado de los catálogos contables de la empresa activa. */
+/* Filtros y autocompletado de los informes de la empresa activa. */
 (() => {
+  function reportQueryParams(keys, valueFor){
+    const params=new URLSearchParams();
+    for(const key of keys){
+      const value=String(valueFor(key)??'').trim();
+      if(value!=='')params.set(key,value);
+    }
+    return params;
+  }
+
   function create(form, catalogSources={}){
   if(!form)return null;
   const pickers=[];
@@ -67,6 +76,7 @@
     reset(){closeAll();for(const picker of pickers){picker.code=null;picker.label=null;picker.company=null;picker.input.value='';picker.input.removeAttribute('title');}}
   };
   }
+  window.reportQueryParams=reportQueryParams;
   window.createAccountingReportLookups=create;
   window.accountingReportLookups=create(document.querySelector('#accountingReportsForm'));
 })();
