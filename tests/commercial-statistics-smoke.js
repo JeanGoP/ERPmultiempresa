@@ -15,3 +15,37 @@ const html=printHtml(data,scope);assert.match(html,/390,00/);assert.match(html,/
 const full={...data,filas:Array.from({length:61},()=>row),totalFilas:61};assert.equal(exportModel(full,scope).rows.length,61);assert.equal((printHtml(full,scope).match(/000123/g)||[]).length,61);
 assert.doesNotThrow(()=>c.window.kardexExcel.workbook(exportModel({...data,filas:[]},scope)));
 console.log('Estadístico: Excel numérico, ponderación, devoluciones separadas, totales sin sumar márgenes e impresión segura de todas las filas.');
+
+async function checkReportFilters(){
+  const nodes=new Map(),requests=[];
+  const values={desde:'2026-12-01',hasta:'2026-12-07',sucursal:'',modalidad:'CONTADO',tipo:'',marca:'',q:''};
+  const selected={};
+  const select=key=>{
+    if(!nodes.has(key))nodes.set(key,{
+      listeners:{},dataset:{},addEventListener(name,callback){this.listeners[name]=callback;},
+      querySelectorAll:()=>[],setAttribute(){}
+    });
+    return nodes.get(key);
+  };
+  const form=select('#commercialStatisticsForm');
+  form.elements=Object.fromEntries(Object.keys(values).map(key=>[key,{get value(){return values[key];}}]));
+  form.reportValidity=()=>true;
+  vm.runInNewContext(fs.readFileSync('public/commercial-statistics.js','utf8'),{
+    document:{querySelector:select},Date,Intl,URLSearchParams,AbortController,clearTimeout,
+    state:{erpSession:{company:{id:3}}},
+    window:{createAccountingReportLookups:()=>({closeAll(){},selected:key=>Boolean(selected[key]),value:key=>selected[key]??values[key]})},
+    apiRequest:async path=>{requests.push(new URL(path,'https://nexo.test').searchParams);return {...data,pagina:1,totalPaginas:1};}
+  });
+  const submit=()=>form.listeners.submit({preventDefault(){}});
+  submit();
+  assert.deepEqual(Object.fromEntries(requests[0]),{desde:values.desde,hasta:values.hasta,modalidad:'CONTADO',pagina:'1'});
+  Object.assign(values,{sucursal:'01 · Montelíbano',marca:'SUZUKI'});
+  Object.assign(selected,{sucursal:'6',marca:'12'});
+  submit();
+  assert.equal(requests[1].get('sucursal'),'6');
+  assert.equal(requests[1].get('marca'),'12');
+  await Promise.resolve();
+  assert.equal(select('#commercialStatisticsStatus').dataset.error,'false');
+  console.log('Estadístico: Contado omite filtros vacíos y conserva los identificadores seleccionados.');
+}
+checkReportFilters().catch(error=>{console.error(error);process.exitCode=1;});

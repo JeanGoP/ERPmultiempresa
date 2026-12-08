@@ -7,7 +7,8 @@
   const money=v=>v==null?'—':new Intl.NumberFormat('es-CO',{minimumFractionDigits:2,maximumFractionDigits:2}).format(v),quantity=v=>new Intl.NumberFormat('es-CO',{maximumFractionDigits:6}).format(v),percent=v=>v==null?'—':`${new Intl.NumberFormat('es-CO',{maximumFractionDigits:2}).format(v)} %`;
   const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const modes={CONTADO:'Contado',CREDITO:'Crédito',SIN_DEFINIR:'Sin definir'},types={MOTO:'Motos',ELECTRO:'Electrodomésticos',REPUESTO:'Repuestos',OTRO:'Otros',SIN_CLASIFICAR:'Sin clasificar'};
-  const companyId=()=>String(state.erpSession?.company?.id||''),parameters=()=>new URLSearchParams(keys.map(k=>[k,String(lookups.value(k)).trim()]));
+  const companyId=()=>String(state.erpSession?.company?.id||'');
+  const parameters=()=>new URLSearchParams(keys.map(key=>[key,String(lookups.value(key)).trim()]).filter(([,value])=>value!==''));
   let report=null,company=null,loadedFilters=null,version=0,exportVersion=0,controller=null,timer=null,busy=false,exporting=false,stale=true;
   function message(text,error=false){get('Status').textContent=text;get('Status').dataset.error=String(error);}
   function buttons(){const off=busy||exporting||stale||!report||company!==companyId();excel.disabled=off;print.disabled=off;get('Previous').disabled=off||report.pagina<=1;get('Next').disabled=off||report.pagina>=report.totalPaginas;get('Detail').setAttribute('aria-busy',String(busy));}
