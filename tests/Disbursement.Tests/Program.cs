@@ -242,6 +242,44 @@ try
     Check(sentReceipt.Estado=="CONTABILIZADO","Zeus confirma recaudo histórico: "+sentReceipt.Error);
     Check(Convert.ToDecimal(await Scalar(c,"SELECT Sactfac FROM dbo.Facturas_Bu WHERE numefac='C1'"))==100,
         "Zeus descuenta solo el abono de cuenta 13 y conserva el vencimiento");
+
+    var expenseCatalog=await transport.ExpenseCatalogAsync(1,receiptSettings,default);
+    Check(expenseCatalog.Cuentas.Single(x=>x.Codigo=="519596").RequiereCentroCosto
+        && expenseCatalog.Cuentas.All(x=>x.Codigo is not ("111005" or "220501"))
+        && expenseCatalog.CentrosCosto.Select(x=>x.Codigo).Order().SequenceEqual(["001","002","003"]),
+        "Catálogo Zeus ofrece cuentas de gastos y solo centros activos de detalle");
+    var expense=new DisbursementLine("GASTO",null,"519596","Gasto distribuido",25.25m,CentrosCosto:[new("001",33.33m),new("002",33.33m),new("003",33.34m)]);
+    var splitPayment=payment with{OperacionGuid=Guid.NewGuid(),Concepto="Gasto distribuido",Lineas=[expense]};
+    await Reject(()=>Pay(splitPayment with{Lineas=[expense with{CentrosCosto=[new("001",99.99m)]}]}),"El reparto exige 100 %");
+    await Reject(()=>Pay(splitPayment with{Lineas=[expense with{CentrosCosto=[new("001",50),new(" 001 ",50)]}]}),"El reparto rechaza centros duplicados");
+    await Reject(()=>Pay(splitPayment with{Lineas=[expense with{CentrosCosto=[new("004",100)]}]}),"El egreso rechaza un centro Zeus inactivo");
+    await Reject(()=>Pay(splitPayment with{Lineas=[expense with{CentrosCosto=null}]}),"El egreso exige centro para la cuenta parametrizada en Zeus");
+    await Reject(()=>Pay(splitPayment with{Lineas=[expense with{Valor=0.01m}]}),"Cada centro debe recibir al menos un centavo");
+    var splitResult=JsonSerializer.SerializeToElement(await posting.PostAsync(1,splitPayment,1,default));
+    var splitId=splitResult.GetProperty("id").GetInt64();
+    var splitDetail=JsonSerializer.SerializeToElement(await posting.GetAsync(1,splitId,default));
+    Check(splitDetail.GetProperty("datos").Deserialize<DisbursementDraft>()!.Lineas.Single().CentrosCosto!.SequenceEqual(expense.CentrosCosto!),
+        "El egreso conserva los centros y porcentajes capturados");
+    var splitSnapshot=splitDetail.GetProperty("asiento").Deserialize<ZeusSnapshot>()!;
+    var splitSent=await transport.SendAsync(1,splitSnapshot,splitPayment.OperacionGuid,default);
+    Check(splitSent.Estado=="CONTABILIZADO","Zeus acepta el egreso repartido: "+splitSent.Error);
+    Check(Convert.ToInt32(await Scalar(c,$"""
+        SELECT COUNT(*) FROM dbo.TRANSAC WHERE IDFUENTE='{splitSent.Fuente}' AND NUMDOCTRA='{splitSent.Documento}' AND (
+            (CODICTA='519596' AND ((IDCENCO='001' AND VALORTRA=8.42) OR (IDCENCO='002' AND VALORTRA=8.41) OR (IDCENCO='003' AND VALORTRA=8.42)))
+            OR (CODICTA='111005' AND VALORTRA=-25.25))
+        """))==4,"Zeus registra un débito por centro, redondea al total y acredita una vez");
+    var splitRepeat=await transport.SendAsync(1,splitSnapshot,splitPayment.OperacionGuid,default);
+    Check(splitRepeat.Documento==splitSent.Documento,"El reenvío conserva el comprobante del gasto distribuido");
+    await Exec(c,$"UPDATE dbo.TRANSAC SET IDCENCO='002' WHERE IDFUENTE='{splitSent.Fuente}' AND NUMDOCTRA='{splitSent.Documento}' AND CODICTA='519596' AND IDCENCO='001'");
+    try
+    {
+        await transport.ReconcileAsync(1,splitSnapshot,splitPayment.OperacionGuid,default);
+        throw new Exception("Zeus confirmó el egreso con el centro alterado");
+    }
+    catch(InvalidOperationException error) when(error.Message.Contains("de costo",StringComparison.OrdinalIgnoreCase))
+    {
+        Check(true,"Conciliación de Zeus detecta un centro alterado aunque el total coincide");
+    }
     Console.WriteLine($"{checks} comprobaciones de egresos correctas.");
 }
 finally

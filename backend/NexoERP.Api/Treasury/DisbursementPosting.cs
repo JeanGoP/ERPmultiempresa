@@ -70,7 +70,7 @@ public sealed class DisbursementPosting(TenantConnectionFactory connections,IDis
             if(line.Tipo=="GASTO")
             {
                 if(string.IsNullOrWhiteSpace(line.Cuenta)||line.Cuenta.Length>16)throw new ArgumentException("Selecciona la cuenta de detalle del gasto.");
-                movements.Add(new(new ZeusAccount("GASTO",line.Cuenta),line.Valor));continue;
+                movements.AddRange(DisbursementExpense.Movements(line));continue;
             }
             if(line.Tipo=="FACTURA_ZEUS")
             {
@@ -211,6 +211,11 @@ public static class PostedDisbursementsModule
             Results.Ok(new{id=await repo.LinkPartyAsync(empresaId,input.Identificacion,true,Convert.ToInt64(http.Items["UsuarioId"]),ct)})).RequireErpPermission(DisbursementPosting.Permission);
         g.MapGet("/{id:long}",async(long empresaId,long id,DisbursementPosting repo,CancellationToken ct)=>{var result=await repo.GetAsync(empresaId,id,ct);return result is null?Results.NotFound():Results.Ok(result);}).RequireErpPermission(DisbursementPosting.Permission);
         g.MapPost("",async(long empresaId,DisbursementDraft input,HttpContext http,DisbursementPosting repo,CancellationToken ct)=>Results.Ok(await repo.PostAsync(empresaId,input,Convert.ToInt64(http.Items["UsuarioId"]),ct))).RequireErpPermission(DisbursementPosting.Permission);
+        g.MapGet("/expense-catalog",async(long empresaId,ZeusRepository repo,ZeusTransport transport,CancellationToken ct)=>
+        {
+            var settings=(await repo.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable primero.")).Configuracion;
+            return Results.Ok(await transport.ExpenseCatalogAsync(empresaId,settings,ct));
+        }).RequireErpPermission(DisbursementPosting.Permission);
         g.MapGet("/accounts",async(long empresaId,DisbursementPosting repo,CancellationToken ct)=>Results.Ok(await repo.AccountsAsync(empresaId,ct))).RequireErpPermission(DisbursementPosting.Permission);
         g.MapGet("/cash-chart",async(long empresaId,ZeusRepository repo,ZeusTransport transport,CancellationToken ct)=>{
             var config=(await repo.SettingsAsync(empresaId,ct)??throw new ArgumentException("Configura la integración contable primero.")).Configuracion;

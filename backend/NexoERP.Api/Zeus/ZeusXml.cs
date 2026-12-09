@@ -122,6 +122,7 @@ public static class ZeusXml
                 Set(line,"DESCRITRA",invoice is null?payment.Concepto[..Math.Min(120,payment.Concepto.Length)]:"ABONO FACTURA "+invoice.Numero);
                 Set(line,"BU",invoice?.UnidadNegocio??config.UnidadNegocio);Set(line,"IDUSUARIO",config.UsuarioZeus);
                 Set(line,"STATUSTRA","XA");Set(line,"INDCPITRA",invoice is null?"1":"3");Set(line,"VALORTRA",m.Valor);Set(line,"TasaCambio",1);Set(line,"Aplicacion","CONTABILIDAD");
+                if(m.Regla.Concepto=="GASTO")Set(line,"IDCENCO",m.Regla.CentroCosto?.Trim()??"");
                 if(m.Valor<0){Set(line,"IDBANCO",payment.Banco);Set(line,"INDCPITRA",payment.IndicadorSalida);Set(line,"TIPOFAC",payment.MonedaZeus);Set(line,"NUMEFAC",payment.Referencia);Set(line,"VENCEFAC",date);Set(line,"VALORMONEDA",m.Valor);}
                 if(invoice is not null){Set(line,"TIPOFAC",invoice.Tipo);Set(line,"NUMEFAC",invoice.Numero);Set(line,"REFEFAC",invoice.Referencia);Set(line,"VENCEFAC",invoice.Vencimiento.ToString("yyyy/MM/dd",CultureInfo.InvariantCulture));}
                 document.Add(line);

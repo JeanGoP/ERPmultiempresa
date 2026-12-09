@@ -52,9 +52,11 @@ Reintentar solo Zeus nunca vuelve a aplicar el pago ERP. Los resultados incierto
 concilian por clave, no se reenvían automáticamente. No se marcan contabilizados por
 el mero hecho de existir un comprobante.
 
-Los gastos directos de esta entrega son valores simples, sin IVA/retenciones, con cuentas
-de detalle que no exigen centro de costo/ítem. Las compras con impuestos se causan antes
-y se pagan como obligaciones. No incluye reversión automática ni PDF oficial todavía.
+En los gastos directos se selecciona una cuenta de detalle y, cuando aplica, se reparte
+el valor entre centros de costo activos del catálogo de Zeus. Los porcentajes deben sumar
+100 %. Zeus recibe un débito por centro en la misma cuenta y un solo crédito por el egreso.
+Nexo distribuye los centavos de redondeo para que el total coincida con el valor del gasto.
+Las compras con impuestos se causan antes y se pagan como obligaciones.
 
 Pruebas: `npm run test:egresos` crea una base LocalDB desechable con esquema ERP completo
 y un doble SQL explícito de Zeus (`tests/egreso-zeus-fixture.sql`). Prueba pagos parciales,

@@ -13,6 +13,17 @@
 @media(max-width:700px){.egreso-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.egreso-dialog{padding:14px}}
 .egreso-dialog [data-pending] input[type="checkbox"]{width:16px;height:16px;min-height:16px;padding:0;margin:0;vertical-align:middle}
 .egreso-dialog [data-pending] td:first-child,.egreso-dialog [data-pending] th:first-child{min-width:40px;width:40px;text-align:center}
+.egreso-expense-account{display:grid;gap:5px;min-width:155px}
+.egreso-expense-account strong{overflow-wrap:anywhere}
+.egreso-expense-account .button{justify-self:start}
+.egreso-expense-allocations{display:grid;gap:6px;padding:10px 12px;border:1px solid #dce7e1;border-radius:7px;background:#f5f8f6}
+.egreso-expense-allocations-heading{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.egreso-expense-allocations-heading small{display:block}
+.egreso-expense-share-row{display:grid;grid-template-columns:minmax(120px,1fr) 110px minmax(115px,max-content) auto;align-items:end;gap:8px}
+.egreso-expense-share-row>strong{align-self:center;overflow-wrap:anywhere}
+.egreso-expense-share-row>label,.egreso-expense-share-value{display:grid;gap:3px}
+.egreso-expense-share-value{padding:4px 0;font-variant-numeric:tabular-nums}
+.egreso-expense-share-value small{color:#63766d}
 #zeusCashAccounts:empty{display:none}
 #zeusCashAccounts{margin-top:20px;padding-top:16px;border-top:1px solid #dce5df}
 #zeusCashAccounts h3{font-size:14px;margin:0 0 12px}

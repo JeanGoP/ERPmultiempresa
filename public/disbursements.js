@@ -3,7 +3,10 @@
   const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const dialog=document.createElement('dialog');dialog.id='disbursementDialog';dialog.className='erp-dialog egreso-dialog';
   dialog.setAttribute('aria-label','Comprobantes de egreso');document.body.append(dialog);
+  const expensePicker=document.createElement('dialog');expensePicker.className='erp-dialog customer-catalog-dialog';
+  expensePicker.setAttribute('aria-labelledby','egresoExpensePickerTitle');document.body.append(expensePicker);
   let generation=0,company=null,shellCompany=null,current=null,options=null,dirty=false,busy=false,next=null,accounts=[];
+  let expenseCatalog=null;
   let beneficiaryTimer=null,beneficiaryRequest=0;
   let searchTerm='',historicTerm='';
   const beneficiaryLabel=x=>x?`${x.identificacion} · ${x.nombre}`:'';
@@ -12,7 +15,7 @@
   const valid=token=>token===generation&&dialog.open&&String(company)===String(state.erpSession?.company?.id);
   const money=(n,c)=>new Intl.NumberFormat('es-CO',{style:'currency',currency:c||'COP',minimumFractionDigits:2,maximumFractionDigits:2}).format(n||0);
   const notice=(text,error=false)=>{const e=$e('[data-notice]');if(e){e.textContent=text;e.classList.toggle('error',error);}};
-  function close(force=false){if(!force&&(busy||dirty&&!confirm('¿Descartar los datos sin contabilizar?')))return;generation++;dirty=false;dialog.close();current=null;company=null;shellCompany=null;}
+  function close(force=false){if(!force&&(busy||dirty&&!confirm('¿Descartar los datos sin contabilizar?')))return;generation++;dirty=false;if(expensePicker.open)expensePicker.close();dialog.close();current=null;company=null;shellCompany=null;expenseCatalog=null;}
   window.resetEgresos=()=>close(true);
   dialog.addEventListener('cancel',e=>{e.preventDefault();close();});
   function shell(){
@@ -49,8 +52,8 @@
   async function edit(id=null){
     const token=++generation;shell();notice('Cargando…');
     try{
-      const data=id?await apiRequest(url()+'/'+id):{datos:blank()};if(!valid(token))return;
-      current={id,datos:data.datos};historicTerm='';
+      const data=await (id?apiRequest(url()+'/'+id):{datos:blank()});if(!valid(token))return;
+      current={id,datos:data.datos};historicTerm='';expenseCatalog=null;
       const result=await apiRequest(url()+'/options'+(current.datos.terceroId?'?terceroId='+current.datos.terceroId:''));if(!valid(token))return;
       options=result;dirty=false;form();notice('');
       const configured=await apiRequest(url()+'/accounts');if(!valid(token))return;accounts=configured;accountHint();
@@ -76,6 +79,7 @@
       <h3>Facturas pendientes del proveedor</h3><div class="table-wrap" data-pending></div>
       <h3>Obligaciones del histórico contable</h3><label>Buscar factura histórica<input data-zeus-filter placeholder="Número, tipo o vencimiento" value="${esc(historicTerm)}"></label><div class="table-wrap" data-zeus-pending></div>
       <div class="egreso-toolbar"><h3>Facturas y gastos</h3><button type="button" class="button secondary" data-invoice>Agregar factura</button><button type="button" class="button secondary" data-expense>Agregar gasto ocasional</button></div>
+      <div data-expense-catalog-status role="status" aria-live="polite" hidden></div>
       <div class="table-wrap"><table><thead><tr><th>Tipo / factura</th><th>Concepto</th><th>Cuenta de gasto</th><th>Abono / valor</th><th></th></tr></thead><tbody data-lines></tbody></table></div>
       <p class="egreso-help">La cuenta de proveedor se toma de cada obligación. Los gastos directos no incluyen desglose de IVA ni retención: causa primero esas compras y selecciónalas como factura.</p>
       <div class="egreso-toolbar"><strong data-total></strong><button type="submit" class="button primary">Contabilizar egreso</button><button type="button" class="button secondary" data-back>Volver</button></div>
@@ -161,16 +165,156 @@
     const historic=options.historicas||[];renderHistoricalPending();
     dialog.querySelectorAll('[data-pick]').forEach(box=>box.onchange=()=>{const inv=options.facturas.find(x=>x.id===Number(box.dataset.pick));d.lineas=d.lineas.filter(l=>l.documentoPorPagarId!==inv.id);if(box.checked)d.lineas.push({tipo:'FACTURA',documentoPorPagarId:inv.id,cuenta:'',concepto:'Abono factura '+inv.numero,valor:Math.floor(inv.saldo*100+1e-6)/100});dirty=true;renderLines();});
     $e('[data-lines]').innerHTML=d.lineas.map((l,i)=>`<tr data-row="${i}"><td>${l.tipo==='FACTURA'?`<select data-factura required aria-label="Factura"><option value="">Selecciona factura…</option>${options.facturas.filter(x=>x.moneda.trim()===d.moneda).map(x=>`<option value="${x.id}" ${Number(l.documentoPorPagarId)===x.id?'selected':''}>${esc(x.numero+' · Saldo '+money(x.saldo,x.moneda))}</option>`).join('')}${l.documentoPorPagarId&&!options.facturas.some(x=>x.id===Number(l.documentoPorPagarId)&&x.moneda.trim()===d.moneda)?`<option value="${l.documentoPorPagarId}" selected>Obligación ${l.documentoPorPagarId}: revisar saldo / moneda</option>`:''}</select>`:l.tipo==='FACTURA_ZEUS'?esc('Histórico · '+l.obligacionZeus.numero+' · '+l.obligacionZeus.vencimiento):'Gasto ocasional'}</td>
-      <td><input data-concepto aria-label="Concepto de línea" maxlength="200" required value="${esc(l.concepto)}"></td><td>${l.tipo==='GASTO'?`<input data-cuenta aria-label="Cuenta del gasto" maxlength="20" value="${esc(l.cuenta)}">`:'De la obligación'}</td>
-      <td><input data-valor aria-label="Abono o valor" type="number" step="0.01" min="0.01" max="${l.tipo==='FACTURA_ZEUS'?(historic.find(x=>JSON.stringify(x.clave)===JSON.stringify(l.obligacionZeus))?.saldo||0):1000000000000}" required value="${esc(l.valor)}"></td><td><button class="button secondary" type="button" data-remove aria-label="Quitar línea">Quitar</button></td></tr>`).join('');
+      <td><input data-concepto aria-label="Concepto de línea" maxlength="200" required value="${esc(l.concepto)}"></td>${l.tipo==='GASTO'?`<td data-expense-account="${i}"></td>`:'<td>De la obligación</td>'}
+      <td><input data-valor aria-label="Abono o valor" type="number" step="0.01" min="0.01" max="${l.tipo==='FACTURA_ZEUS'?(historic.find(x=>JSON.stringify(x.clave)===JSON.stringify(l.obligacionZeus))?.saldo||0):1000000000000}" required value="${esc(l.valor)}"></td><td><button class="button secondary" type="button" data-remove aria-label="Quitar línea">Quitar</button></td></tr>
+      ${l.tipo==='GASTO'?`<tr data-expense-distribution-row hidden><td colspan="5" data-expense-distribution="${i}"></td></tr>`:''}`).join('');
     dialog.querySelectorAll('[data-row]').forEach(row=>{
       const i=Number(row.dataset.row),l=d.lineas[i];
       row.querySelector('[data-factura]')?.addEventListener('change',e=>{const inv=options.facturas.find(x=>x.id===Number(e.target.value));l.documentoPorPagarId=inv?.id??null;l.concepto=inv?'Abono factura '+inv.numero:'';l.valor=inv?Math.floor(inv.saldo*100+1e-6)/100:0;dirty=true;renderLines();});
       row.querySelector('[data-concepto]').oninput=e=>{l.concepto=e.target.value;};
-      row.querySelector('[data-cuenta]')?.addEventListener('input',e=>{l.cuenta=e.target.value;});
-      row.querySelector('[data-valor]').oninput=e=>{l.valor=Number(e.target.value);total();};
+      row.querySelector('[data-valor]').oninput=e=>{l.valor=Number(e.target.value);updateExpensePreview(i);total();};
       row.querySelector('[data-remove]').onclick=()=>{d.lineas.splice(i,1);dirty=true;renderLines();};
-    });total();
+    });
+    if(d.lineas.some(line=>line.tipo==='GASTO')&&!expenseCatalog)void loadExpenseCatalog();
+    else renderExpenseControls();
+    total();
+  }
+  async function loadExpenseCatalog(){
+    const token=generation, request={status:'loading'};
+    expenseCatalog=request;
+    renderExpenseControls();
+    try{
+      const result=await apiRequest(url()+'/expense-catalog',{cache:'no-store'});
+      if(!valid(token)||expenseCatalog!==request)return;
+      if(!Array.isArray(result?.cuentas)||!Array.isArray(result.centrosCosto))throw new Error('La respuesta del catálogo contable no es válida.');
+      expenseCatalog={status:'ready',cuentas:result.cuentas,centrosCosto:result.centrosCosto};
+    }catch(error){
+      if(!valid(token)||expenseCatalog!==request)return;
+      expenseCatalog=error.status===404?{status:'legacy'}:{status:'error',error:error.message};
+    }
+    renderExpenseControls();
+  }
+  function openExpensePicker(kind, items, choose){
+    const account=kind==='cuenta';
+    const label=account?'cuenta de Zeus':'centro de costo';
+    expensePicker.innerHTML=`<div class="customer-catalog-heading"><h2 id="egresoExpensePickerTitle">Seleccionar ${label}</h2><button type="button" class="dialog-close" data-close-expense-picker aria-label="Cerrar">×</button></div>
+      <label class="customer-catalog-search">Buscar ${label}<input type="search" placeholder="Código o nombre" autocomplete="off"></label><p class="egreso-help" data-expense-result-count role="status"></p><div class="customer-catalog-results" data-expense-picker-results></div>`;
+    const input=expensePicker.querySelector('input'), results=expensePicker.querySelector('[data-expense-picker-results]');
+    const fold=value=>String(value??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('es-CO').trim();
+    const indexed=items.map(item=>({item,code:fold(item.codigo),text:fold(item.codigo+' '+item.nombre)}));
+    function showResults(){
+      const query=fold(input.value),words=query.split(/\s+/).filter(Boolean);
+      const matching=indexed.filter(row=>words.every(word=>row.text.includes(word)));
+      if(query)matching.sort((a,b)=>Number(b.code===query)-Number(a.code===query)||Number(b.code.startsWith(query))-Number(a.code.startsWith(query)));
+      const shown=matching.slice(0,24);
+      expensePicker.querySelector('[data-expense-result-count]').textContent=matching.length>shown.length?'Escribe más para acotar la búsqueda.':'';
+      results.innerHTML=shown.map(({item},i)=>`<button type="button" class="customer-catalog-result" data-expense-result="${i}"><span><strong>${esc(item.codigo+' · '+item.nombre)}</strong>${item.requiereCentroCosto?'<small>Requiere centro de costo</small>':''}</span></button>`).join('')||'<p>No se encontraron coincidencias.</p>';
+      results.querySelectorAll('[data-expense-result]').forEach(button=>button.onclick=()=>{
+        expensePicker.close();choose(shown[Number(button.dataset.expenseResult)].item);
+      });
+    }
+    expensePicker.querySelector('[data-close-expense-picker]').onclick=()=>expensePicker.close();
+    input.oninput=showResults;
+    input.onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();results.querySelector('[data-expense-result]')?.click();}};
+    showResults();expensePicker.showModal();input.focus();
+  }
+  function percentUnits(value){
+    const scaled=Number(value)*100, rounded=Math.round(scaled);
+    return rounded>0&&rounded<=10000&&Math.abs(scaled-rounded)<0.0000001?rounded:0;
+  }
+  function expenseShares(value, allocations){
+    const units=allocations.map(row=>percentUnits(row.porcentaje));
+    const assigned=units.reduce((a,b)=>a+b,0);
+    if(!Number.isFinite(value)||value<=0||value>1e12||assigned!==10000||units.includes(0))return {assigned,amounts:[]};
+    const totalCents=BigInt(Math.round(value*100));
+    const parts=units.map((unit,index)=>{
+      const fraction=totalCents*BigInt(unit);
+      return {index,cents:fraction/10000n,remainder:Number(fraction%10000n)};
+    });
+    const left=totalCents-parts.reduce((sum,item)=>sum+item.cents,0n);
+    const byRemainder=[...parts].sort((a,b)=>b.remainder-a.remainder||a.index-b.index);
+    for(let i=0;i<Number(left);i++)byRemainder[i].cents++;
+    return {assigned,amounts:parts.map(part=>Number(part.cents)/100)};
+  }
+  function updateExpensePreview(index){
+    const area=$e(`[data-expense-distribution="${index}"]`);
+    const summary=area?.querySelector('[data-expense-percentage-total]');
+    if(!summary)return;
+    const line=current.datos.lineas[index];
+    const {assigned,amounts}=expenseShares(line.valor,line.centrosCosto);
+    const percentage=(assigned/100).toLocaleString('es-CO',{maximumFractionDigits:2});
+    summary.textContent=`Distribuido ${percentage} % de 100 %${amounts.includes(0)?' · Cada centro debe recibir al menos un centavo.':''}`;
+    area.querySelectorAll('[data-expense-share]').forEach((cell,i)=>{
+      cell.textContent=amounts.length?money(amounts[i],current.datos.moneda):'—';
+    });
+  }
+  function renderExpenseControls(){
+    const status=$e('[data-expense-catalog-status]');
+    if(!status)return;
+    const expenseCells=dialog.querySelectorAll('[data-expense-account]');
+    status.hidden=!expenseCells.length||expenseCatalog?.status==='ready';
+    status.innerHTML=expenseCatalog?.status==='error'
+      ?`<p class="error">No se pudo consultar el catálogo de Zeus. ${esc(expenseCatalog.error)} <button type="button" class="button secondary" data-retry-expense-catalog>Reintentar</button></p>`
+      :expenseCatalog?.status==='legacy'
+        ?'<p class="egreso-help">La selección de cuentas y centros desde Zeus requiere la API actualizada.</p>'
+        :'<p class="egreso-help">Consultando cuentas y centros de costo de Zeus…</p>';
+    status.querySelector('[data-retry-expense-catalog]')?.addEventListener('click',()=>void loadExpenseCatalog());
+    for(const cell of expenseCells){
+      const index=Number(cell.dataset.expenseAccount),line=current.datos.lineas[index];
+      const area=$e(`[data-expense-distribution="${index}"]`);
+      area.parentElement.hidden=expenseCatalog?.status!=='ready';
+      if(expenseCatalog?.status==='legacy'){
+        cell.innerHTML=`<input data-cuenta aria-label="Cuenta del gasto" maxlength="16" required value="${esc(line.cuenta)}">`;
+        cell.querySelector('[data-cuenta]').oninput=event=>{line.cuenta=event.target.value;};
+        continue;
+      }
+      if(expenseCatalog?.status!=='ready'){cell.textContent='—';continue;}
+      const account=expenseCatalog.cuentas.find(item=>item.codigo===line.cuenta);
+      cell.innerHTML=`<div class="egreso-expense-account"><strong>${esc(account?account.codigo+' · '+account.nombre:line.cuenta||'Sin cuenta seleccionada')}</strong><button type="button" class="button secondary" data-pick-expense-account>${account?'Cambiar cuenta':'Buscar cuenta de Zeus'}</button></div>`;
+      cell.querySelector('[data-pick-expense-account]').onclick=()=>openExpensePicker('cuenta',expenseCatalog.cuentas,chosen=>{
+        line.cuenta=chosen.codigo;dirty=true;renderExpenseControls();
+        cell.querySelector('[data-pick-expense-account]').focus();
+      });
+      const allocations=line.centrosCosto??=[];
+      const available=expenseCatalog.centrosCosto.filter(item=>!allocations.some(row=>row.codigo===item.codigo));
+      area.innerHTML=`<div class="egreso-expense-allocations"><div class="egreso-expense-allocations-heading"><div><strong>Centros de costo del gasto</strong>${account?.requiereCentroCosto?'<small class="egreso-help">La cuenta exige un centro de costo.</small>':''}</div>
+        <button type="button" class="button secondary" data-add-expense-center ${available.length?'':'disabled'}>Agregar centro de costo</button></div>
+        ${allocations.map((allocation,i)=>{
+          const center=expenseCatalog.centrosCosto.find(item=>item.codigo===allocation.codigo);
+          const centerLabel=center?center.codigo+' · '+center.nombre:allocation.codigo;
+          return `<div class="egreso-expense-share-row" data-expense-share-row="${i}"><strong>${esc(centerLabel)}</strong><label>Porcentaje<input type="number" inputmode="decimal" min="0.01" max="100" step="0.01" data-expense-percentage aria-label="Porcentaje para ${esc(centerLabel)}" required value="${esc(allocation.porcentaje)}"></label><span class="egreso-expense-share-value"><small>Valor asignado</small><span data-expense-share>—</span></span><button type="button" class="button secondary" data-remove-expense-center aria-label="Quitar centro ${esc(centerLabel)}">Quitar</button></div>`;
+        }).join('')}${allocations.length?'<small class="egreso-help" data-expense-percentage-total role="status"></small>':''}</div>`;
+      area.querySelector('[data-add-expense-center]').onclick=()=>openExpensePicker('centro',available,chosen=>{
+        const remaining=10000-allocations.reduce((sum,row)=>sum+percentUnits(row.porcentaje),0);
+        allocations.push({codigo:chosen.codigo,porcentaje:remaining>0?remaining/100:null});
+        dirty=true;renderExpenseControls();
+        area.querySelector(`[data-expense-share-row="${allocations.length-1}"] [data-expense-percentage]`).focus();
+      });
+      area.querySelectorAll('[data-expense-share-row]').forEach(row=>{
+        const i=Number(row.dataset.expenseShareRow);
+        row.querySelector('[data-expense-percentage]').oninput=event=>{
+          allocations[i].porcentaje=event.target.value===''?null:Number(event.target.value);
+          updateExpensePreview(index);
+        };
+        row.querySelector('[data-remove-expense-center]').onclick=()=>{
+          allocations.splice(i,1);dirty=true;renderExpenseControls();area.querySelector('[data-add-expense-center]').focus();
+        };
+      });
+      updateExpensePreview(index);
+    }
+  }
+  function validateExpense(line){
+    const allocations=line.centrosCosto||[];
+    if(expenseCatalog?.status==='legacy'&&!allocations.length)return '';
+    if(expenseCatalog?.status!=='ready')return 'Carga las cuentas y centros de costo de Zeus antes de contabilizar el gasto.';
+    const account=expenseCatalog.cuentas.find(item=>item.codigo===line.cuenta);
+    if(!account)return 'Selecciona la cuenta de Zeus para cada gasto.';
+    if(!allocations.length)return account.requiereCentroCosto?'La cuenta '+account.codigo+' requiere un centro de costo.':'';
+    if(allocations.some(row=>!expenseCatalog.centrosCosto.some(center=>center.codigo===row.codigo)))return 'Revisa los centros de costo del gasto.';
+    if(new Set(allocations.map(row=>row.codigo)).size!==allocations.length)return 'Cada centro de costo debe aparecer una sola vez por gasto.';
+    const {assigned,amounts}=expenseShares(line.valor,allocations);
+    if(assigned!==10000||!amounts.length)return 'Asigna porcentajes mayores que cero, con hasta dos decimales y un total de 100 %.';
+    return amounts.includes(0)?'Cada centro de costo debe recibir al menos un centavo.':'';
   }
   function renderHistoricalPending(){
     const area=$e('[data-zeus-pending]');if(!area||!current)return;
@@ -222,6 +366,11 @@
     event.preventDefault();if(busy)return;capture();
     if(!current.beneficiario||$e('[data-beneficiary]').value!==beneficiaryLabel(current.beneficiario)){notice('Selecciona un beneficiario de los resultados.',true);return;}
     if(!current.datos.lineas.length){notice('Agrega al menos una factura o gasto.',true);return;}
+    for(const line of current.datos.lineas){
+      if(line.tipo!=='GASTO')continue;
+      const error=validateExpense(line);
+      if(error){notice(error,true);return;}
+    }
     if(!confirm('Se contabilizará el egreso y se descontarán los abonos de la cartera. ¿Continuar?'))return;
     const token=++generation;const target=url()+(current.id?'/'+current.id:'');
     const body={...current.datos,sucursalId:Number(current.datos.sucursalId),terceroId:Number(current.datos.terceroId)};
@@ -234,7 +383,17 @@
   }
   function accountHint(){const a=accounts.find(x=>x.sucursalId===Number(current?.datos.sucursalId)&&x.medioPago===current?.datos.medioPago);if($e('[data-account]'))$e('[data-account]').textContent=a?`Salida: ${a.cuenta} · ${a.nombre}`:'Falta configurar caja/banco de esta sucursal y medio de pago.';}
   function paymentReference(){const field=$e('[name="referencia"]'),cash=$e('[name="medioPago"]')?.value==='EFECTIVO';if(!field)return;$e('[data-payment-reference]').hidden=cash;field.required=!cash;if(cash){field.value='';current.datos.referencia='';}}
-  async function view(id){const token=++generation;shell();try{const result=await apiRequest(url()+'/'+id);if(!valid(token))return;const d=result.datos;$e('[data-content]').innerHTML=`<h3>CE-${id} · Contabilizado</h3><p>${esc(d.concepto)} · ${esc(d.fechaContable)} · ${money(result.asiento.origen.total)}</p><div class="table-wrap"><table><thead><tr><th>Cuenta</th><th>Concepto</th><th>Débito</th><th>Crédito</th></tr></thead><tbody>${result.asiento.movimientos.map(m=>`<tr><td>${esc(m.regla.cuenta)}</td><td>${esc(m.regla.concepto)}</td><td>${m.valor>0?money(m.valor):''}</td><td>${m.valor<0?money(-m.valor):''}</td></tr>`).join('')}</tbody></table></div><h3>Aplicaciones a facturas</h3><p>${result.asiento.egreso.facturas.map(f=>esc(f.numero)+' · '+money(f.valor)).join('<br>')||'Sin aplicaciones de cartera'}</p><button class="button secondary" data-back>Volver</button>`;$e('[data-back]').onclick=()=>listing();}catch(e){if(valid(token))notice(e.message,true);}}
+  async function view(id){
+    const token=++generation;shell();
+    try{
+      const {datos,asiento}=await apiRequest(url()+'/'+id);if(!valid(token))return;
+      $e('[data-content]').innerHTML=`<h3>CE-${id} · Contabilizado</h3><p>${esc(datos.concepto)} · ${esc(datos.fechaContable)} · ${money(asiento.origen.total)}</p>
+        <div class="table-wrap"><table><thead><tr><th>Cuenta</th><th>Concepto</th><th>Centro de costo</th><th>Débito</th><th>Crédito</th></tr></thead>
+        <tbody>${asiento.movimientos.map(m=>`<tr><td>${esc(m.regla.cuenta)}</td><td>${esc(m.regla.concepto)}</td><td>${esc(m.regla.centroCosto||'—')}</td><td>${m.valor>0?money(m.valor):''}</td><td>${m.valor<0?money(-m.valor):''}</td></tr>`).join('')}</tbody></table></div>
+        <h3>Aplicaciones a facturas</h3><p>${asiento.egreso.facturas.map(f=>esc(f.numero)+' · '+money(f.valor)).join('<br>')||'Sin aplicaciones de cartera'}</p><button class="button secondary" data-back>Volver</button>`;
+      $e('[data-back]').onclick=()=>listing();
+    }catch(e){if(valid(token))notice(e.message,true);}
+  }
   window.loadZeusCashAccounts=configure;
   async function configure(scope){
     const root=document.querySelector('#zeusCashAccounts');if(!root||!zeusCurrent(scope))return;

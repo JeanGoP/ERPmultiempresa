@@ -7,14 +7,16 @@ public sealed record ZeusAccountingDimensions(ZeusCostCenter[] CentrosCosto,stri
 
 public sealed partial class ZeusTransport
 {
+    private const string ActiveCostCenterFilter="TIPOCENCO='D' AND Deshabilitado=0";
+    private const string ActiveCostCentersQuery=
+        "SELECT RTRIM(IDCENCO),RTRIM(DESCENCO) FROM dbo.MAECCO WHERE "+ActiveCostCenterFilter+" ORDER BY IDCENCO;";
+
     public async Task<ZeusAccountingDimensions> AccountingDimensionsAsync(long company,ZeusSettings settings,CancellationToken ct)
     {
         await using var c=await OpenAsync(company,settings,ct);
         await using var q=c.CreateCommand();
         q.CommandType=CommandType.Text;
-        q.CommandText="""
-            SELECT RTRIM(IDCENCO),RTRIM(DESCENCO) FROM dbo.MAECCO
-            WHERE TIPOCENCO='D' AND Deshabilitado=0 ORDER BY IDCENCO;
+        q.CommandText=ActiveCostCentersQuery+"""
             SELECT RTRIM(CODICTA) FROM dbo.MAECONT
             WHERE HABILITARCTA=1 AND TIPOCTA='D' AND INDCCOCTA=1;
             """;

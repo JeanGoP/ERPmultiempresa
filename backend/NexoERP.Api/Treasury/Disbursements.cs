@@ -2,6 +2,7 @@ using System.Data;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Data.SqlClient;
 using NexoERP.Api.Data;
 using NexoERP.Api.Security;
@@ -9,8 +10,10 @@ using NexoERP.Api.Zeus;
 
 namespace NexoERP.Api.Treasury;
 
+public sealed record DisbursementCostAllocation(string Codigo,decimal Porcentaje);
 public sealed record DisbursementLine(string Tipo,long? DocumentoPorPagarId,string Cuenta,string Concepto,decimal Valor,
-    ZeusObligationKey? ObligacionZeus=null);
+    ZeusObligationKey? ObligacionZeus=null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] DisbursementCostAllocation[]? CentrosCosto=null);
 public sealed record DisbursementDraft(Guid OperacionGuid,int Version,long SucursalId,long TerceroId,DateOnly FechaContable,
     string Moneda,string MedioPago,string BancoCaja,string CuentaSalida,string Referencia,string Concepto,DisbursementLine[] Lineas);
 public sealed record DraftSaved(long Id,int Version);
@@ -43,7 +46,26 @@ public sealed class DisbursementRepository(TenantConnectionFactory connections)
                 ||l.Tipo=="GASTO"&&(l.DocumentoPorPagarId is not null||l.ObligacionZeus is not null))
                 throw new ArgumentException("Relaciona una obligación para FACTURA; GASTO no puede tener factura aplicada.");
             if(l.Tipo!="GASTO"&&!string.IsNullOrWhiteSpace(l.Cuenta))throw new ArgumentException("La cuenta del proveedor proviene de la obligación; no se digita por factura.");
-            return l with{Cuenta=Text(l.Cuenta,20,"cuenta del gasto",false),Concepto=Text(l.Concepto,200,"concepto de línea")};
+            DisbursementCostAllocation[]? allocations=null;
+            if(l.CentrosCosto is { Length:>0 } requested)
+            {
+                if(l.Tipo!="GASTO")throw new ArgumentException("El reparto por centros de costo solo aplica a gastos directos.");
+                var codes=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                allocations=new DisbursementCostAllocation[requested.Length];
+                for(var index=0;index<requested.Length;index++)
+                {
+                    var allocation=requested[index];
+                    if(allocation is null||allocation.Porcentaje is <=0 or >100||decimal.Round(allocation.Porcentaje,2)!=allocation.Porcentaje)
+                        throw new ArgumentException("Cada centro de costo requiere un porcentaje mayor que cero y con máximo dos decimales.");
+                    var code=Text(allocation.Codigo,16,"centro de costo");
+                    if(!codes.Add(code))throw new ArgumentException("Cada centro de costo debe aparecer una sola vez por gasto.");
+                    allocations[index]=allocation with{Codigo=code};
+                }
+                if(allocations.Sum(x=>x.Porcentaje)!=100)
+                    throw new ArgumentException("Los porcentajes de los centros de costo deben sumar 100 % por gasto.");
+                DisbursementExpense.Distribute(l.Valor,allocations);
+            }
+            return l with{Cuenta=Text(l.Cuenta,20,"cuenta del gasto",false),Concepto=Text(l.Concepto,200,"concepto de línea"),CentrosCosto=allocations};
         }).ToArray();
         if(lines.Where(l=>l.Tipo=="FACTURA").GroupBy(l=>l.DocumentoPorPagarId).Any(g=>g.Count()>1))
             throw new ArgumentException("Una factura no puede repetirse en el egreso.");
