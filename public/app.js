@@ -3630,14 +3630,10 @@ function renderManualDraft(draft) {
 
 function setRegistrationMode(mode) {
   if (!canPurchaseMode(mode)) { routeToDefaultWorkspace(true); return; }
+  const opening = elements.purchaseModule.hidden;
+  hideWorkspaces();
   state.registrationMode = mode;
   elements.purchaseModule.hidden = false;
-  elements.masterDataModule.hidden = true;
-  elements.savedPurchasesModule.hidden = true;
-  elements.accountsPayableModule.hidden = true;
-  elements.inventoryModule.hidden = true;
-  elements.advancedControlsModule.hidden = true;
-  elements.securityModule.hidden = true;
   elements.inventoryNav.classList.remove('active');
   elements.controlsNav.classList.remove('active');
   elements.securityAdminNav.classList.remove('active');
@@ -3673,6 +3669,7 @@ function setRegistrationMode(mode) {
     renderManualReferenceOptions();
     syncManualSupplierFromNit();
   }
+  if (opening) window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
 function selectCompany(option) {
