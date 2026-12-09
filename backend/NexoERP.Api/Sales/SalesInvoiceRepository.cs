@@ -310,9 +310,14 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
         while(await r.ReadAsync(ct))installments.Add(new{numero=r.GetInt32(0),vence=r.GetDateTime(1).ToString("yyyy-MM-dd"),valor=r.GetDecimal(2),saldo=r.GetDecimal(3),tipo=r.GetString(4)});
         return new{header,empresa=companyDetails,articulos=items,conceptos=concepts,anticipos=receipts,cuotas=installments};
     }
-    public async Task<object> OptionsAsync(long company,long? client,bool includeInventory,CancellationToken ct)
+    public async Task<object> OptionsAsync(long company,long? client,bool includeInventory,bool includeCustomers,CancellationToken ct)
     {
         await using var c=await connections.OpenAsync(company,false,ct);
+        var legacyCustomers=includeCustomers?$"""
+            SELECT t.TerceroId,t.NumeroIdentificacion,t.RazonSocial,p.ZeusEstado
+            {InvoiceCustomerSource}
+            ORDER BY t.RazonSocial,t.TerceroId;
+            """:"";
         var legacyInventory=includeInventory?$"""
             SELECT a.ArticuloId,a.Codigo,a.Descripcion,a.Tipo,a.ManejaInventario,a.ManejaSerial,a.PorcentajeIvaVenta,
                 b.BodegaId,b.Codigo,b.Nombre,b.SucursalId,availability.Disponible,s.CostoPromedio,a.PrecioListaConIva
@@ -329,9 +334,7 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
         var warehouseJoin=includeInventory?"":ActiveBranchWarehouse;
         await using var q=ZeusRepository.Command(c,$"""
             SELECT SucursalId,Codigo,Nombre FROM core.Sucursal WHERE EmpresaId=@E AND Activa=1 ORDER BY Codigo;
-            SELECT t.TerceroId,t.NumeroIdentificacion,t.RazonSocial,p.ZeusEstado FROM ter.Tercero t
-            JOIN ven.ClientePerfil p ON p.EmpresaId=t.EmpresaId AND p.TerceroId=t.TerceroId
-            WHERE t.EmpresaId=@E AND t.Activo=1 ORDER BY t.RazonSocial;
+            {legacyCustomers}
             {legacyInventory}
             SELECT r.ReciboCajaId,COALESCE(a.Saldo,0),r.Concepto,r.FechaContable,r.ZeusEstado,r.ReversionEstado,
                 COALESCE((SELECT STRING_AGG(c.Codigo,', ') FROM cxc.ReciboCajaConcepto c WHERE c.EmpresaId=r.EmpresaId AND c.ReciboCajaId=r.ReciboCajaId),'ANTICIPO')
@@ -351,7 +354,10 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
         var branches=new List<object>();var customers=new List<object>();var articles=new List<object>();var serials=new List<object>();var advances=new List<object>();var concepts=new List<object>();var warehouses=new List<object>();
         await using var r=await q.ExecuteReaderAsync(ct);
         while(await r.ReadAsync(ct))branches.Add(new{id=r.GetInt64(0),codigo=r.GetString(1),nombre=r.GetString(2)});
-        await r.NextResultAsync(ct);while(await r.ReadAsync(ct))customers.Add(new{id=r.GetInt64(0),identificacion=r.GetString(1),nombre=r.GetString(2),zeusEstado=r.GetString(3)});
+        if(includeCustomers)
+        {
+            await r.NextResultAsync(ct);while(await r.ReadAsync(ct))customers.Add(ReadInvoiceCustomer(r));
+        }
         if(includeInventory)
         {
             await r.NextResultAsync(ct);while(await r.ReadAsync(ct))articles.Add(new{id=r.GetInt64(0),codigo=r.GetString(1),descripcion=r.GetString(2),tipo=r.GetString(3),inventario=r.GetBoolean(4),serial=r.GetBoolean(5),iva=r.IsDBNull(6)?(decimal?)null:r.GetDecimal(6),bodegaId=r.GetInt64(7),bodegaCodigo=r.GetString(8),bodega=r.GetString(9),sucursalId=r.GetInt64(10),existencia=r.GetDecimal(11),costoPromedio=r.IsDBNull(12)?(decimal?)null:r.GetDecimal(12),precioListaConIva=r.IsDBNull(13)?(decimal?)null:r.GetDecimal(13)});
@@ -365,7 +371,7 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
             warehouses.Add(new{id=r.GetInt64(0),codigo=r.GetString(1),nombre=r.GetString(2),sucursalId=r.GetInt64(3),cuentaIngreso=warehouseAccounts?.Ingreso,centroCosto=warehouseAccounts?.CentroCosto});
         }
         await r.NextResultAsync(ct);await r.ReadAsync(ct);
-        return new{sucursales=branches,clientes=customers,articulos=articles,seriales=serials,anticipos=advances,conceptos=concepts,bodegas=warehouses,maxDescuentoVentaPct=r.GetDecimal(0),busquedaArticulos=!includeInventory};
+        return new{sucursales=branches,clientes=customers,articulos=articles,seriales=serials,anticipos=advances,conceptos=concepts,bodegas=warehouses,maxDescuentoVentaPct=r.GetDecimal(0),busquedaArticulos=!includeInventory,busquedaClientes=!includeCustomers};
     }
 
     public async Task<object> AdvancesAsync(long company,long client,CancellationToken ct)

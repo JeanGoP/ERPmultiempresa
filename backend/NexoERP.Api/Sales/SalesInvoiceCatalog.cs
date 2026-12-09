@@ -26,6 +26,47 @@ public sealed partial class SalesInvoiceRepository
         decimal? CostoPromedio,decimal? PrecioListaConIva,string? Presentacion,string? Disponibilidad);
     private sealed record CatalogIdentifier(long Id,string Type,string Value);
 
+    private const string InvoiceCustomerSource="""
+        FROM ter.Tercero t
+        JOIN ven.ClientePerfil p ON p.EmpresaId=t.EmpresaId AND p.TerceroId=t.TerceroId
+        WHERE t.EmpresaId=@E AND t.Activo=1
+        """;
+
+    public async Task<object> SearchInvoiceCustomersAsync(long company,string? query,CancellationToken ct)
+    {
+        var term=(query??"").Trim();
+        if(term.Length>100)throw new ArgumentException("Busca con un máximo de 100 caracteres.");
+        var items=new List<object>();
+        if(term.Length<2)return new{items};
+        var words=term.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
+        await using var c=await connections.OpenAsync(company,false,ct);
+        await using var q=ZeusRepository.Command(c,$"""
+            SELECT TOP (8) t.TerceroId,t.NumeroIdentificacion,t.RazonSocial,p.ZeusEstado
+            {InvoiceCustomerSource}
+              AND NOT EXISTS (
+                SELECT 1 FROM OPENJSON(@Words) word
+                WHERE CHARINDEX(word.[value],CONCAT(t.RazonSocial,N' ',t.NumeroIdentificacion) COLLATE Latin1_General_100_CI_AI)=0
+              )
+            ORDER BY CASE
+                WHEN t.NumeroIdentificacion COLLATE Latin1_General_100_CI_AI=@Term THEN 0
+                WHEN CHARINDEX(@Term,t.NumeroIdentificacion COLLATE Latin1_General_100_CI_AI)=1 THEN 1
+                WHEN CHARINDEX(@Term,t.RazonSocial COLLATE Latin1_General_100_CI_AI)=1 THEN 2
+                WHEN CHARINDEX(N' '+@Term,(N' '+t.RazonSocial) COLLATE Latin1_General_100_CI_AI)>0 THEN 3
+                ELSE 4 END,
+                t.RazonSocial COLLATE Latin1_General_100_CI_AI,t.TerceroId;
+            """,company);
+        q.Parameters.Add("@Term",SqlDbType.NVarChar,100).Value=string.Join(' ',words);
+        q.Parameters.Add("@Words",SqlDbType.NVarChar,-1).Value=JsonSerializer.Serialize(words);
+        await using var reader=await q.ExecuteReaderAsync(ct);
+        while(await reader.ReadAsync(ct))items.Add(ReadInvoiceCustomer(reader));
+        return new{items};
+    }
+
+    private static object ReadInvoiceCustomer(SqlDataReader r)=>new
+    {
+        id=r.GetInt64(0),identificacion=r.GetString(1),nombre=r.GetString(2),zeusEstado=r.GetString(3)
+    };
+
     public async Task<object> SearchArticlesAsync(long company,long branch,string? query,CancellationToken ct)
     {
         var term=(query??"").Trim();

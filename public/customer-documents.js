@@ -13,6 +13,7 @@
   let mode='',view='create',company=0,shellMode='',shellCompany=0,token=0,busy=false,dirty=false,options=null,accounts=[],withholdingAccounts=[],dimensions=null,dimensionsError='',search='',receiptFilter='',next=null,refinancingSearch='',portfolioTypes=[];
   let operation='',client=null,lines=[],conceptLines=[],applications=[],zeusApplications=[],advances=[],foreignAdvances=[],extraInstallments=[],automaticReceiptConcept='',receiptVisibleRows=8,zeusSearch='',articleIndex=[],clientIndex=[];
   let invoiceFormToken=0,invoiceCatalogRequest=null,refreshClientSuggestions=null,refreshArticlePicker=null,refreshSerialPicker=null;
+  let invoiceSetup=null;
   const endpoint=()=>`/api/v1/companies/${company}/${mode==='receipt'?'cash-receipts':'sales-invoices'}`;
   const current=t=>t===token&&dialog.open&&String(company)===String(state.erpSession?.company?.id);
   const notice=(message,error=false)=>{const area=$('[data-message]');if(area){area.textContent=message;area.classList.toggle('error',error);}};
@@ -373,7 +374,7 @@
     const path=endpoint()+'/options',companyId=company;
     let result,catalog;
     if(lightweight){
-      result=await apiRequest(path+'?incluirInventario=false',{cache:'no-store'});
+      result=await apiRequest(path+'?incluirInventario=false&incluirClientes=false',{cache:'no-store'});
       if(result.busquedaArticulos===true)return {...result,warehouseMessage:result.bodegas?.length?'':'Vincula una bodega activa a una sucursal desde Maestros → Bodegas.'};
       catalog=await loadWarehouseCatalog(companyId);
     }else{
@@ -396,38 +397,69 @@
   }
   async function create(){
     const t=++token;view='create';operation=crypto.randomUUID();client=null;lines=[];conceptLines=[];applications=[];zeusApplications=[];advances=[];foreignAdvances=[];extraInstallments=[];receiptVisibleRows=8;zeusSearch='';dimensions=null;dimensionsError='';dirty=false;shell();$('[data-search-form]').hidden=true;$('[data-create-nav]').hidden=false;notice('Cargando catálogos…');
-    const invoice=mode==='invoice';
-    const dimensionsRequest=invoice?apiRequest(endpoint()+'/accounting-dimensions').catch(error=>({error:error.message})):null;
+    if(mode==='invoice'){
+      options={sucursales:[],clientes:[],conceptos:[],bodegas:[],articulos:[],seriales:[],anticipos:[]};
+      portfolioTypes=[];articleIndex=[];
+      invoiceSetup=Object.fromEntries(Object.keys(invoiceSetupParts).map(key=>[key,{state:'pending'}]));
+      invoiceForm();notice('');
+      for(const key of Object.keys(invoiceSetupParts))void loadInvoiceSetup(t,key);
+      return;
+    }
     try{
-      const [opts,chart,withholdingChart,types]=await Promise.all([invoice?invoiceOptions(true):apiRequest(endpoint()+'/options',{cache:'no-store'}),invoice?[]:apiRequest(endpoint()+'/accounts'),invoice?[]:apiRequest(endpoint()+'/withholding-accounts'),loadPortfolioTypes()]);
+      const [opts,chart,withholdingChart,types]=await Promise.all([apiRequest(endpoint()+'/options',{cache:'no-store'}),apiRequest(endpoint()+'/accounts'),apiRequest(endpoint()+'/withholding-accounts'),loadPortfolioTypes()]);
       if(!current(t))return;
       options=opts;accounts=chart;withholdingAccounts=withholdingChart;portfolioTypes=types;
-      articleIndex=invoice&&!opts.busquedaArticulos?catalogSearch.indexArticles(opts.articulos,opts.seriales):[];
-      if(invoice){
-        invoiceForm();
-        void dimensionsRequest.then(result=>{if(current(t)&&view==='create')setInvoiceDimensions(result);});
-      }else receiptForm();
-      notice(opts.warehouseMessage||'',Boolean(opts.warehouseMessage));
+      receiptForm();notice('');
     }catch(error){if(current(t))notice(error.message,true);}
   }
-  function setInvoiceDimensions(result){
-    const status=$('[data-dimensions-warning]');
-    dimensionsError=result?result.error||'':'El servidor no devolvió los centros de costo.';
-    dimensions=dimensionsError?null:result;
-    if(dimensionsError){
-      status.classList.add('error');
-      status.innerHTML=`No se pudieron consultar los centros de costo. Puedes preparar la factura y reintentar antes de emitir. ${esc(dimensionsError)} <button type="button" class="button secondary" data-retry-dimensions>Reintentar centros de costo</button>`;
-      status.querySelector('[data-retry-dimensions]').onclick=()=>void retryDimensions();
-    }else{
-      status.remove();
-      $('[data-document] button[type="submit"]').disabled=false;
-    }
+  const invoiceSetupParts={
+    options:{label:'los datos de facturación',load:()=>invoiceOptions(true),apply:applyInvoiceOptions},
+    portfolio:{label:'los tipos de cartera',load:loadPortfolioTypes,apply:applyInvoicePortfolio},
+    dimensions:{label:'los centros de costo',load:()=>apiRequest(endpoint()+'/accounting-dimensions').catch(error=>({error:error.message})),apply:result=>{dimensions=result;dimensionsError='';}}
+  };
+  function updateInvoiceSetup(){
+    const area=$('[data-invoice-setup]');
+    const pending=Object.values(invoiceSetup).some(part=>part.state==='pending'||part.state==='loading');
+    const failures=Object.entries(invoiceSetup).filter(([,part])=>part.state==='error');
+    area.hidden=!pending&&!failures.length;
+    area.innerHTML=(pending?'<p>Consultando datos de facturación…</p>':'')+failures.map(([key,part])=>
+      `<p class="error">No se pudieron consultar ${invoiceSetupParts[key].label}. ${esc(part.error)} <button type="button" class="button secondary" data-retry-invoice-setup="${key}" ${key==='dimensions'?'data-retry-dimensions':''}>Reintentar</button></p>`).join('');
+    for(const button of area.querySelectorAll('[data-retry-invoice-setup]'))button.onclick=()=>void loadInvoiceSetup(token,button.dataset.retryInvoiceSetup);
+    $('[data-document] button[type="submit"]').disabled=busy||pending||Boolean(failures.length);
   }
-  async function retryDimensions(){
-    const t=token,button=$('[data-retry-dimensions]');if(!button||busy)return;
-    button.disabled=true;
-    const result=await apiRequest(endpoint()+'/accounting-dimensions').catch(error=>({error:error.message}));
-    if(current(t)&&view==='create')setInvoiceDimensions(result);
+  async function loadInvoiceSetup(t,key){
+    const part=invoiceSetup[key];
+    if(part.state==='loading'||part.state==='ready')return;
+    const isCurrent=()=>current(t)&&view==='create'&&mode==='invoice';
+    const source=invoiceSetupParts[key];
+    part.state='loading';updateInvoiceSetup();
+    try{
+      const result=await source.load();
+      if(!isCurrent())return;
+      if(!result||result.error)throw new Error(result?.error||'El servidor no devolvió los datos.');
+      part.state='ready';source.apply(result);
+    }catch(error){
+      if(!isCurrent())return;
+      part.state='error';part.error=error.message;
+      if(key==='dimensions')dimensionsError=error.message;
+    }
+    updateInvoiceSetup();
+  }
+  function applyInvoiceOptions(result){
+    options=result;
+    articleIndex=options.busquedaArticulos?[]:catalogSearch.indexArticles(options.articulos,options.seriales);
+    const branch=$('[data-document]').elements.sucursalId;
+    branch.replaceChildren(new Option('Selecciona…',''),...options.sucursales.map(x=>new Option(`${x.codigo} · ${x.nombre}`,x.id)));
+    branch.disabled=false;
+    setClientOptions();refreshClientSuggestions?.(true);
+    updateInvoiceCatalogRows();
+    notice(options.warehouseMessage||'',Boolean(options.warehouseMessage));
+  }
+  function applyInvoicePortfolio(result){
+    portfolioTypes=result;
+    const portfolio=$('[data-document]').elements.claseCartera;
+    portfolio.innerHTML=`<option value="">Selecciona…</option>${portfolioOptions('',true)}`;
+    portfolio.disabled=false;
   }
   function clientField(){return `<div class="egreso-wide customer-client-field"><label for="customerDocumentClient">Cliente</label><div class="customer-client-combobox"><input id="customerDocumentClient" data-client type="search" placeholder="Escribe nombre o identificación…" autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="customerClientResults" required><div id="customerClientResults" data-client-results role="listbox" hidden></div></div><input name="clienteId" type="hidden"></div>${mode==='receipt'?'<div class="customer-zeus-client-lookup"><button type="button" class="button secondary" data-find-zeus-clients>Buscar cliente en el histórico contable</button><div data-zeus-client-results></div></div>':''}<small class="egreso-help" data-client-hint></small>`;}
   function setClientOptions(){
@@ -435,6 +467,7 @@
   }
   function wireClient(){
     setClientOptions();let timer,sequence=0,activeIndex=-1,loading=false,visible=[];
+    let invoiceMatches=[],invoiceQuery='',invoiceSearchController;
     const input=$('[data-client]'),results=$('[data-client-results]');
     function hideSuggestions(){results.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');activeIndex=-1;visible=[];}
     function activateSuggestion(index){
@@ -447,11 +480,12 @@
     function renderClientSuggestions(preserveSelection=false){
       const term=input.value.trim();
       if(term.length<2||client&&input.value===clientLabel(client)){hideSuggestions();return;}
-      const found=catalogSearch.findClients(clientIndex,term);
       const activeCustomer=preserveSelection?visible[activeIndex]?.id:null;
-      visible=found.items;activeIndex=-1;
+      const invoiceRemote=mode==='invoice'&&options.busquedaClientes;
+      const optionsLoading=mode==='invoice'&&invoiceSetup.options.state!=='ready';
+      visible=invoiceRemote?invoiceMatches:catalogSearch.findClients(clientIndex,term).items;activeIndex=-1;
       results.hidden=false;input.setAttribute('aria-expanded','true');input.removeAttribute('aria-activedescendant');
-      results.innerHTML=visible.map((candidate,index)=>`<button id="customerClientOption${index}" type="button" role="option" aria-selected="false" data-client-option="${index}"><strong>${esc(candidate.nombre)}</strong><small>${esc(candidate.identificacion)}</small></button>`).join('')||`<p>${loading?'Buscando clientes…':'No hay clientes con ese dato.'}</p>`;
+      results.innerHTML=visible.map((candidate,index)=>`<button id="customerClientOption${index}" type="button" role="option" aria-selected="false" data-client-option="${index}"><strong>${esc(candidate.nombre)}</strong><small>${esc(candidate.identificacion)}</small></button>`).join('')||`<p>${loading?'Buscando clientes…':optionsLoading?'El catálogo de clientes aún no está disponible.':'No hay clientes con ese dato.'}</p>`;
       results.querySelectorAll('[data-client-option]').forEach(button=>button.onclick=()=>void chooseClient(visible[Number(button.dataset.clientOption)]));
       if(activeCustomer!=null){
         const index=visible.findIndex(candidate=>candidate.id===activeCustomer);
@@ -462,11 +496,15 @@
       if(!selected)return;
       const changed=client?.id!==selected.id;
       client=selected;input.value=clientLabel(selected);input.setCustomValidity('');$('[name="clienteId"]').value=selected.id;
-      clearTimeout(timer);sequence++;loading=false;hideSuggestions();dirty=true;
+      clearTimeout(timer);invoiceSearchController?.abort();sequence++;loading=false;hideSuggestions();dirty=true;
       if(changed)await refreshClient();
     }
     results.onpointerdown=event=>event.preventDefault();
-    input.onfocus=()=>renderClientSuggestions();
+    input.onfocus=()=>{
+      const term=input.value.trim();
+      if(mode==='invoice'&&options.busquedaClientes&&term.length>=2&&term!==invoiceQuery&&!client)input.oninput();
+      else renderClientSuggestions();
+    };
     input.onblur=()=>setTimeout(()=>{if(!results.contains(document.activeElement))hideSuggestions();},120);
     input.onkeydown=event=>{
       if(event.key==='Escape'&&!results.hidden){event.preventDefault();event.stopPropagation();hideSuggestions();return;}
@@ -496,21 +534,43 @@
     };
     input.oninput=()=>{
       clearTimeout(timer);const t=token,request=++sequence,term=input.value.trim();loading=false;
+      invoiceSearchController?.abort();invoiceMatches=[];invoiceQuery='';
       if(client&&input.value!==clientLabel(client)){client=null;$('[name="clienteId"]').value='';applications=[];zeusApplications=[];advances=[];renderAllocations();}
-      input.setCustomValidity(client?'':'Selecciona un cliente de los resultados.');renderClientSuggestions();
-      if(mode==='invoice'||term.length<2)return;
+      input.setCustomValidity(client?'':'Selecciona un cliente de los resultados.');
+      const invoiceRemote=mode==='invoice'&&options.busquedaClientes&&term.length>=2&&!client;
+      if(invoiceRemote){
+        invoiceQuery=term;loading=true;
+        $('[data-client-hint]').textContent='';renderClientSuggestions();
+        const controller=new AbortController();invoiceSearchController=controller;
+        timer=setTimeout(async()=>{
+          if(!current(t)||controller.signal.aborted)return;
+          try{
+            const result=await apiRequest(endpoint()+'/customer-search?q='+encodeURIComponent(term),{cache:'no-store',signal:controller.signal});
+            if(!current(t)||request!==sequence||controller.signal.aborted)return;
+            invoiceMatches=result.items;loading=false;
+            if(document.activeElement===input)renderClientSuggestions();
+          }catch(error){
+            if(!current(t)||request!==sequence||controller.signal.aborted)return;
+            loading=false;invoiceQuery='';
+            hideSuggestions();$('[data-client-hint]').textContent=error.message;
+          }
+        },250);
+        return;
+      }
+      renderClientSuggestions();if(mode==='invoice'||term.length<2)return;
       loading=true;if(!visible.length)renderClientSuggestions();
       timer=setTimeout(async()=>{
         try{const result=await apiRequest(endpoint()+'/options?q='+encodeURIComponent(term),{cache:'no-store'});if(!current(t)||request!==sequence||input.value!==term)return;options.clientes=result.clientes;setClientOptions();loading=false;renderClientSuggestions();}
         catch(error){if(current(t)&&request===sequence){loading=false;renderClientSuggestions();$('[data-client-hint]').textContent=error.message;}}
       },250);
     };
-    refreshClientSuggestions=()=>{
+    refreshClientSuggestions=(catalogLoaded=false)=>{
       if(client&&input.value===clientLabel(client)){
         const updated=options.clientes.find(candidate=>candidate.id===client.id);
         if(updated){client=updated;const label=clientLabel(updated);if(input.value!==label)input.value=label;}
       }
-      if(!results.hidden)renderClientSuggestions(true);
+      if(catalogLoaded&&options.busquedaClientes&&document.activeElement===input&&!client)input.oninput();
+      else if(!results.hidden)renderClientSuggestions(true);
     };
   }
   async function refreshClient(){
@@ -770,12 +830,12 @@
     await send(body,'Recibo');
   }
   function invoiceForm(){
-    $('[data-content]').innerHTML=`<div class="workflow-notice" data-dimensions-warning role="status">Consultando centros de costo…</div><form data-document><fieldset><h3>Nueva factura de venta</h3><p class="egreso-help">Precio unitario con IVA incluido. Esta referencia ERP no reemplaza la facturación electrónica.</p><div class="egreso-grid">
-      <label>Sucursal<select name="sucursalId" required><option value="">Selecciona…</option>${options.sucursales.map(x=>`<option value="${x.id}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label>
+    $('[data-content]').innerHTML=`<div class="workflow-notice" data-invoice-setup role="status"></div><form data-document><fieldset><h3>Nueva factura de venta</h3><p class="egreso-help">Precio unitario con IVA incluido. Esta referencia ERP no reemplaza la facturación electrónica.</p><div class="egreso-grid">
+      <label>Sucursal<select name="sucursalId" required disabled><option value="">Cargando sucursales…</option></select></label>
       <label>Referencia ERP<input name="numero" maxlength="15" value="FV-${Date.now().toString(36).toUpperCase()}" required></label>
       <label>Fecha contable<input name="fechaContable" type="date" value="${today()}" required></label>
       ${clientField()}</div>
-      <div class="customer-invoice-meta"><label>Tipo de cartera<select name="claseCartera" required><option value="">Selecciona…</option>${portfolioOptions('',true)}</select></label><label>Observación de la venta o garantía<textarea name="observacion" maxlength="1000" rows="2" placeholder="Información que conviene conservar con la factura"></textarea></label></div>
+      <div class="customer-invoice-meta"><label>Tipo de cartera<select name="claseCartera" required disabled><option value="">Cargando tipos de cartera…</option></select></label><label>Observación de la venta o garantía<textarea name="observacion" maxlength="1000" rows="2" placeholder="Información que conviene conservar con la factura"></textarea></label></div>
       <div class="egreso-grid"><label data-concept-warehouse hidden>Bodega para cuenta de clientes<select name="bodegaCarteraId"><option value="">Selecciona bodega…</option></select></label></div>
       <div class="egreso-toolbar"><h3>Artículos y conceptos</h3><button type="button" class="button secondary" data-add-line>Agregar artículo</button><button type="button" class="button secondary" data-add-concept>Agregar concepto</button></div>
       <div class="table-wrap customer-sale-lines"><table><thead><tr><th>Artículo / bodega</th><th>Cant.</th><th>Precio con IVA</th><th>Descuento %</th><th>IVA</th><th>Seriales</th><th>Acción</th></tr></thead><tbody data-lines></tbody></table></div>
@@ -825,7 +885,7 @@
   }
   function refreshInvoiceCatalog(force=false){
     const t=token;
-    if(!current(t)||invoiceFormToken!==t)return Promise.resolve(false);
+    if(!current(t)||invoiceFormToken!==t||invoiceSetup.options.state!=='ready')return Promise.resolve(false);
     const remote=options.busquedaArticulos===true;
     const currentBranch=()=>$('[data-document]').elements.sucursalId.value;
     const branch=currentBranch(),pairs=remote?selectedInvoiceArticlePairs():[];
@@ -847,7 +907,7 @@
       if(fresh.bodegas){options.bodegas=fresh.bodegas;options.warehouseMessage=fresh.warehouseMessage;}
       if(fresh.maxDescuentoVentaPct!=null)options.maxDescuentoVentaPct=fresh.maxDescuentoVentaPct;
       if(!remote)articleIndex=catalogSearch.indexArticles(fresh.articulos,fresh.seriales);
-      const customersChanged=fresh.clientes&&(options.clientes.length!==fresh.clientes.length||options.clientes.some((customer,index)=>{
+      const customersChanged=!options.busquedaClientes&&!fresh.busquedaClientes&&fresh.clientes&&(options.clientes.length!==fresh.clientes.length||options.clientes.some((customer,index)=>{
         const latest=fresh.clientes[index];
         return customer.id!==latest.id||customer.nombre!==latest.nombre||customer.identificacion!==latest.identificacion||customer.zeusEstado!==latest.zeusEstado;
       }));
@@ -945,6 +1005,7 @@
     });updateGeneralCenterHint();summary();
   }
   function openCatalogPicker(kind,index){
+    if(invoiceSetup.options.state!=='ready'){notice('Espera a que se carguen los datos de facturación.',true);return;}
     const articleMode=kind==='article';
     const remote=articleMode&&options.busquedaArticulos===true,t=token;
     const branch=$('[data-document]')?.elements.sucursalId.value;
@@ -1211,6 +1272,7 @@
   async function submitInvoice(event){
     event.preventDefault();if(busy)return;const f=event.target;
     if(dimensionsError||!dimensions){notice('Consulta los centros de costo antes de emitir la factura o solicitar autorización.',true);return;}
+    if(invoiceSetup.options.state!=='ready'||invoiceSetup.portfolio.state!=='ready'){notice('Carga los datos de facturación y los tipos de cartera antes de emitir.',true);return;}
     if(!client){notice('Selecciona un cliente de los resultados.',true);return;}
     const t=token,submit=f.querySelector('[type="submit"]');
     busy=true;submit.disabled=true;
