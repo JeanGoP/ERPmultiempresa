@@ -2,7 +2,7 @@ using NexoERP.Api.Zeus;
 
 static class RoutingTests
 {
-    public static void Run(Action<bool,string> check,Action<Action,string> reject,ZeusSettings settings)
+    public static void Run(Action<bool,string> check,Action<Action,string> reject,ZeusSettings settings,ZeusSource source,ZeusPreviewRequest preview)
     {
         check(ZeusRouting.Resolve(settings,1,"ENTRADA_MERCANCIA")==settings,"Empresa sin rutas conserva fuente anterior");
         var configured=settings with{FuentesAutomaticas=[new("Principal","ENTRADA_MERCANCIA","12","00",[],8),new("Norte","ENTRADA_MERCANCIA","13","01",[],7),new("Norte","RECIBO_CAJA","20","00",[],7)]};
@@ -28,7 +28,12 @@ static class RoutingTests
         var resolved=ZeusRouting.Resolve(perBranch,7,"ENTRADA_MERCANCIA");
         check(resolved.UnidadNegocio=="NORTE"&&resolved.TipoFactura=="FC","Unidad y tipo de documento se resuelven por sucursal sin generales duplicados");
         check(north.UnidadNegocio==settings.UnidadNegocio&&north.TipoFactura==settings.TipoFactura,"Reglas antiguas conservan unidad y tipo general");
-        reject(()=>ZeusJournal.Validate(perBranch with{FuentesAutomaticas=[]}),"Configuración nueva sin fuente de entrada no inventa valores generales");
+        reject(()=>ZeusJournal.Validate(perBranch with{FuentesAutomaticas=[]}),"Una configuración nueva requiere al menos una fuente");
+        var receiptOnly=perBranch with{FuentesAutomaticas=[new("Norte","RECIBO_CAJA","01","00",[],7,"Local","FA")]};
+        ZeusJournal.Validate(receiptOnly);
+        check(ZeusRouting.Resolve(receiptOnly,7,"RECIBO_CAJA").Fuente=="01","Permite guardar recibos de caja como primera fuente de la empresa");
+        reject(()=>ZeusRouting.Resolve(receiptOnly,7,"FACTURACION"),"La facturación exige su fuente si no hay configuración general");
+        reject(()=>ZeusJournal.Build(receiptOnly,source,preview),"Una fuente exclusiva de recibos no permite contabilizar una entrada de mercancía");
         reject(()=>ZeusRouting.Validate([new("Norte","ENTRADA_MERCANCIA","13","01",[],7,"","FC")]),"Unidad de negocio vacía no se acepta");
     }
 }

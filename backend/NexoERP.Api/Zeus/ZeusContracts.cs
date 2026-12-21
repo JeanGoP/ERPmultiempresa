@@ -145,11 +145,13 @@ public static class ZeusJournal
         ZeusRouting.Validate(s.FuentesAutomaticas);
         Text(s.ServidorEsperado, 150); Text(s.BaseEsperada, 128); Text(s.UsuarioZeus, 20);
         var routes=s.FuentesAutomaticas??[];
-        if(!routes.Any(r=>r.Movimiento=="ENTRADA_MERCANCIA")||!string.IsNullOrEmpty(s.Fuente))
+        if(string.IsNullOrEmpty(s.Fuente)&&routes.Length==0)
+            throw new ArgumentException("Agrega al menos una fuente por sucursal y movimiento.");
+        if(!string.IsNullOrEmpty(s.Fuente))
         {
-            Text(s.Fuente,2);
             if(s.Fuente.Length!=2||s.Serie is null||s.Serie.Length!=2||s.Serie.Any(c=>c<'0'||c>'9'))
-                throw new ArgumentException("Configura fuente y serie de entrada de mercancía para una sucursal.");
+                throw new ArgumentException("Revisa la fuente general de dos caracteres y la serie general de dos dígitos.");
+            Text(s.Fuente,2);
             Text(s.UnidadNegocio,20);Text(s.TipoFactura,10);
         }
         foreach(var route in routes){Text(route.UnidadNegocio??s.UnidadNegocio,20);Text(route.TipoFactura??s.TipoFactura,10);}
@@ -176,6 +178,8 @@ public static class ZeusJournal
     public static ZeusSnapshot Build(ZeusSettings s, ZeusSource source, ZeusPreviewRequest input)
     {
         Validate(s);
+        if(string.IsNullOrWhiteSpace(s.Fuente))
+            throw new ArgumentException("Configura una fuente de Entrada de mercancía para la sucursal antes de contabilizar.");
         if(input.Impuestos is null || input.Retenciones is null || input.Impuestos.Length+input.Retenciones.Length>100)
             throw new ArgumentException("Envía el desglose de impuestos y retenciones, incluso si está vacío.");
         input=new(ZeusTaxRounding.Normalize(input.Impuestos,false,source.Impuestos),ZeusTaxRounding.Normalize(input.Retenciones,true,source.Retenciones));

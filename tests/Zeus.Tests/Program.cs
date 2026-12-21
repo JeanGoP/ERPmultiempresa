@@ -25,7 +25,7 @@ PurchaseEntryReversalTests.Run(Check,Reject,settings,source,input);
 if(args.Contains("--purchase-reversal-sql"))await PurchaseEntryReversalTests.SqlAsync(settings,source,input,Check);
 TaxRoundingTests.Run(Check,Reject,settings,source);
 LineRoundingTests.Run(Check,settings,source);
-RoutingTests.Run(Check,Reject,settings);
+RoutingTests.Run(Check,Reject,settings,source,input);
 var generalRetention=settings with{Cuentas=[..settings.Cuentas.Where(a=>a.Concepto!="RETEFUENTE"),new("RETEFUENTE","236599")]};
 Check(ZeusJournal.Build(generalRetention,source,input).Movimientos.Single(m=>m.Regla.Concepto=="RETEFUENTE").Regla.Cuenta=="236599","Retención usa cuenta general de empresa cuando no hay tarifa específica");
 var rateRetention=generalRetention with{Cuentas=[..generalRetention.Cuentas,new("RETEFUENTE","236525",2.5m)]};

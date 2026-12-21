@@ -32,7 +32,7 @@ public static class ZeusRouting
     {
         Validate(settings.FuentesAutomaticas);
         var rules=(settings.FuentesAutomaticas??[]).Where(r=>r.Movimiento==movement).ToArray();
-        if(rules.Length==0&&movement!=TransferMovement)return settings;
+        if(rules.Length==0&&movement!=TransferMovement&&!string.IsNullOrWhiteSpace(settings.Fuente))return settings;
         var route=rules.FirstOrDefault(r=>r.SucursalId==branch||r.SucursalId is null&&string.Equals(r.Sucursal.Trim(),branchName?.Trim(),StringComparison.OrdinalIgnoreCase));
         if(route is null)
             throw new ArgumentException(movement==TransferMovement
