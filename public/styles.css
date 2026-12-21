@@ -448,6 +448,17 @@ footer p { margin: 0; }
 .master-table table { min-width: 840px; }
 .master-table td { vertical-align: middle; }
 .master-table td:first-child { color: var(--ink); font-family: inherit; font-size: 11px; font-weight: 800; }
+.price-list-content > h3 { margin: 16px 18px 4px; font-size: 17px; }
+.price-list-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 12px 18px 4px; }
+.price-list-toolbar > span { color: var(--muted); font-size: 12px; }
+.price-list-tip { margin: 8px 18px 12px; color: var(--muted); font-size: 12px; }
+.price-list-content > .master-client-pager { margin-top: 2px; }
+.price-list-content > .button { margin: 0 18px 14px; }
+.price-list-content td:nth-last-child(2) { white-space: nowrap; }
+.price-list-input { min-width: 112px; max-width: 150px; width: 100%; min-height: 32px; border: 1px solid var(--line); border-radius: 6px; color: var(--ink); font: inherit; padding: 4px 8px; }
+.price-list-input:not(:placeholder-shown) { border-color: var(--green); background-color: #eef8f3; }
+.price-list-issues { margin-bottom: 12px; padding-left: 28px; max-height: 230px; overflow: auto; }
+.price-list-issues li + li { margin-top: 5px; }
 .article-master .article-master-grid { min-width: 1200px; table-layout: fixed; }
 .article-master-grid th:nth-child(1) { width: 12%; }
 .article-master-grid th:nth-child(2) { width: 28%; }

@@ -31,8 +31,10 @@ builder.Services.AddScoped<InventoryRepository>();
 builder.Services.AddScoped<InventoryOperationsRepository>();
 builder.Services.AddScoped<AdvancedControlsRepository>();
 builder.Services.AddScoped<MasterDataRepository>();
+builder.Services.AddScoped<ArticlePriceListRepository>();
 builder.Services.AddScoped<CustomerRepository>();
 builder.Services.AddScoped<CrmApprovedCreditRepository>();
+builder.Services.AddScoped<CrmCatalogRepository>();
 builder.Services.AddHttpClient("CrmIntegrationVerification", client => client.Timeout = TimeSpan.FromSeconds(5))
     .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
 builder.Services.AddScoped<CustomerCashRepository>();
@@ -123,7 +125,8 @@ app.Use(async (context,next) =>
         context.Request.EnableBuffering();
     if (context.Request.Path.StartsWithSegments("/api/v1/health") || context.Request.Path.StartsWithSegments("/api/v1/auth/login")
         || context.Request.Path.Equals("/api/v1/integrations/crm/approved-credits", StringComparison.OrdinalIgnoreCase)
-        || context.Request.Path.Equals("/api/v1/integrations/crm/companies", StringComparison.OrdinalIgnoreCase))
+        || context.Request.Path.Equals("/api/v1/integrations/crm/companies", StringComparison.OrdinalIgnoreCase)
+        || (context.Request.Method == "POST" && context.Request.Path.Equals("/api/v1/integrations/crm/catalog", StringComparison.OrdinalIgnoreCase)))
     {
         await next();
         return;
@@ -204,6 +207,17 @@ app.MapGet("/api/v1/integrations/crm/companies", async (
 {
     if (!await IsAuthorizedCrmIntegrationAsync(context, ct)) return Results.Unauthorized();
     return Results.Ok(await credits.AvailableCompaniesAsync(ct));
+});
+app.MapPost("/api/v1/integrations/crm/catalog", async (
+    HttpContext context, CrmCatalogRequest request, CrmCatalogRepository catalog, CancellationToken ct) =>
+{
+    if (!await IsAuthorizedCrmIntegrationAsync(context, ct)) return Results.Unauthorized();
+    try
+    {
+        var items = await catalog.SearchAsync(request, ct);
+        return items is null ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.Ok(new { items });
+    }
+    catch (ArgumentException error) { return Results.BadRequest(new { error = error.Message }); }
 });
 app.MapGet("/api/v1/companies/{empresaId:long}/crm-approved-credits", async (
     long empresaId, CrmApprovedCreditRepository credits, CancellationToken ct) =>
@@ -318,6 +332,21 @@ app.MapGet("/api/v1/companies/{empresaId:long}/accounting-accounts", async (long
 app.MapGet("/api/v1/companies/{empresaId:long}/master-data/suppliers", async (long empresaId,MasterDataRepository masters,CancellationToken ct) => Results.Ok(await masters.GetSuppliersAsync(empresaId,ct)));
 app.MapGet("/api/v1/companies/{empresaId:long}/master-data/units", async (long empresaId,MasterDataRepository masters,CancellationToken ct) => Results.Ok(await masters.GetUnitsAsync(empresaId,ct)));
 app.MapGet("/api/v1/companies/{empresaId:long}/master-data/articles", async (long empresaId,MasterDataRepository masters,CancellationToken ct) => Results.Ok(await masters.GetArticlesAsync(empresaId,ct)));
+app.MapGet("/api/v1/companies/{empresaId:long}/master-data/price-list", async (
+    long empresaId, ArticlePriceListRepository prices, CancellationToken ct) =>
+        Results.Ok(new { items = await prices.ListAsync(empresaId, ct) }))
+    .RequireErpPermission("MAESTROS.ARTICULO.ADMINISTRAR");
+app.MapPut("/api/v1/companies/{empresaId:long}/master-data/price-list", async (
+    long empresaId, ArticlePriceListUpdate input, HttpContext context, ArticlePriceListRepository prices, CancellationToken ct) =>
+{
+    try
+    {
+        var result = await prices.UpdateAsync(empresaId, Convert.ToInt64(context.Items["UsuarioId"]), input, ct);
+        return result.Conflicts.Count == 0 ? Results.Ok(new { updated = result.Updated })
+            : Results.Conflict(new { error = "Algunos artículos no están activos o cambiaron de precio. Recarga la lista y revisa el lote.", conflicts = result.Conflicts });
+    }
+    catch (ArgumentException error) { return Results.BadRequest(new { error = error.Message }); }
+}).RequireErpPermission("MAESTROS.ARTICULO.ADMINISTRAR");
 app.MapGet("/api/v1/companies/{empresaId:long}/master-data/brands",async(long empresaId,BrandCatalogRepository brands,CancellationToken ct)=>Results.Ok(await brands.ListAsync(empresaId,ct)));
 app.MapPost("/api/v1/companies/{empresaId:long}/master-data/brands/recognize",async(long empresaId,RecognizeBrandsRequest input,BrandCatalogRepository brands,CancellationToken ct)=>
 {

@@ -89,7 +89,7 @@ async function apiRequest(path, options = {}) {
   if (['POST', 'PUT', 'DELETE'].includes(options.method)) {
     const companyPath = path.match(/^\/api\/v1\/companies\/(\d+)\/([^?]+)/);
     const saleCatalogWrites = [
-      /^master-data\/(?:articles|clients)(?:\/\d+)?$/,
+      /^master-data\/(?:(?:articles|clients)(?:\/\d+)?|price-list)$/,
       /^(?:sales-invoices|sales-price-approvals\/\d+\/issue|inventory\/entries|supplier-documents\/\d+\/reverse)$/,
       /^(?:receipts\/\d+\/(?:post|transfer)|transfers\/\d+\/(?:dispatch|receive|complete|reverse))$/,
       /^(?:(?:supplier|sales)-returns\/\d+\/post|(?:physical-counts|landed-cost-distributions)\/\d+\/apply|inventory\/movements\/\d+\/reverse)$/
@@ -186,6 +186,7 @@ function canUseInventoryOperations() { return hasAnyPermission(ACCESS.inventoryO
 function canUseSavedPurchases() { return hasPermission('COMPRAS.DOCUMENTO.CREAR'); }
 function canUseAccountsPayable() { return hasPermission('COMPRAS.DOCUMENTO.CREAR'); }
 function isMasterViewAllowed(view) {
+  if (view === 'price-list') return Boolean(state.erpSession?.api) && hasPermission('MAESTROS.ARTICULO.ADMINISTRAR');
   const required = { branches:'SEGURIDAD.PERMISOS.ADMINISTRAR', clients:'MAESTROS.CLIENTE.ADMINISTRAR', suppliers: 'MAESTROS.PROVEEDOR.ADMINISTRAR', articles: 'MAESTROS.ARTICULO.ADMINISTRAR', brands: 'MAESTROS.ARTICULO.ADMINISTRAR', units: 'MAESTROS.INVENTARIO.ADMINISTRAR', warehouses: 'MAESTROS.INVENTARIO.ADMINISTRAR', mappings: 'COMPRAS.HOMOLOGACION.ADMINISTRAR' }[view];
   return Boolean(required && hasPermission(required));
 }
@@ -296,7 +297,7 @@ function applyAccessControls() {
   };
 
   setVisible('[data-nav-group="purchases"]', canPurchases || canServices || isMasterViewAllowed('suppliers') || isMasterViewAllowed('mappings'));
-  setVisible('[data-nav-group="sales"]', Boolean(state.erpSession?.api)&&(hasPermission('VENTAS.FACTURA.CONTABILIZAR')||canSecurity||isMasterViewAllowed('clients')||hasPermission('MAESTROS.CONCEPTO_VENTA.ADMINISTRAR')||hasPermission('MAESTROS.TIPO_CARTERA.ADMINISTRAR')));
+  setVisible('[data-nav-group="sales"]', Boolean(state.erpSession?.api)&&(hasPermission('VENTAS.FACTURA.CONTABILIZAR')||canSecurity||isMasterViewAllowed('clients')||isMasterViewAllowed('price-list')||hasPermission('MAESTROS.CONCEPTO_VENTA.ADMINISTRAR')||hasPermission('MAESTROS.TIPO_CARTERA.ADMINISTRAR')));
   setVisible('[data-nav-group="treasury"]', Boolean(state.erpSession?.api)&&(hasPermission('TESORERIA.EGRESO.CONTABILIZAR')||hasPermission('TESORERIA.RECIBO.CONTABILIZAR')));
   setVisible('[data-nav-group="inventory"]', canInventory);
   setVisible('[data-nav-group="costs"]', canCosts);
@@ -434,6 +435,7 @@ const masterViewConfig = {
   clients: ['Clientes', 'Crea clientes en Nexo o sincroniza los del catálogo contable. Los clientes nuevos se incorporan al catálogo al emitir su primera factura.', 'clientes'],
   suppliers: ['Proveedores', 'Terceros habilitados para compras.', 'proveedores'],
   articles: ['Artículos y servicios', 'Catálogo interno y controles de inventario.', 'artículos y servicios'],
+  'price-list': ['Lista de precios', 'Consulta y actualiza el precio general con IVA de los artículos activos.', 'artículos'],
   brands: ['Marcas', 'Marcas de esta empresa. Las referencias del catálogo permiten reconocerlas al leer el XML.', 'marcas'],
   units: ['Unidades de medida', 'Unidades base, de compra y de venta.', 'unidades'],
   warehouses: ['Bodegas', 'Catálogo de la base de inventario conectada.', 'bodegas'],
@@ -943,6 +945,13 @@ function renderMasterView() {
   elements.masterClientPager.hidden=!['clients','articles'].includes(state.masterView);
   elements.masterClientPager.setAttribute('aria-label',state.masterView==='articles'?'Páginas de artículos':'Páginas de clientes');
   elements.masterViewTitle.textContent=config[0]; elements.masterViewSubtitle.textContent=config[1]; elements.addMasterRecord.textContent=state.masterView==='mappings'?'＋ Nueva homologación':'＋ Nuevo registro';
+  const priceList=state.masterView==='price-list';
+  elements.addMasterRecord.hidden=priceList;
+  elements.masterStats.hidden=priceList;
+  elements.masterSearch.hidden=false;
+  elements.masterSearch.placeholder='Buscar en este maestro…';
+  elements.masterTable.closest('.master-catalog').classList.toggle('price-list-master',priceList);
+  if(priceList){window.erpPriceList.render();return;}
   elements.addMasterRecord.disabled=(state.masterView==='brands'&&Boolean(data.brandsError))||(state.masterView==='branches'&&Boolean(data.branchesError));
   renderMasterStats(data);
   const query=elements.masterSearch.value.trim().toLocaleLowerCase('es-CO');
@@ -1010,7 +1019,11 @@ function showMasterView(view) {
   document.querySelector('.breadcrumb span').textContent='Maestros'; elements.breadcrumbCurrent.textContent=masterViewConfig[view][0];
   document.querySelectorAll('[data-registration-mode],[data-inventory-view]').forEach(x=>x.classList.remove('active'));
   document.querySelectorAll('[data-master-view]').forEach(x=>x.classList.toggle('active',x.dataset.masterView===view));
-  elements.masterSearch.value=''; renderMasterView();if(view==='clients')void loadClientMasterPage(1);window.scrollTo({top:0,behavior:'smooth'});
+  elements.masterSearch.value='';
+  renderMasterView();
+  if(view==='price-list')void window.erpPriceList.open();
+  if(view==='clients')void loadClientMasterPage(1);
+  window.scrollTo({top:0,behavior:'smooth'});
   if (view === 'articles') {
     if (masterArticleImports.has(state.erpSession?.company?.id)) showMasterNotice('La importación del catálogo está en curso.');
     void refreshArticleMaster();
@@ -3910,6 +3923,7 @@ elements.addMasterRecord.addEventListener('click',async()=>{
 elements.masterTable.addEventListener('click',(event)=>{const supplierButton=event.target.closest('[data-master-supplier-action]');if(supplierButton){const supplier=findById(getCompanyMasterData().data.suppliers,supplierButton.dataset.id);if(supplierButton.dataset.masterSupplierAction==='edit')openMasterForm(supplier);else if(supplierButton.dataset.masterSupplierAction==='delete')void deleteMasterSupplier(supplier);return;}const button=event.target.closest('[data-master-article-action]');if(!button)return;const article=findById(getCompanyMasterData().data.articles,button.dataset.id);if(button.dataset.masterArticleAction==='edit')openMasterForm(article);else if(button.dataset.masterArticleAction==='delete')void deleteMasterArticle(article);});
 elements.masterRecordForm.addEventListener('submit', saveMasterRecord);
 elements.masterSearch.addEventListener('input',()=>{
+  if(state.masterView==='price-list'){window.erpPriceList.render(1);return;}
   if(state.masterView==='articles'){articlePageState.page=1;renderArticleMasterPage();return;}
   if(state.masterView!=='clients'){renderMasterView();return;}
   clearTimeout(clientSearchTimer);

@@ -7,6 +7,7 @@
 
   const destinations = [
     ['sales', '[data-master-view="clients"]'],
+    ['sales', '[data-master-view="price-list"]'],
     ['sales', '#salesConceptsNav'],
     ['sales', '#portfolioTypesNav'],
     ['purchases', '[data-master-view="suppliers"]'],
