@@ -34,6 +34,23 @@ static class RoutingTests
         check(ZeusRouting.Resolve(receiptOnly,7,"RECIBO_CAJA").Fuente=="01","Permite guardar recibos de caja como primera fuente de la empresa");
         reject(()=>ZeusRouting.Resolve(receiptOnly,7,"FACTURACION"),"La facturación exige su fuente si no hay configuración general");
         reject(()=>ZeusJournal.Build(receiptOnly,source,preview),"Una fuente exclusiva de recibos no permite contabilizar una entrada de mercancía");
+        var companyEntry=new ZeusEntrySource("18","07","CENTRAL","FC");
+        var generalOnly=perBranch with{FuentesAutomaticas=[],FuenteEntradaGeneral=companyEntry};
+        ZeusJournal.Validate(generalOnly);
+        var generalRoute=ZeusRouting.Resolve(generalOnly,null,ZeusRouting.PurchaseEntryMovement);
+        var generalJournal=ZeusJournal.Build(generalRoute,source,preview);
+        check(generalJournal.Configuracion.Fuente=="18"&&generalJournal.Configuracion.Serie=="07"
+            &&generalJournal.Configuracion.UnidadNegocio=="CENTRAL"&&generalJournal.Configuracion.TipoFactura=="FC",
+            "La fuente general basta para preparar una entrada de mercancía sin reglas por sucursal");
+        var generalAndLegacy=configured with{FuenteEntradaGeneral=companyEntry};
+        check(ZeusRouting.Resolve(generalAndLegacy,7,ZeusRouting.PurchaseEntryMovement).Fuente=="18"
+            &&ZeusRouting.Resolve(generalAndLegacy,8,ZeusRouting.PurchaseEntryMovement).Fuente=="18"
+            &&ZeusRouting.Resolve(generalAndLegacy,99,ZeusRouting.PurchaseEntryMovement).Fuente=="18",
+            "La misma fuente general prevalece en todas las sucursales, incluso con reglas anteriores");
+        check(ZeusRouting.Resolve(generalAndLegacy,7,"RECIBO_CAJA").Fuente=="20",
+            "La fuente general de entradas no cambia la fuente de recibos de caja");
+        reject(()=>ZeusJournal.Validate(generalOnly with{FuenteEntradaGeneral=companyEntry with{Serie="AB"}}),
+            "La nueva fuente general exige serie de dos dígitos");
         reject(()=>ZeusRouting.Validate([new("Norte","ENTRADA_MERCANCIA","13","01",[],7,"","FC")]),"Unidad de negocio vacía no se acepta");
     }
 }

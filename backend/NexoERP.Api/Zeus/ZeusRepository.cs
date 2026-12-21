@@ -134,16 +134,16 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
                 var previous=JsonSerializer.Deserialize<ZeusSnapshot>(saved)!.Configuracion;
                 if(previous.ServidorEsperado!=settings.ServidorEsperado||previous.BaseEsperada!=settings.BaseEsperada)
                     throw new ArgumentException("El destino contable del documento cambió. Requiere conciliación antes de reenviar.");
-                settings=settings with{Fuente=previous.Fuente,Serie=previous.Serie,SucursalOperacion=previous.SucursalOperacion,UnidadNegocio=previous.UnidadNegocio,TipoFactura=previous.TipoFactura};
+                settings=settings with{Fuente=previous.Fuente,Serie=previous.Serie,SucursalOperacion=previous.SucursalOperacion,UnidadNegocio=previous.UnidadNegocio,TipoFactura=previous.TipoFactura,FuenteEntradaGeneral=null};
             }
-            else
+            else if(settings.FuenteEntradaGeneral is not null)
             {
-                var rules=(settings.FuentesAutomaticas??[]).Where(r=>r.Movimiento=="ENTRADA_MERCANCIA").ToArray();
-                if(rules.Length>0)
-                {
-                    var branch=await ReceiptBranch.ResolveAsync(c,tx,company,receipt,null,ct);
-                    settings=ZeusRouting.Resolve(settings,branch.Id,"ENTRADA_MERCANCIA",branch.Name) with{SucursalOperacion=branch.Name};
-                }
+                settings=ZeusRouting.Resolve(settings,null,ZeusRouting.PurchaseEntryMovement);
+            }
+            else if((settings.FuentesAutomaticas??[]).Any(r=>r.Movimiento==ZeusRouting.PurchaseEntryMovement))
+            {
+                var branch=await ReceiptBranch.ResolveAsync(c,tx,company,receipt,null,ct);
+                settings=ZeusRouting.Resolve(settings,branch.Id,ZeusRouting.PurchaseEntryMovement,branch.Name) with{SucursalOperacion=branch.Name};
             }
         }
         q.CommandText="""

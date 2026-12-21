@@ -6,8 +6,9 @@ public sealed record ZeusSourceRoute(string Sucursal,string Movimiento,string Fu
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? TipoFactura=null);
 public static class ZeusRouting
 {
+    public const string PurchaseEntryMovement = "ENTRADA_MERCANCIA";
     public const string TransferMovement = "TRASLADO";
-    public static readonly string[] Movements=["ENTRADA_MERCANCIA","FACTURACION","RECIBO_CAJA","EGRESO","NOTA_CARTERA",TransferMovement];
+    public static readonly string[] Movements=[PurchaseEntryMovement,"FACTURACION","RECIBO_CAJA","EGRESO","NOTA_CARTERA",TransferMovement];
     public static void Validate(ZeusSourceRoute[]? routes)
     {
         if(routes is null)return;
@@ -28,12 +29,21 @@ public static class ZeusRouting
                 throw new ArgumentException("Cada sucursal y movimiento admite una sola fuente y serie.");
         }
     }
-    public static ZeusSettings Resolve(ZeusSettings settings,long branch,string movement,string? branchName=null)
+    public static ZeusSettings Resolve(ZeusSettings settings,long? branch,string movement,string? branchName=null)
     {
         Validate(settings.FuentesAutomaticas);
+        if(movement==PurchaseEntryMovement&&settings.FuenteEntradaGeneral is { } entry)
+            return settings with
+            {
+                Fuente=entry.Fuente,Serie=entry.Serie,UnidadNegocio=entry.UnidadNegocio,TipoFactura=entry.TipoFactura,
+                SucursalOperacion=branchName,FuenteEntradaGeneral=null
+            };
+
         var rules=(settings.FuentesAutomaticas??[]).Where(r=>r.Movimiento==movement).ToArray();
         if(rules.Length==0&&movement!=TransferMovement&&!string.IsNullOrWhiteSpace(settings.Fuente))return settings;
-        var route=rules.FirstOrDefault(r=>r.SucursalId==branch||r.SucursalId is null&&string.Equals(r.Sucursal.Trim(),branchName?.Trim(),StringComparison.OrdinalIgnoreCase));
+        var route=rules.FirstOrDefault(r=>r.SucursalId is { } id
+            ? id==branch
+            : string.Equals(r.Sucursal.Trim(),branchName?.Trim(),StringComparison.OrdinalIgnoreCase));
         if(route is null)
             throw new ArgumentException(movement==TransferMovement
                 ? "Configura una fuente de Traslado entre bodegas para la sucursal de origen en Integración contable → Fuentes por sucursal."

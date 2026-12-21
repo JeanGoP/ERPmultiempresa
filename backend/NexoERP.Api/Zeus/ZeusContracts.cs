@@ -6,13 +6,15 @@ public sealed record ZeusAccount(string Concepto, string Cuenta, decimal? Tarifa
     long? ProveedorId = null, string CentroCosto = "", string Auxiliar = "", string Item = "",
     string Presupuesto = "", string Reserva = "", string TerceroCodigo = "", string ClienteProveedorCodigo = "");
 public sealed record ZeusSupplier(long ProveedorId, string CodigoProveedor, string CodigoTercero);
+public sealed record ZeusEntrySource(string Fuente, string Serie, string UnidadNegocio, string TipoFactura);
 public sealed record ZeusSettings(bool Habilitado, string ServidorEsperado, string BaseEsperada, string Fuente,
     string Serie, string UnidadNegocio, string UsuarioZeus, string TipoFactura,
     ZeusAccount[] Cuentas, ZeusSupplier[] Proveedores,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ZeusSourceRoute[]? FuentesAutomaticas=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? SucursalOperacion=null,
     [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? PlantillaArticuloInventario=null,
-    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? PresentacionPlantillaArticuloInventario=null);
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] string? PresentacionPlantillaArticuloInventario=null,
+    [property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] ZeusEntrySource? FuenteEntradaGeneral=null);
 public sealed record ZeusSettingsRequest(int Version, ZeusSettings Configuracion,
     string? OrdenCobroCartera=null,decimal? MoraMensualPct=null);
 public sealed record ZeusTax(string Concepto, decimal Tarifa, decimal Base, decimal Valor,long? BodegaId=null);
@@ -145,8 +147,16 @@ public static class ZeusJournal
         ZeusRouting.Validate(s.FuentesAutomaticas);
         Text(s.ServidorEsperado, 150); Text(s.BaseEsperada, 128); Text(s.UsuarioZeus, 20);
         var routes=s.FuentesAutomaticas??[];
-        if(string.IsNullOrEmpty(s.Fuente)&&routes.Length==0)
-            throw new ArgumentException("Agrega al menos una fuente por sucursal y movimiento.");
+        if(s.FuenteEntradaGeneral is { } entry)
+        {
+            if(entry.Fuente is not { Length: 2 } || entry.Fuente.Any(c=>!char.IsAsciiLetterOrDigit(c)) ||
+                entry.Serie is not { Length: 2 } || entry.Serie.Any(c=>!char.IsAsciiDigit(c)))
+                throw new ArgumentException("La fuente general de Entrada de mercancía requiere dos caracteres y una serie de dos dígitos.");
+            Text(entry.UnidadNegocio,20);
+            Text(entry.TipoFactura,10);
+        }
+        if(string.IsNullOrEmpty(s.Fuente)&&routes.Length==0&&s.FuenteEntradaGeneral is null)
+            throw new ArgumentException("Configura la fuente general de Entrada de mercancía o agrega una fuente por sucursal y movimiento.");
         if(!string.IsNullOrEmpty(s.Fuente))
         {
             if(s.Fuente.Length!=2||s.Serie is null||s.Serie.Length!=2||s.Serie.Any(c=>c<'0'||c>'9'))

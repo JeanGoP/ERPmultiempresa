@@ -193,10 +193,11 @@ function zeusField(label,name,value='',type='text',max=20){return `<label>${labe
 function zeusOptions(rows,value,label,selected,empty='Predeterminado'){return `<option value="">${empty}</option>`+rows.map(row=>`<option value="${zeusEscape(row[value])}" ${String(row[value])===String(selected)?'selected':''}>${zeusEscape(label(row))}</option>`).join('');}
 function zeusRenderSettings(){
   const s=zeusUI.settings;
-  $('#zeusContent').innerHTML=`<form id="zeusSettingsForm"><section class="zeus-card"><h2>1. Fuentes y medios de pago por sucursal</h2><p>Conexión: ${zeusEscape(s.baseEsperada||'Pendiente de configurar en Seguridad → Empresas')}${s.baseEsperada?' · '+zeusEscape(s.servidorEsperado):''}</p>${typeof zeusSourcesSection==='function'?zeusSourcesSection(s):''}<div id="zeusCashAccounts"></div></section>
+  $('#zeusContent').innerHTML=`<form id="zeusSettingsForm"><section class="zeus-card"><h2>1. Fuentes contables y medios de pago</h2><p>Conexión: ${zeusEscape(s.baseEsperada||'Pendiente de configurar en Seguridad → Empresas')}${s.baseEsperada?' · '+zeusEscape(s.servidorEsperado):''}</p>${typeof zeusSourcesSection==='function'?zeusSourcesSection(s):''}<div id="zeusCashAccounts"></div></section>
     ${zeusGeneralSupplierSection(s)}${zeusMotorcycleRetentionAccountSection(s)}${zeusRetentionSection(s)}
     <section class="zeus-card"><h2>4. Política de recaudo</h2><div class="zeus-grid"><label>Orden de cobro de créditos múltiples<select name="ordenCobroCartera"><option value="POR_FACTURA" ${zeusUI.collectionPolicy?.ordenCobroCartera==='MAS_VENCIDA'?'':'selected'}>Permitir cualquier factura; cuotas en orden</option><option value="MAS_VENCIDA" ${zeusUI.collectionPolicy?.ordenCobroCartera==='MAS_VENCIDA'?'selected':''}>Exigir la cuota más vencida del cliente</option></select></label><label>Interés de mora mensual %<input name="moraMensualPct" type="number" min="0" max="100" step="0.0001" required value="${zeusEscape(zeusUI.collectionPolicy?.moraMensualPct??0)}"></label></div></section>
     <section class="zeus-card zeus-save"><label class="zeus-toggle"><input name="habilitado" type="checkbox" ${s.habilitado?'checked':''}><span><strong>Activar los envíos automáticos</strong><small>Activa después de revisar las cuentas y probar la conexión. El despachador debe estar habilitado en el servidor.</small></span></label><button type="submit" class="button primary">Guardar configuración de empresa</button></section></form>`;
+  if(typeof zeusSyncEntrySourceMode==='function')zeusSyncEntrySourceMode();
 }
 function zeusReadSettings(){
   const form=$('#zeusSettingsForm'),s={habilitado:form.elements.habilitado.checked};
@@ -205,7 +206,11 @@ function zeusReadSettings(){
   s.cuentas=zeusUI.settings.cuentas.filter(rule=>rule.concepto!=='PROVEEDOR'&&!['ANTICIPO','ANTICIPO_SOAT','ANTICIPO_MATRICULA','INTERES_MORA','INGRESO_RETENCION_MOTO','DESCUENTO_PRONTO_PAGO'].includes(rule.concepto)&&!zeusRetentionConcepts[rule.concepto]).map(rule=>({...rule}));
   s.cuentas.push(...zeusReadGeneralSupplier(form,zeusUI.settings),...zeusReadGeneralAdvance(form,zeusUI.settings),...zeusReadRetentions(zeusUI.settings));
   s.fuentesAutomaticas=typeof zeusReadSources==='function'?zeusReadSources(zeusUI.settings):zeusUI.settings.fuentesAutomaticas??null;
+  s.fuenteEntradaGeneral=typeof zeusReadGeneralEntry==='function'?zeusReadGeneralEntry(zeusUI.settings):zeusUI.settings.fuenteEntradaGeneral??null;
   s.proveedores=zeusUI.settings.proveedores.map(supplier=>({...supplier}));return s;
+}
+function zeusSameGeneralEntry(current,requested){
+  return ['fuente','serie','unidadNegocio','tipoFactura'].every(key=>current?.[key]===requested?.[key]);
 }
 async function zeusFindReceipts(scope,query){const rows=await apiRequest(`${scope.base}/receipts?q=${encodeURIComponent(query)}`);if(!zeusCurrent(scope))return;zeusUI.receipts=rows.map(zeusNormalize);$('#zeusReceipts').innerHTML=rows.length?`<table><thead><tr><th>Factura / proveedor</th><th>Fecha contable</th><th>Total</th><th>Estado contable</th><th></th></tr></thead><tbody>${zeusUI.receipts.map(r=>`<tr><td><strong>${zeusEscape(r.factura)}</strong><small>${zeusEscape(r.proveedor)}</small></td><td>${zeusEscape(String(r.fechaContable).slice(0,10))}</td><td class="zeus-money">${zeusMoney(r.total)} <small>${zeusEscape(r.moneda)}</small></td><td>${zeusBadge(r.estadoZeus)}</td><td><button type="button" class="button secondary" data-zeus-receipt="${r.recepcionId}" ${['PENDIENTE','ENVIANDO','INCIERTO','CONTABILIZADO'].includes(r.estadoZeus)?'disabled':''}>Revisar</button></td></tr>`).join('')}</tbody></table>`:'<p class="zeus-empty">No hay entradas contabilizadas con esa búsqueda.</p>';}
 function zeusTaxRow(retention=false){const concepts=retention?['RETEFUENTE','RETEIVA','RETEICA']:['IVA','OTRO_IMPUESTO'];return `<div class="zeus-tax zeus-grid"><label>Concepto<select name="concepto" required><option value="">Seleccionar…</option>${concepts.map(c=>`<option value="${c}">${zeusConcepts[c]}</option>`).join('')}</select></label><label>Tarifa %<input name="tarifa" required type="number" min="0.0001" max="100" step="0.0001"></label><label>Base COP<input name="base" required type="number" min="0.01" step="0.01"></label><label>Valor COP<input name="valor" required type="number" min="0.01" step="0.01"></label>${retention?'':`<label>Bodega (solo IVA)<select name="bodegaId">${zeusOptions(state.apiContext?.warehouses||[],'bodegaId',w=>`${w.codigo} · ${w.nombre}`,null,'Automática si la cuenta es única')}</select></label>`}<button type="button" class="zeus-remove" data-zeus-remove="tax">Quitar</button></div>`;}
@@ -222,7 +227,12 @@ function zeusRenderPreview(result,payload){
 $('#zeusNav').addEventListener('click',()=>void showZeus());
 document.querySelector('.erp-nav').addEventListener('click',event=>{if(event.target.closest('button')&&!event.target.closest('#zeusNav'))closeZeus();},true);
 zeusPanel.addEventListener('input',event=>{zeusRetentionInput(event);if(event.target.closest('#zeusSettingsForm'))zeusUI.dirty=true;if(event.target.closest('#zeusPreviewForm'))zeusInvalidatePreview();});
-zeusPanel.addEventListener('change',event=>{if(event.target.id==='zeusState'){zeusUI.offset=0;void zeusRun(zeusLoadJobs);}if(event.target.closest('#zeusSettingsForm'))zeusUI.dirty=true;if(event.target.closest('#zeusPreviewForm'))zeusInvalidatePreview();});
+zeusPanel.addEventListener('change',event=>{
+  if(event.target.id==='zeusState'){zeusUI.offset=0;void zeusRun(zeusLoadJobs);}
+  if(event.target.closest('#zeusSettingsForm'))zeusUI.dirty=true;
+  if(event.target.id==='zeusUseGeneralEntry'&&typeof zeusSyncEntrySourceMode==='function')zeusSyncEntrySourceMode();
+  if(event.target.closest('#zeusPreviewForm'))zeusInvalidatePreview();
+});
 zeusPanel.addEventListener('submit',event=>{
   event.preventDefault();const form=event.target;if(!form.reportValidity())return;
   void zeusRun(async scope=>{
@@ -230,6 +240,12 @@ zeusPanel.addEventListener('submit',event=>{
       const value=zeusReadSettings(),saveCash=$('#zeusCashAccounts')?.prepareSave?.();
       await apiRequest(`${scope.base}/configuration`,{method:'PUT',body:JSON.stringify({version:zeusUI.version,configuracion:value,ordenCobroCartera:form.elements.ordenCobroCartera.value,moraMensualPct:Number(form.elements.moraMensualPct.value)})});
       if(!zeusCurrent(scope))return;zeusUI.version++;
+      if(!zeusSameGeneralEntry(zeusUI.settings.fuenteEntradaGeneral,value.fuenteEntradaGeneral)){
+        const saved=await apiRequest(`${scope.base}/configuration`,{cache:'no-store'});
+        if(!zeusCurrent(scope))return;
+        if(!zeusSameGeneralEntry(saved?.configuracion?.fuenteEntradaGeneral,value.fuenteEntradaGeneral))
+          throw new Error('No se confirmó la fuente general de entrada. Comprueba la versión de la API y vuelve a consultar la configuración.');
+      }
       try{if(saveCash)await saveCash();}catch(error){throw new Error('Se guardó la configuración general, pero quedan cambios de caja/banco pendientes: '+error.message);}
       if(!zeusCurrent(scope))return;zeusUI.dirty=false;await zeusLoadStatus(scope);if(!zeusCurrent(scope))return;await zeusLoadTab(scope);if(zeusCurrent(scope))zeusNotice('Configuración de empresa guardada.');
     }
