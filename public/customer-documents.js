@@ -161,7 +161,7 @@
       const bodyConcepts=data.conceptos.filter(x=>x.mostrarEnCuerpo??x.ubicacionFormato!=='TOTALES');
       const table=(headers,rows,empty)=>`<div class="table-wrap"><table><thead><tr>${headers.map(x=>`<th>${x}</th>`).join('')}</tr></thead><tbody>${rows||`<tr><td colspan="${headers.length}">${empty}</td></tr>`}</tbody></table></div>`;
       $('[data-content]').innerHTML=`<div class="customer-list-heading"><strong>Factura ${esc(h.numero)}</strong><div><button type="button" class="button secondary" data-print-invoice>Imprimir comprobante</button> <button type="button" class="button secondary" data-back-results>← Volver a resultados</button></div></div>
-        <div class="customer-invoice-detail-grid"><div><small>Cliente</small><strong>${esc(h.cliente)}</strong><span>${esc(h.identificacion)}</span></div><div><small>Sucursal</small><strong>${esc(h.sucursalCodigo+' · '+h.sucursal)}</strong></div><div><small>Cartera / fecha</small><strong>${esc(portfolioLabel(h.claseCartera))}</strong><span>${esc(h.fecha)}</span></div><div><small>Estado contable</small><strong>${esc(h.zeusEstado)}</strong><span>${esc([h.fuente,h.documento].filter(Boolean).join(' · '))}</span></div></div>
+        <div class="customer-invoice-detail-grid"><div><small>Cliente</small><strong>${esc(h.cliente)}</strong><span>${esc(h.identificacion)}</span></div><div><small>Bodega / punto de venta</small><strong>${esc(window.salesInvoicePrint.warehouseLabel(data))}</strong></div><div><small>Cartera / fecha</small><strong>${esc(portfolioLabel(h.claseCartera))}</strong><span>${esc(h.fecha)}</span></div><div><small>Estado contable</small><strong>${esc(h.zeusEstado)}</strong><span>${esc([h.fuente,h.documento].filter(Boolean).join(' · '))}</span></div></div>
         <form class="customer-reclassify" data-reclassify><label>Clasificar esta factura<select name="claseCartera" required><option value="">Selecciona…</option>${portfolioOptions(h.claseCartera,true)}</select></label><button type="submit" class="button secondary">Guardar clasificación</button><small>No cambia valores ni movimientos contables.</small></form>
         ${h.observacion?`<p class="customer-invoice-observation"><strong>Observación:</strong> ${esc(h.observacion)}</p>`:''}
         ${h.error?`<p class="error">${esc(accountingDisplayText(h.error))}</p>`:''}
@@ -281,7 +281,7 @@
         form.querySelector('[data-extra-payment]').hidden=delta>=0||!dues.length;
         form.elements.valorAbono.value=delta<0?String(-delta/100):'';
         const paymentAccount=(cashOptions?.cuentas||[]).find(x=>Number(x.sucursalId)===Number(data.header.sucursalId)&&x.medioPago===form.elements.medioPago.value);
-        form.querySelector('[data-payment-account]').textContent=delta<0?(paymentAccount?`Cuenta de entrada: ${paymentAccount.cuenta} · ${paymentAccount.nombre}`:'Selecciona un medio con caja/banco configurado para esta sucursal.'):'';
+        form.querySelector('[data-payment-account]').textContent=delta<0?(paymentAccount?`Cuenta de entrada: ${paymentAccount.cuenta} · ${paymentAccount.nombre}`:'Selecciona un medio con caja/banco configurado para esta bodega.'):'';
         form.querySelector('[data-counterpart]').hidden=delta<=0||!dues.length;
         form.querySelector('[data-counterpart-value]').textContent=`Contrapartida calculada automáticamente: ${money(delta/100)}`;
         form.querySelector('[data-counterpart-center]').hidden=delta<=0||!requiredCenters.has(form.elements.cuentaIngresoZeus.value);
@@ -297,7 +297,7 @@
         if(!form.elements.motivo.value.trim()){notice('Escribe el motivo de la refinanciación antes de registrar el abono.',true);form.elements.motivo.focus();return;}
         if(!hasPermission('TESORERIA.RECIBO.CONTABILIZAR')){notice('Para registrar el abono se requiere permiso de recibos de caja.',true);return;}
         if(form.elements.medioPago.value!=='EFECTIVO'&&!form.elements.referenciaPago.value.trim()){notice('Escribe la referencia de la transferencia o el número de cheque.',true);return;}
-        if(!(cashOptions?.cuentas||[]).some(x=>Number(x.sucursalId)===Number(data.header.sucursalId)&&x.medioPago===form.elements.medioPago.value)){notice('Configura caja/banco de la sucursal para el medio de pago seleccionado.',true);return;}
+        if(!(cashOptions?.cuentas||[]).some(x=>Number(x.sucursalId)===Number(data.header.sucursalId)&&x.medioPago===form.elements.medioPago.value)){notice('Configura caja/banco de la bodega para el medio de pago seleccionado.',true);return;}
         if(!confirm(`¿Registrar ${money(amount/100)} como pago extraordinario de esta factura? El recibo de caja se enviará a contabilizar antes de crear la nota.`))return;
         busy=true;const button=form.querySelector('[data-register-payment]');button.disabled=true;
         try{
@@ -375,7 +375,7 @@
     let result,catalog;
     if(lightweight){
       result=await apiRequest(path+'?incluirInventario=false&incluirClientes=false',{cache:'no-store'});
-      if(result.busquedaArticulos===true)return {...result,warehouseMessage:result.bodegas?.length?'':'Vincula una bodega activa a una sucursal desde Maestros → Bodegas.'};
+      if(result.busquedaArticulos===true)return {...result,warehouseMessage:result.bodegas?.length?'':'No hay bodegas disponibles. Revisa las bodegas de Zeus en Inventario → Bodegas.'};
       catalog=await loadWarehouseCatalog(companyId);
     }else{
       [result,catalog]=await Promise.all([apiRequest(path,{cache:'no-store'}),loadWarehouseCatalog(companyId)]);
@@ -398,7 +398,7 @@
   async function create(){
     const t=++token;view='create';operation=crypto.randomUUID();client=null;lines=[];conceptLines=[];applications=[];zeusApplications=[];advances=[];foreignAdvances=[];extraInstallments=[];receiptVisibleRows=8;zeusSearch='';dimensions=null;dimensionsError='';dirty=false;shell();$('[data-search-form]').hidden=true;$('[data-create-nav]').hidden=false;notice('Cargando catálogos…');
     if(mode==='invoice'){
-      options={sucursales:[],clientes:[],conceptos:[],bodegas:[],articulos:[],seriales:[],anticipos:[]};
+      options={clientes:[],conceptos:[],bodegas:[],articulos:[],seriales:[],anticipos:[]};
       portfolioTypes=[];articleIndex=[];
       invoiceSetup=Object.fromEntries(Object.keys(invoiceSetupParts).map(key=>[key,{state:'pending'}]));
       invoiceForm();notice('');
@@ -409,7 +409,7 @@
       const [opts,chart,withholdingChart,types]=await Promise.all([apiRequest(endpoint()+'/options',{cache:'no-store'}),apiRequest(endpoint()+'/accounts'),apiRequest(endpoint()+'/withholding-accounts'),loadPortfolioTypes()]);
       if(!current(t))return;
       options=opts;accounts=chart;withholdingAccounts=withholdingChart;portfolioTypes=types;
-      receiptForm();notice('');
+      receiptForm();notice(options.sucursales.length?'':'No hay bodegas disponibles. Revisa las bodegas de Zeus en Inventario → Bodegas.',!options.sucursales.length);
     }catch(error){if(current(t))notice(error.message,true);}
   }
   const invoiceSetupParts={
@@ -448,9 +448,6 @@
   function applyInvoiceOptions(result){
     options=result;
     articleIndex=options.busquedaArticulos?[]:catalogSearch.indexArticles(options.articulos,options.seriales);
-    const branch=$('[data-document]').elements.sucursalId;
-    branch.replaceChildren(new Option('Selecciona…',''),...options.sucursales.map(x=>new Option(`${x.codigo} · ${x.nombre}`,x.id)));
-    branch.disabled=false;
     setClientOptions();refreshClientSuggestions?.(true);
     updateInvoiceCatalogRows();
     notice(options.warehouseMessage||'',Boolean(options.warehouseMessage));
@@ -585,7 +582,7 @@
     automaticReceiptConcept='';
     $('[data-content]').innerHTML=`<form class="customer-receipt-form" data-document><fieldset>
       <section class="customer-receipt-card"><h3>Datos del recibo</h3><div class="customer-receipt-fields">
-        <label>Sucursal<select name="sucursalId" required><option value="">Selecciona…</option>${options.sucursales.map(x=>`<option value="${x.id}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label>
+        <label>Bodega / punto de venta<select name="sucursalId" required><option value="">Selecciona…</option>${options.sucursales.map(x=>`<option value="${x.id}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label>
         <label>Fecha contable<input name="fechaContable" type="date" value="${today()}" required></label>
         <label>Tipo de recibo<select name="tipo"><option value="ANTICIPO">Anticipo de cliente</option><option value="CARTERA">Recaudo de cartera</option><option value="NORMAL">Recibo normal</option></select></label>
         <label>Medio de pago<select name="medioPago"><option>TRANSFERENCIA</option><option>EFECTIVO</option><option>CHEQUE</option></select></label>
@@ -635,7 +632,7 @@
     const f=$('[data-document]');if(!f||mode!=='receipt')return;
     const account=options.cuentas.find(x=>String(x.sucursalId)===f.elements.sucursalId.value&&x.medioPago===f.elements.medioPago.value);
     const hint=$('[data-account-hint]');
-    hint.textContent=account?`Se recibirá en ${account.cuenta} · ${account.nombre}`:f.elements.sucursalId.value?'Falta configurar caja/banco para esta sucursal y medio de pago.':'La cuenta de caja/banco se mostrará al elegir sucursal.';
+    hint.textContent=account?`Se recibirá en ${account.cuenta} · ${account.nombre}`:f.elements.sucursalId.value?'Falta configurar caja/banco para esta bodega y medio de pago.':'La cuenta de caja/banco se mostrará al elegir bodega.';
     hint.classList.toggle('missing',!account&&Boolean(f.elements.sucursalId.value));
   }
   function syncReceiptConcept(){
@@ -825,18 +822,17 @@
     const cuotas=[...applications,...zeusApplications].reduce((s,a)=>s+Number(a.valor||0),0);
     if(kind==='CARTERA'&&(!applications.length&&!zeusApplications.length||applications.length&&zeusApplications.length||!Number.isFinite(interesMora)||interesMora<0||!Number.isFinite(ingresoRetencionMoto)||ingresoRetencionMoto<0||!Number.isFinite(descuentoProntoPago)||descuentoProntoPago<0||descuentoProntoPago>=cuotas||Math.round((cuotas+interesMora+ingresoRetencionMoto-descuentoProntoPago)*100)!==Math.round(total*100))){notice('Revisa las cuotas y el descuento: el valor recibido debe ser igual a cuotas más cargos menos descuento. Cobra las cuotas del histórico contable en un recibo separado.',true);return;}
     if(kind==='NORMAL'&&(!Number.isFinite(retencionClienteValor)||retencionClienteValor<0||retencionClienteValor>0&&!cuentaRetencionCliente)){notice('Selecciona la cuenta contable para la retención del cliente.',true);return;}
-    if(!options.cuentas.some(x=>String(x.sucursalId)===f.elements.sucursalId.value&&x.medioPago===f.elements.medioPago.value)){notice('Configura la caja o el banco de esta sucursal.',true);return;}
+    if(!options.cuentas.some(x=>String(x.sucursalId)===f.elements.sucursalId.value&&x.medioPago===f.elements.medioPago.value)){notice('Configura la caja o el banco de esta bodega.',true);return;}
     const body={operacionGuid:operation,sucursalId:Number(f.elements.sucursalId.value),clienteId:client.id,fechaContable:f.elements.fechaContable.value,tipo:kind,medioPago:f.elements.medioPago.value,referencia:f.elements.referencia.value,concepto:f.elements.concepto.value,total,interesMora,ingresoRetencionMoto,descuentoProntoPago,retencionClienteValor,cuentaRetencionCliente,cuentaContrapartida:kind==='NORMAL'?f.elements.cuentaContrapartida.value:null,aplicaciones:kind==='CARTERA'?[...applications,...zeusApplications]:[],conceptos:kind==='ANTICIPO'?conceptos:null};
     await send(body,'Recibo');
   }
   function invoiceForm(){
     $('[data-content]').innerHTML=`<div class="workflow-notice" data-invoice-setup role="status"></div><form data-document><fieldset><h3>Nueva factura de venta</h3><p class="egreso-help">Precio unitario con IVA incluido. Esta referencia ERP no reemplaza la facturación electrónica.</p><div class="egreso-grid">
-      <label>Sucursal<select name="sucursalId" required disabled><option value="">Cargando sucursales…</option></select></label>
+      <label>Bodega / punto de venta<select name="bodegaId" required disabled><option value="">Cargando bodegas…</option></select></label>
       <label>Referencia ERP<input name="numero" maxlength="15" value="FV-${Date.now().toString(36).toUpperCase()}" required></label>
       <label>Fecha contable<input name="fechaContable" type="date" value="${today()}" required></label>
       ${clientField()}</div>
       <div class="customer-invoice-meta"><label>Tipo de cartera<select name="claseCartera" required disabled><option value="">Cargando tipos de cartera…</option></select></label><label>Observación de la venta o garantía<textarea name="observacion" maxlength="1000" rows="2" placeholder="Información que conviene conservar con la factura"></textarea></label></div>
-      <div class="egreso-grid"><label data-concept-warehouse hidden>Bodega para cuenta de clientes<select name="bodegaCarteraId"><option value="">Selecciona bodega…</option></select></label></div>
       <div class="egreso-toolbar"><h3>Artículos y conceptos</h3><button type="button" class="button secondary" data-add-line>Agregar artículo</button><button type="button" class="button secondary" data-add-concept>Agregar concepto</button></div>
       <div class="table-wrap customer-sale-lines"><table><thead><tr><th>Artículo / bodega</th><th>Cant.</th><th>Precio con IVA</th><th>Descuento %</th><th>IVA</th><th>Seriales</th><th>Acción</th></tr></thead><tbody data-lines></tbody></table></div>
       <div class="table-wrap"><table><thead><tr><th>Concepto de venta</th><th>Cuenta de ingreso</th><th>Valor</th><th></th></tr></thead><tbody data-concept-lines></tbody></table></div>
@@ -851,12 +847,12 @@
     f.addEventListener('keydown',event=>{if(event.target.matches('[data-money]'))window.customerMoneyInput.erase(event.target,event);});
     f.addEventListener('focusout',event=>{if(event.target.matches('[data-money]'))event.target.value=amount(parseAmount(event.target.value));});
     f.elements.frecuenciaCuotas.onchange=()=>{dirty=true;summary();};f.elements.vencimiento.onchange=()=>{dirty=true;summary();};
-    f.elements.sucursalId.onchange=()=>{
-      lines=[];
+    f.elements.bodegaId.onchange=()=>{
       if(options.busquedaArticulos){options.articulos=[];options.seriales=[];}
-      f.elements.bodegaCarteraId.value='';addLine();
+      if(lines.some(line=>line.articuloId)){lines=[];addLine();}
+      else updateGeneralCenterHint();
+      dirty=true;
     };
-    f.elements.bodegaCarteraId.onchange=()=>{updateGeneralCenterHint();dirty=true;};
     $('[data-add-line]').onclick=()=>addLine();$('[data-add-concept]').onclick=addConcept;
     $('[data-add-extra]').onclick=()=>{extraInstallments.push({vencimiento:'',valor:0});renderExtraInstallments();dirty=true;};
     f.onsubmit=submitInvoice;addLine(false);renderConcepts();renderAllocations();renderExtraInstallments();
@@ -871,9 +867,13 @@
       row.querySelector('[data-remove-extra]').onclick=()=>{extraInstallments.splice(Number(row.dataset.extra),1);renderExtraInstallments();dirty=true;};
     });summary();
   }
+  function invoiceWarehouse(){
+    const id=Number($('[data-document]')?.elements.bodegaId?.value);
+    return options.bodegas?.find(b=>b.id===id&&b.sucursalId>0);
+  }
   function articleChoices(){
-    const branch=$('[data-document]')?.elements.sucursalId.value;
-    return (options.articulos||[]).filter(a=>String(a.sucursalId)===branch);
+    const warehouse=invoiceWarehouse();
+    return warehouse?(options.articulos||[]).filter(a=>a.bodegaId===warehouse.id):[];
   }
   const articlePairKey=(article,warehouse)=>`${article}|${warehouse}`;
   function selectedInvoiceArticlePairs(){
@@ -887,21 +887,22 @@
     const t=token;
     if(!current(t)||invoiceFormToken!==t||invoiceSetup.options.state!=='ready')return Promise.resolve(false);
     const remote=options.busquedaArticulos===true;
-    const currentBranch=()=>$('[data-document]').elements.sucursalId.value;
-    const branch=currentBranch(),pairs=remote?selectedInvoiceArticlePairs():[];
-    const signature=remote?`${branch}/${JSON.stringify(pairs)}`:'';
+    const warehouse=invoiceWarehouse(),pairs=remote?selectedInvoiceArticlePairs():[];
+    const catalogKey=(b,items)=>`${b?.id}/${b?.sucursalId}/${JSON.stringify(items)}`;
+    const signature=remote?catalogKey(warehouse,pairs):'';
+    if(pairs.length&&(!warehouse||pairs.some(x=>x.bodegaId!==warehouse.id)))return Promise.resolve(false);
     if(!force&&invoiceCatalogRequest?.token===t&&invoiceCatalogRequest.signature===signature&&invoiceCatalogRequest.pending)return invoiceCatalogRequest.promise;
     if(remote&&!pairs.length&&!force)return Promise.resolve(true);
     const request={token:t,signature,pending:true};
     invoiceCatalogRequest=request;
     const refreshed=remote?Promise.all([
-      pairs.length?apiRequest(endpoint()+`/article-details?sucursalId=${branch}`,{method:'POST',body:JSON.stringify(pairs)}):{articulos:[],seriales:[]},
+      pairs.length?apiRequest(endpoint()+`/article-details?sucursalId=${warehouse.sucursalId}`,{method:'POST',body:JSON.stringify(pairs)}):{articulos:[],seriales:[]},
       force?invoiceOptions(true):null
     ]).then(([details,setup])=>({...setup,...details})):invoiceOptions();
     request.promise=refreshed.then(fresh=>{
       if(!current(t))return false;
       if(invoiceCatalogRequest!==request)return invoiceCatalogRequest.signature===signature?invoiceCatalogRequest.promise:false;
-      if(remote&&`${currentBranch()}/${JSON.stringify(selectedInvoiceArticlePairs())}`!==signature)return false;
+      if(remote&&catalogKey(invoiceWarehouse(),selectedInvoiceArticlePairs())!==signature)return false;
       options.articulos=fresh.articulos;
       options.seriales=fresh.seriales;
       if(fresh.bodegas){options.bodegas=fresh.bodegas;options.warehouseMessage=fresh.warehouseMessage;}
@@ -943,10 +944,9 @@
   function addLine(markDirty=true){lines.push({articuloId:0,bodegaId:0,cantidad:1,precioBaseConIva:0,descuentoPorcentaje:0,precioUnitarioConIva:0,unidadesSerializadas:[]});renderLines();if(markDirty)dirty=true;}
   function updateLinePrice(line){line.precioUnitarioConIva=Math.round(Number(line.precioBaseConIva||0)*(1-Number(line.descuentoPorcentaje||0)/100)*100)/100;}
   function updateInvoiceWarehouseOptions(){
-    const f=$('[data-document]');
-    $('[data-concept-warehouse]').hidden=lines.length>0;
-    const warehouses=(options.bodegas||[]).filter(x=>String(x.sucursalId)===f.elements.sucursalId.value);
-    const select=f.elements.bodegaCarteraId;
+    if(invoiceSetup.options.state!=='ready')return;
+    const warehouses=(options.bodegas||[]).filter(x=>x.sucursalId>0);
+    const select=$('[data-document]').elements.bodegaId;
     select.title=options.warehouseMessage||'';
     const choices=[['','Selecciona bodega…'],...warehouses.map(x=>[String(x.id),`${x.codigo} · ${x.nombre}`])];
     if(select.options.length!==choices.length||choices.some(([value,text],index)=>select.options[index].value!==value||select.options[index].text!==text)){
@@ -954,7 +954,7 @@
       select.replaceChildren(...choices.map(([value,text])=>new Option(text,value)));
       select.value=choices.some(([value])=>value===previous)?previous:'';
     }
-    select.required=lines.length===0;
+    select.disabled=false;
   }
   function updateInvoiceCatalogRows(){
     updateInvoiceWarehouseOptions();
@@ -1008,8 +1008,8 @@
     if(invoiceSetup.options.state!=='ready'){notice('Espera a que se carguen los datos de facturación.',true);return;}
     const articleMode=kind==='article';
     const remote=articleMode&&options.busquedaArticulos===true,t=token;
-    const branch=$('[data-document]')?.elements.sucursalId.value;
-    if(articleMode&&!branch){notice('Selecciona primero la sucursal de la factura.',true);return;}
+    const warehouse=invoiceWarehouse();
+    if(articleMode&&!warehouse){notice('Selecciona primero la bodega de la factura.',true);return;}
     const title=articleMode?'Buscar artículo':'Buscar concepto';
     const help=remote?'Busca por nombre, código, presentación, código de barras, chasis, VIN o motor.':articleMode?'Busca por nombre, código, chasis, VIN o motor.':'Busca el concepto por nombre o código.';
     catalogDialog.innerHTML=`<div class="customer-catalog-heading"><div><span class="dialog-kicker">FACTURA DE VENTA</span><h2 id="customerCatalogTitle">${title}</h2><p>${help}</p></div><button type="button" class="dialog-close" data-close-catalog aria-label="Cerrar">×</button></div><label class="customer-catalog-search">${articleMode?'Artículo, chasis, motor o VIN':'Concepto de venta'}<input type="search" data-catalog-query autocomplete="off" placeholder="Escribe para buscar…" aria-controls="customerCatalogResults"></label><p class="customer-catalog-count" data-catalog-count role="status"></p><div id="customerCatalogResults" class="customer-catalog-results"></div>`;
@@ -1019,8 +1019,8 @@
     let refreshing=articleMode&&!remote,catalogError='',remoteResults=null,lookupTimer,lookupController;
     const pickerIsOpen=()=>current(t)&&catalogDialog.open&&input.isConnected;
     const statusLabels={
-      BODEGA_SIN_SUCURSAL:'Bodega sin sucursal asignada',
-      OTRA_SUCURSAL:'Disponible en otra sucursal',
+      BODEGA_SIN_SUCURSAL:'Bodega sin habilitar para la venta',
+      OTRA_SUCURSAL:'Disponible en otra bodega',
       SIN_BODEGA:'Sin bodega habilitada para la venta',
       SIN_EXISTENCIAS:'Sin existencias disponibles'
     };
@@ -1029,13 +1029,13 @@
       if(catalogError){count.textContent='No se pudo consultar el catálogo.';results.innerHTML=`<p class="customer-catalog-empty">${esc(catalogError)}</p><button type="button" class="button secondary" data-retry-catalog>Reintentar</button>`;results.querySelector('[data-retry-catalog]').onclick=remote?searchRemote:()=>void loadArticles();return;}
       const query=input.value.trim();
       if(!query){count.textContent='';results.innerHTML='<p class="customer-catalog-empty">Escribe para encontrar el artículo o concepto. No necesitas recorrer un listado.</p>';return;}
-      const found=remote?remoteResults:articleMode?catalogSearch.findArticles(articleIndex,branch,query):catalogSearch.findConcepts(options.conceptos,query);
+      const found=remote?remoteResults:articleMode?catalogSearch.findArticles(articleIndex,warehouse.id,query):catalogSearch.findConcepts(options.conceptos,query);
       if(!found)return;
       count.textContent=remote?`${found.items.length} resultado(s)${found.hasMore?' · Refina la búsqueda para ver más coincidencias.':''}`:`${found.total} resultado(s)${found.total>found.items.length?` · Mostrando los primeros ${found.items.length}`:''}`;
       results.innerHTML=found.items.map((entry,position)=>{
         if(!articleMode)return `<button type="button" class="customer-catalog-result" data-result="${position}"><span><strong>${esc(entry.codigo+' · '+entry.nombre)}</strong><small>Cuenta contable ${esc(entry.cuentaIngresoZeus)}</small></span><span aria-hidden="true">→</span></button>`;
         const article=entry.article;
-        const status=statusLabels[article.disponibilidad]||(remote&&!article.bodegaId?statusLabels.SIN_BODEGA:article.inventario&&Number(article.existencia)<=0?'Agotado':'');
+        const status=statusLabels[article.disponibilidad]||(!article.bodegaId?statusLabels.SIN_BODEGA:article.bodegaId!==warehouse.id?statusLabels.OTRA_SUCURSAL:article.inventario&&Number(article.existencia)<=0?'Agotado':'');
         const reserved=entry.exactSerialId&&lines.some((other,lineIndex)=>lineIndex!==index&&other.unidadesSerializadas.includes(entry.exactSerialId));
         const identifiers=(entry.matches||[]).slice(0,2).map(serial=>`${serial.type} ${serial.value}`).join(' · ');
         const label=[article.codigo,article.descripcion,article.presentacion].filter(Boolean).join(' · ');
@@ -1047,7 +1047,7 @@
         const chosen=found.items[Number(button.dataset.result)];
         if(articleMode){
           const line=lines[index],article=chosen.article;
-          if(!line)return;
+          if(!line||article.bodegaId!==invoiceWarehouse()?.id)return;
           line.articuloId=article.id;line.bodegaId=article.bodegaId;line.precioBaseConIva=Number(article.precioListaConIva||0);line.descuentoPorcentaje=0;
           if(chosen.exactSerialId&&article.serial){line.cantidad=1;line.unidadesSerializadas=[chosen.exactSerialId];}
           else line.unidadesSerializadas=[];
@@ -1075,7 +1075,7 @@
       refreshing=Boolean(query);catalogError='';remoteResults=null;renderResults();
       if(!refreshing)return;
       const controller=new AbortController();lookupController=controller;
-      const params=new URLSearchParams({sucursalId:branch,q:query});
+      const params=new URLSearchParams({sucursalId:warehouse.sucursalId,q:query});
       lookupTimer=setTimeout(async()=>{
         if(!pickerIsOpen()||controller.signal.aborted)return;
         try{
@@ -1156,9 +1156,8 @@
   }
   function updateGeneralCenterHint(){
     const hint=$('[data-general-center-hint]');if(!hint)return;
-    const selected=lines.length?lines.map(x=>(options.bodegas||[]).find(b=>b.id===x.bodegaId)).filter(Boolean):[(options.bodegas||[]).find(b=>b.id===Number($('[name="bodegaCarteraId"]')?.value))].filter(Boolean);
-    const centers=[...new Set(selected.map(x=>x.centroCosto||''))];
-    hint.textContent=centers.length>1?'Las bodegas elegidas tienen centros de costo distintos. Usa bodegas del mismo centro para esta factura.':centers.length?`Centro de costo automático de la bodega: ${centers[0]||'sin configurar'}.`:'El centro de costo se toma de la bodega de la venta.';
+    const warehouse=invoiceWarehouse();
+    hint.textContent=warehouse?`Centro de costo automático de la bodega: ${warehouse.centroCosto||'sin configurar'}.`:'El centro de costo se toma de la bodega de la venta.';
   }
   function addConcept(){conceptLines.push({conceptoVentaId:0,valor:0,centroCosto:''});renderConcepts();dirty=true;}
   function renderConcepts(){
@@ -1293,18 +1292,17 @@
       if(line.descuentoPorcentaje>options.maxDescuentoVentaPct&&!priceIssues.some(issue=>issue.startsWith(`${a.codigo}: descuento`)))priceIssues.push(`${a.codigo}: descuento ${line.descuentoPorcentaje} % superior al permitido`);
       if(a.inventario&&a.costoPromedio>0&&line.precioUnitarioConIva<Math.round(a.costoPromedio*(1+a.iva/100)*100)/100)priceIssues.push(`${a.codigo}: precio bajo costo`);}
     if(conceptLines.some(x=>!x.conceptoVentaId||!Number.isFinite(x.valor)||x.valor<=0)){notice('Completa los conceptos y sus valores.',true);return;}
-    const selectedWarehouses=lines.length?lines.map(x=>options.bodegas.find(b=>b.id===x.bodegaId)).filter(Boolean):[options.bodegas.find(b=>b.id===Number(f.elements.bodegaCarteraId.value))].filter(Boolean);
-    const centers=[...new Set(selectedWarehouses.map(x=>x.centroCosto||''))];
-    if(centers.length>1){notice('Las bodegas de esta factura deben compartir centro de costo.',true);return;}
+    const warehouse=invoiceWarehouse();
+    if(!warehouse||lines.some(line=>line.bodegaId!==warehouse.id)){notice('Revisa la bodega de la factura y vuelve a seleccionar sus artículos.',true);return;}
     const required=dimensions?.cuentasRequierenCentroCosto||[];
-    if(!centers[0]&&(selectedWarehouses.some(x=>required.includes(x.cuentaIngreso))||conceptLines.some(x=>required.includes(options.conceptos.find(c=>c.id===x.conceptoVentaId)?.cuentaIngresoZeus)))){notice('Configura el centro de costo de la bodega antes de facturar.',true);return;}
+    if(!warehouse.centroCosto&&(required.includes(warehouse.cuentaIngreso)||conceptLines.some(x=>required.includes(options.conceptos.find(c=>c.id===x.conceptoVentaId)?.cuentaIngresoZeus)))){notice('Configura el centro de costo de la bodega antes de facturar.',true);return;}
     const totalCents=lines.reduce((s,x)=>s+Math.round(x.cantidad*x.precioUnitarioConIva*100),0)+conceptLines.reduce((s,x)=>s+Math.round(x.valor*100),0);
     if(advances.some(x=>!Number.isFinite(x.valor)||x.valor<=0||Math.abs(x.valor*100-Math.round(x.valor*100))>1e-6||x.valor>(options.anticipos.find(a=>a.id===x.reciboCajaId)?.saldo||0))){notice('Revisa los valores de los anticipos seleccionados.',true);return;}
     const financedCents=totalCents-advances.reduce((s,x)=>s+Math.round(x.valor*100),0);
     if(financedCents<0){notice('La cuota inicial no puede superar el total de la factura.',true);return;}
     const extraCents=extraInstallments.reduce((s,x)=>s+Math.round(x.valor*100),0);
     if(financedCents>0&&financedCents-extraCents<Number(f.elements.cuotas.value)){notice('Las cuotas extras deben dejar al menos $0,01 para cada cuota ordinaria.',true);return;}
-    const body={operacionGuid:operation,numero:f.elements.numero.value,clienteId:client.id,sucursalId:Number(f.elements.sucursalId.value),fechaContable:f.elements.fechaContable.value,vencimiento:f.elements.vencimiento.value,lineas:lines,conceptos:conceptLines,cuotas:Number(f.elements.cuotas.value),frecuenciaCuotas:f.elements.frecuenciaCuotas.value,anticipos:advances,bodegaCarteraId:lines.length?null:Number(f.elements.bodegaCarteraId.value),centroCostoIngreso:null,claseCartera:f.elements.claseCartera.value,observacion:f.elements.observacion.value.trim()||null,cuotasExtras:extraInstallments};
+    const body={operacionGuid:operation,numero:f.elements.numero.value,clienteId:client.id,sucursalId:warehouse.sucursalId,fechaContable:f.elements.fechaContable.value,vencimiento:f.elements.vencimiento.value,lineas:lines,conceptos:conceptLines,cuotas:Number(f.elements.cuotas.value),frecuenciaCuotas:f.elements.frecuenciaCuotas.value,anticipos:advances,bodegaCarteraId:lines.length?null:warehouse.id,centroCostoIngreso:null,claseCartera:f.elements.claseCartera.value,observacion:f.elements.observacion.value.trim()||null,cuotasExtras:extraInstallments};
     if(priceIssues.length){
       const reason=`Autorización de venta: ${priceIssues.join('; ')}`.slice(0,500);
       busy=true;const submit=f.querySelector('[type="submit"]');submit.disabled=true;notice('Guardando solicitud de autorización…');

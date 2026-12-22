@@ -80,7 +80,7 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
         if(search.Length>100)throw new ArgumentException("La búsqueda admite máximo 100 caracteres.");
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var q=ZeusRepository.Command(c,"""
-            SELECT SucursalId,Codigo,Nombre FROM core.Sucursal WHERE EmpresaId=@E AND Activa=1 ORDER BY Codigo;
+            SELECT SucursalId,Codigo,Nombre FROM inv.vPuntoVentaBodega WHERE EmpresaId=@E AND Activa=1 ORDER BY Codigo;
             SELECT TOP(50) t.TerceroId,t.NumeroIdentificacion,t.RazonSocial FROM ter.Tercero t
             JOIN ven.ClientePerfil p ON p.EmpresaId=t.EmpresaId AND p.TerceroId=t.TerceroId
             WHERE t.EmpresaId=@E AND t.Activo=1 AND (@Q='' OR t.RazonSocial LIKE '%'+@Q+'%' OR t.NumeroIdentificacion LIKE '%'+@Q+'%' OR t.TerceroId=@C)
@@ -216,7 +216,7 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
         if(input.PagoExtraordinarioRefinanciacion&&!allowExtraordinaryRefinancing)
             throw new ArgumentException("El pago extraordinario solo se registra desde la refinanciación.");
         if(input.OperacionGuid==Guid.Empty||input.SucursalId<=0||input.ClienteId<=0||input.FechaContable.Year<2000)
-            throw new ArgumentException("Selecciona sucursal, cliente y fecha contable.");
+            throw new ArgumentException("Selecciona bodega, cliente y fecha contable.");
         if(input.Tipo is not("ANTICIPO" or "CARTERA" or "NORMAL")||input.MedioPago is not("EFECTIVO" or "TRANSFERENCIA" or "CHEQUE"))
             throw new ArgumentException("Tipo de recibo o medio de pago no válido.");
         if(input.Total<=0||input.Total>1_000_000_000_000m||decimal.Round(input.Total,2)!=input.Total)
@@ -283,8 +283,8 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
         ZeusRepository.Add(q,"@Date",input.FechaContable.ToDateTime(TimeOnly.MinValue));
         q.CommandText="SELECT COUNT(*) FROM core.PeriodoInventario WHERE EmpresaId=@E AND Estado IN('ABIERTO','REABIERTO') AND @Date BETWEEN FechaInicio AND FechaFin";
         if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("Abre el período de la fecha contable antes de registrar el recibo.");
-        q.CommandText="SELECT Nombre FROM core.Sucursal WHERE EmpresaId=@E AND SucursalId=@B AND Activa=1";
-        var branch=await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Sucursal inexistente o inactiva.");
+        q.CommandText="SELECT Nombre FROM inv.vPuntoVentaBodega WHERE EmpresaId=@E AND SucursalId=@B AND Activa=1";
+        var branch=await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Bodega inexistente o inactiva.");
         q.CommandText="SELECT t.RazonSocial,t.NumeroIdentificacion,p.ZeusEstado FROM ter.Tercero t JOIN ven.ClientePerfil p ON p.EmpresaId=t.EmpresaId AND p.TerceroId=t.TerceroId WHERE t.EmpresaId=@E AND t.TerceroId=@C AND t.Activo=1";
         string customer,identification;
         await using(var r=await q.ExecuteReaderAsync(ct))
@@ -298,7 +298,7 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
         string cashAccount,bank,paymentCurrency,accountServer,accountDb;
         await using(var r=await q.ExecuteReaderAsync(ct))
         {
-            if(!await r.ReadAsync(ct))throw new ArgumentException("Configura caja/banco para esta sucursal y medio de pago en Integración contable.");
+            if(!await r.ReadAsync(ct))throw new ArgumentException("Configura caja/banco para esta bodega y medio de pago en Integración contable.");
             cashAccount=r.GetString(0);bank=r.GetString(1);paymentCurrency=r.GetString(2);accountServer=r.GetString(3);accountDb=r.GetString(4);
         }
         q.CommandText="SELECT Configuracion FROM core.ZeusConfiguracion WHERE EmpresaId=@E";
@@ -307,7 +307,7 @@ public sealed class CustomerCashRepository(TenantConnectionFactory connections,Z
         if(accountServer!=settings.ServidorEsperado||accountDb!=settings.BaseEsperada)
             throw new ArgumentException("La cuenta de caja/banco pertenece a otro destino contable. Configúrala nuevamente.");
         if(!(settings.FuentesAutomaticas??[]).Any(x=>x.Movimiento=="RECIBO_CAJA"&&x.SucursalId==input.SucursalId))
-            throw new ArgumentException("Configura la fuente RECIBO_CAJA de esta sucursal.");
+            throw new ArgumentException("Configura la fuente RECIBO_CAJA de esta bodega.");
         settings=ZeusRouting.Resolve(settings,input.SucursalId,"RECIBO_CAJA",branch);
         if(input.Tipo=="ANTICIPO")
         {

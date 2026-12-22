@@ -21,7 +21,7 @@ public sealed class DisbursementPosting(TenantConnectionFactory connections,IDis
     {
         input=DisbursementRepository.Validate(input);
         if(input.Version!=0||input.Moneda!="COP"||input.BancoCaja!=""||input.CuentaSalida!="")
-            throw new ArgumentException("El egreso usa COP y las cuentas configuradas por sucursal; no admite cuentas de salida digitadas ni edición.");
+            throw new ArgumentException("El egreso usa COP y las cuentas configuradas por bodega; no admite cuentas de salida digitadas ni edición.");
         if(input.Referencia.Length>20)throw new ArgumentException("La referencia bancaria admite máximo 20 caracteres.");
         var json=JsonSerializer.Serialize(input);var hash=SHA256.HashData(Encoding.UTF8.GetBytes(json));
         await using var c=await connections.OpenAsync(company,false,ct);
@@ -39,8 +39,8 @@ public sealed class DisbursementPosting(TenantConnectionFactory connections,IDis
         ZeusRepository.Add(q,"@Date",input.FechaContable.ToDateTime(TimeOnly.MinValue));
         q.CommandText="SELECT COUNT(*) FROM core.PeriodoInventario WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E AND Estado IN('ABIERTO','REABIERTO') AND @Date BETWEEN FechaInicio AND FechaFin";
         if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("Abre el período de la fecha contable antes de contabilizar el egreso.");
-        q.CommandText="SELECT Nombre FROM core.Sucursal WHERE EmpresaId=@E AND SucursalId=@B AND Activa=1";
-        var branch=await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Sucursal inexistente o inactiva.");
+        q.CommandText="SELECT Nombre FROM inv.vPuntoVentaBodega WHERE EmpresaId=@E AND SucursalId=@B AND Activa=1";
+        var branch=await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Bodega inexistente o inactiva.");
         q.CommandText="SELECT RazonSocial FROM ter.Tercero WHERE EmpresaId=@E AND TerceroId=@T AND Activo=1";
         var name=await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Beneficiario inexistente o inactivo.");
         q.CommandText="SELECT NumeroIdentificacion FROM ter.Tercero WHERE EmpresaId=@E AND TerceroId=@T";
@@ -49,8 +49,8 @@ public sealed class DisbursementPosting(TenantConnectionFactory connections,IDis
         q.CommandText="SELECT Configuracion FROM core.ZeusConfiguracion WITH(HOLDLOCK) WHERE EmpresaId=@E";
         var settings=JsonSerializer.Deserialize<ZeusSettings>(await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Configura la integración contable para esta empresa."))!;
         if(!settings.Habilitado)throw new ArgumentException("Habilita la integración contable de esta empresa antes de contabilizar egresos.");
-        if(!(settings.FuentesAutomaticas??[]).Any(r=>r.Movimiento=="EGRESO"&&(r.SucursalId==input.SucursalId||r.SucursalId is null&&r.Sucursal==branch)))
-            throw new ArgumentException("Configura la fuente EGRESO de esta sucursal en Integración contable.");
+        if(!(settings.FuentesAutomaticas??[]).Any(r=>r.Movimiento=="EGRESO"&&r.SucursalId==input.SucursalId))
+            throw new ArgumentException("Configura la fuente EGRESO de esta bodega en Integración contable.");
         settings=ZeusRouting.Resolve(settings,input.SucursalId,"EGRESO",branch);
         var supplier=settings.Proveedores.SingleOrDefault(p=>p.ProveedorId==input.TerceroId)
             ??new ZeusSupplier(input.TerceroId,identification,identification);
@@ -59,7 +59,7 @@ public sealed class DisbursementPosting(TenantConnectionFactory connections,IDis
         string account,bank,paymentCurrency;
         await using(var r=await q.ExecuteReaderAsync(ct))
         {
-            if(!await r.ReadAsync(ct))throw new ArgumentException("Configura la cuenta de caja/banco para esta sucursal y medio de pago.");
+            if(!await r.ReadAsync(ct))throw new ArgumentException("Configura la cuenta de caja/banco para esta bodega y medio de pago.");
             account=r.GetString(0);bank=r.GetString(1);
             paymentCurrency=r.GetString(4);
             if(r.GetString(2)!=settings.ServidorEsperado||r.GetString(3)!=settings.BaseEsperada)throw new ArgumentException("La cuenta de salida pertenece a otro destino contable. Configúrala nuevamente.");
@@ -172,12 +172,12 @@ public sealed class DisbursementPosting(TenantConnectionFactory connections,IDis
     }
     public async Task SaveAccountAsync(long company,CashAccount input,long user,ZeusSettings settings,ZeusCashAccount account,CancellationToken ct)
     {
-        if(input.MedioPago is not("EFECTIVO" or "TRANSFERENCIA" or "CHEQUE")||input.SucursalId<=0)throw new ArgumentException("Sucursal o medio de pago inválido.");
+        if(input.MedioPago is not("EFECTIVO" or "TRANSFERENCIA" or "CHEQUE")||input.SucursalId<=0)throw new ArgumentException("Bodega o medio de pago inválido.");
         if(input.MedioPago!="EFECTIVO"&&account.Banco.Length==0)throw new ArgumentException("La cuenta bancaria debe tener banco asociado en el sistema contable.");
         if(input.MedioPago=="EFECTIVO"&&account.Banco.Length>0)throw new ArgumentException("Selecciona una cuenta de caja, no una cuenta bancaria.");
         await using var c=await connections.OpenAsync(company,false,ct);await using var tx=(SqlTransaction)await c.BeginTransactionAsync(IsolationLevel.Serializable,ct);
         await using var q=ZeusRepository.Command(c,"""
-            IF NOT EXISTS(SELECT 1 FROM core.Sucursal WHERE EmpresaId=@E AND SucursalId=@B AND Activa=1) THROW 52113,'Sucursal no válida.',1;
+            IF NOT EXISTS(SELECT 1 FROM inv.vPuntoVentaBodega WHERE EmpresaId=@E AND SucursalId=@B AND Activa=1) THROW 52113,'Bodega no válida.',1;
             IF ISNULL((SELECT Version FROM cxp.EgresoCuentaSucursal WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E AND SucursalId=@B AND MedioPago=@Method),0)<>@V THROW 52113,'La configuración cambió; actualiza.',1;
             IF @V=0 INSERT cxp.EgresoCuentaSucursal(EmpresaId,SucursalId,MedioPago,Cuenta,Nombre,Banco,MonedaZeus,Servidor,BaseDatos,ActualizadoPor) VALUES(@E,@B,@Method,@Account,@Name,@Bank,@Money,@Server,@Db,@U);
             ELSE UPDATE cxp.EgresoCuentaSucursal SET Cuenta=@Account,Nombre=@Name,Banco=@Bank,MonedaZeus=@Money,Servidor=@Server,BaseDatos=@Db,Version=Version+1,ActualizadoPor=@U WHERE EmpresaId=@E AND SucursalId=@B AND MedioPago=@Method;

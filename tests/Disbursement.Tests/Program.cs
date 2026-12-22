@@ -29,6 +29,10 @@ try
         INSERT core.Empresa(Codigo,Nit,RazonSocial) VALUES('A','123','Empresa A'),('B','456','Empresa B');
         INSERT seg.Usuario(Correo,NombreCompleto,EsSuperAdministrador) VALUES('test@invalid.test','Prueba',1);
         INSERT core.Sucursal(EmpresaId,Codigo,Nombre) VALUES(1,'01','Norte'),(2,'01','Otra empresa');
+        INSERT core.ZeusConexion(EmpresaId,Servidor,BaseDatos,BaseDatosInventario,UsuarioSql,PasswordProtegido,ConfiarCertificado,ActualizadoPor)
+            VALUES(1,'qa','contabilidad','inventario','qa','prueba',1,1);
+        INSERT inv.Bodega(EmpresaId,Codigo,Nombre,SucursalId,ServidorInventarioExterno,BaseInventarioExterno,CodigoInventarioExterno)
+            VALUES(1,'01','Norte',1,'qa','inventario','01');
         INSERT ter.Tercero(EmpresaId,NumeroIdentificacion,RazonSocial,EsProveedor) VALUES(1,'123','Proveedor',1),(2,'123','Proveedor ajeno',1),(1,'456','Otro proveedor',1);
         INSERT comp.DocumentoProveedor(EmpresaId,TerceroId,TipoDocumento,NumeroDocumento,FechaDocumento,Fuente,Estado,TotalPagar) VALUES(1,1,'FACTURA','F1','20260901','MANUAL','CONTABILIZADO',1000);
         INSERT cxp.DocumentoPorPagar(EmpresaId,DocumentoProveedorId,TerceroId,FechaReconocimiento,FechaDocumento,FechaVencimiento,Moneda,ValorOriginal,SaldoPendiente)
@@ -87,7 +91,6 @@ try
     var original=new ZeusSnapshot(settings,new(1,1,"F1",new(2026,9,1),new(2026,9,1),new(2026,10,1),1000,0,0,[],ProveedorNombre:"Proveedor"),new(1,"123","123"),[new(new("PROVEEDOR","220501"),-1000)]);
     await Exec(c,"""
         INSERT core.PeriodoInventario(EmpresaId,Codigo,FechaInicio,FechaFin,Estado) VALUES(1,'2026-09','20260901','20260930','ABIERTO');
-        INSERT inv.Bodega(EmpresaId,Codigo,Nombre,SucursalId) VALUES(1,'01','Bodega',1);
         INSERT inv.RecepcionMercancia(EmpresaId,Numero,DocumentoProveedorId,TerceroId,BodegaId,FechaRecepcion,FechaContable,PeriodoInventarioId,Estado) VALUES(1,'R1',1,1,1,'20260901','20260901',1,'CONTABILIZADA');
         """);
     await using(var q=c.CreateCommand())
@@ -195,6 +198,10 @@ try
         INSERT dbo.Facturas_Bu(Anomesfac,IdCliprv,Codicta,tipofact,numefac,refefac,Idunidad,Bu,Sactfac,VENCFAC,FECHFAC)
           VALUES('202609','123','220501','FA','H1','','','Local',-100,'2026/10/01','2026/09/01');
         """);
+    // La conexión contable heredada de esta prueba usa autenticación integrada en LocalDB.
+    // Simular el catálogo de puntos ya sincronizado antes de quitar la conexión SQL de prueba.
+    await Exec(c,"SELECT * INTO inv.PuntosPrueba FROM inv.vPuntoVentaBodega; DELETE FROM core.ZeusConexion WHERE EmpresaId=1");
+    await Exec(c,"ALTER VIEW inv.vPuntoVentaBodega AS SELECT * FROM inv.PuntosPrueba");
     var store=new ZeusConnectionStore(factory,transportConfig,DataProtectionProvider.Create("NexoTests"));
     var historic=new ZeusHistoricalPortfolio(factory,store,new ZeusRepository(factory));
     Check((await historic.SearchPartiesAsync(1,"123",true,default)).Single().Identificacion=="123","Encuentra proveedor existente en Zeus");

@@ -7,7 +7,7 @@ using NexoERP.Api.Inventory;
 internal static class SalesProfitabilityChecks
 {
     private sealed record Line(long Article,decimal Quantity,decimal Base,decimal Iva,decimal Cost,decimal Price,
-        decimal? Original,decimal? Percent,bool Metadata=true,Action<JsonObject>? Change=null);
+        decimal? Original,decimal? Percent,bool Metadata=true,Action<JsonObject>? Change=null,long? Warehouse=null);
     private sealed record Invoice(long Id,Line[] Lines,bool Cash=false,long Point=11,long Customer=501,long Company=1,bool ExtraJson=false,bool ObjectJson=false,bool OutsidePeriod=false);
 
     public static async Task RunAsync(SqlConnection connection)
@@ -15,12 +15,14 @@ internal static class SalesProfitabilityChecks
         await using var setup=connection.CreateCommand();setup.CommandText="""
             CREATE TABLE #SPEmpresa(EmpresaId bigint PRIMARY KEY,MonedaFuncional char(3));
             CREATE TABLE #SPSucursal(EmpresaId bigint,SucursalId bigint,Codigo nvarchar(30),Nombre nvarchar(120));
+            CREATE TABLE #SPPunto(EmpresaId bigint,BodegaId bigint,SucursalId bigint,Codigo nvarchar(30),Nombre nvarchar(120));
             CREATE TABLE #SPTercero(EmpresaId bigint,TerceroId bigint,NumeroIdentificacion nvarchar(30),RazonSocial nvarchar(200));
             CREATE TABLE #SPArticulo(EmpresaId bigint,ArticuloId bigint,Codigo nvarchar(50),Descripcion nvarchar(300),ManejaInventario bit);
             CREATE TABLE #SPFactura(EmpresaId bigint,FacturaVentaId bigint,Numero nvarchar(30),FechaContable date,SucursalId bigint,ClienteId bigint,Total decimal(18,2),AnticipoAplicado decimal(18,2),Contenido nvarchar(max),Cuotas int,SaldoPendiente decimal(18,2),ZeusEstado varchar(20));
             CREATE TABLE #SPLinea(EmpresaId bigint,FacturaVentaLineaId bigint,FacturaVentaId bigint,ArticuloId bigint,BodegaId bigint,Cantidad decimal(20,6),PrecioConIva decimal(18,2),Base decimal(18,2),Iva decimal(18,2),Costo decimal(18,2),UnidadesJson nvarchar(max));
             INSERT #SPEmpresa VALUES(1,'COP'),(2,'COP');
             INSERT #SPSucursal VALUES(1,11,'01',N'Principal'),(1,12,'02',N'Otro punto'),(2,201,'01',N'Otra empresa');
+            INSERT #SPPunto VALUES(1,101,11,N'Z-01',N'Bodega Norte'),(1,102,12,N'Z-02',N'Bodega Sur'),(2,101,201,N'Z-01',N'Otra empresa');
             INSERT #SPTercero VALUES(1,501,'900001',N'Cliente Álvarez'),(1,502,'900002',N'Cliente Beta'),(2,201,'900001',N'Cliente otra empresa');
             INSERT #SPArticulo VALUES(1,1,'MOTO-1',N'Moto Águila',1),(1,2,'MOTO-2',N'Moto segunda',1),
               (1,3,'RECORTADO',N'Producto recortado',1),(1,4,'GENERAL',N'Producto general',1),
@@ -31,7 +33,7 @@ internal static class SalesProfitabilityChecks
         var invoices=new[]{
             new Invoice(1,[new(1,2,200,38,0,119,119,0),new(2,1,100,19,270,119,119,0)],Cash:true),
             new Invoice(2,[new(3,1,10,1.90m,20,11.90m,11.90m,0),new(4,1,390,74.10m,200,464.10m,464.10m,0)],Customer:502),
-            new Invoice(3,[new(1,1,100,19,95,119,132.22m,10),new(2,1,100,19,95,119,119,0)]),
+            new Invoice(3,[new(1,1,100,19,95,119,132.22m,10),new(2,1,100,19,95,119,119,0,Warehouse:102)]),
             new Invoice(4,[new(1,1,100,19,80,119,null,null,Metadata:false)],Point:12),
             new Invoice(5,[new(1,1,100,19,95,119,132.22m,10),new(2,1,100,19,95,119,null,null,Metadata:false)]),
             new Invoice(6,[new(4,1,80,15.20m,84,95.20m,95.20m,0,Change:j=>j["ArticuloId"]=999)]),
@@ -61,7 +63,7 @@ internal static class SalesProfitabilityChecks
             var sources=new JsonArray();
             foreach(var line in invoice.Lines)
             {
-                var item=new JsonObject{["ArticuloId"]=line.Article,["BodegaId"]=invoice.Company==1?101:201,
+                var item=new JsonObject{["ArticuloId"]=line.Article,["BodegaId"]=line.Warehouse??(invoice.Company==1?101:201),
                     ["Cantidad"]=line.Quantity,["PrecioUnitarioConIva"]=line.Price,["UnidadesSerializadas"]=new JsonArray(1,2)};
                 if(line.Metadata){item["PrecioBaseConIva"]=line.Original;item["DescuentoPorcentaje"]=line.Percent;}
                 line.Change?.Invoke(item);sources.Add(item);
@@ -85,7 +87,7 @@ internal static class SalesProfitabilityChecks
                 await using var detail=connection.CreateCommand();detail.CommandText="INSERT #SPLinea VALUES(@E,@Line,@Invoice,@A,@B,@Q,@P,@Base,@Iva,@Cost,N'[1,2]')";
                 detail.Parameters.AddWithValue("@E",invoice.Company);detail.Parameters.AddWithValue("@Line",lineId++);
                 detail.Parameters.AddWithValue("@Invoice",invoice.Id);detail.Parameters.AddWithValue("@A",line.Article);
-                detail.Parameters.AddWithValue("@B",invoice.Company==1?101:201);detail.Parameters.AddWithValue("@Q",line.Quantity);
+                detail.Parameters.AddWithValue("@B",line.Warehouse??(invoice.Company==1?101:201));detail.Parameters.AddWithValue("@Q",line.Quantity);
                 detail.Parameters.AddWithValue("@P",line.Price);detail.Parameters.AddWithValue("@Base",line.Base);
                 detail.Parameters.AddWithValue("@Iva",line.Iva);detail.Parameters.AddWithValue("@Cost",line.Cost);await detail.ExecuteNonQueryAsync();
             }
@@ -93,6 +95,7 @@ internal static class SalesProfitabilityChecks
         var sql=((string)typeof(SalesProfitabilityReport).GetField("QuerySql",BindingFlags.NonPublic|BindingFlags.Static)!.GetRawConstantValue()!)
             .Replace("ven.FacturaVentaLinea","#SPLinea",StringComparison.Ordinal).Replace("ven.FacturaVenta","#SPFactura",StringComparison.Ordinal)
             .Replace("inv.Articulo","#SPArticulo",StringComparison.Ordinal).Replace("core.Sucursal","#SPSucursal",StringComparison.Ordinal)
+            .Replace("inv.vPuntoVentaBodega","#SPPunto",StringComparison.Ordinal)
             .Replace("core.Empresa","#SPEmpresa",StringComparison.Ordinal).Replace("ter.Tercero","#SPTercero",StringComparison.Ordinal);
         DataSet Query(long company=1,string view="TODAS",decimal threshold=10,string search="",long? point=null,string payment="",int page=1,int size=50,bool export=true)
         {
@@ -129,6 +132,14 @@ internal static class SalesProfitabilityChecks
         }
         if((decimal)InvoiceRow(all,3)[15]!=251.22m||(decimal)InvoiceRow(all,3)[16]!=13.22m)
             throw new Exception("Descuento o bruto con IVA no se reconstruyeron al centavo.");
+        if((string)InvoiceRow(all,3)[5]!="Varias bodegas")throw new Exception("Se atribuyó una factura mixta a una sola bodega.");
+        using(var south=Query(point:12))
+        {
+            Reconcile(south);
+            var invoice=InvoiceRow(south,3);
+            if(Rows(south).Count()!=1||(string)invoice[4]!="Z-02"||(decimal)invoice[11]!=100m||(decimal)invoice[16]!=0m)
+                throw new Exception("Filtrar por bodega perdió el ordinal del descuento o incluyó importes de otra bodega.");
+        }
         if((decimal)InvoiceRow(all,20)[15]!=3.15m||(decimal)InvoiceRow(all,20)[16]!=0.30m)
             throw new Exception("El descuento se calculó con porcentaje nominal en vez de precio unitario final redondeado.");
         foreach(var id in new long[]{4,5,6,7,9,10,11,12,13,14,21})
@@ -164,7 +175,7 @@ internal static class SalesProfitabilityChecks
         }
         using(var cash=Query(payment:"CONTADO"))if(!Rows(cash).Select(r=>(long)r[0]).Order().SequenceEqual(new long[]{1,15}))throw new Exception("La modalidad depende de cuotas o saldo actual.");
         using(var other=Query(company:2))if(Rows(other).Count()!=1||(decimal)InvoiceRow(other,201)[11]!=900)throw new Exception("El informe mezcló empresas.");
-        using(var forbidden=Query(point:201))if(Rows(forbidden).Any())throw new Exception("Filtrar sucursal ajena devuelve facturas de otra empresa.");
+        using(var forbidden=Query(point:201))if(Rows(forbidden).Any())throw new Exception("Filtrar bodega ajena devuelve facturas de otra empresa.");
         using var first=Query(page:1,size:2,export:false);using var second=Query(page:2,size:2,export:false);using var last=Query(page:999,size:2,export:false);
         if(Rows(first).Count()!=2||Rows(second).Count()!=2||Rows(last).Count()!=1||Convert.ToInt32(last.Tables[0].Rows[0][14])!=11
             ||Rows(first).Concat(Rows(second)).Select(r=>(long)r[0]).Distinct().Count()!=4)

@@ -39,6 +39,9 @@ public sealed class ZeusInventoryOpeningBalance(ZeusConnectionStore connections,
         await using var connection = await nexo.OpenAsync(company, false, ct);
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync(ct);
         await ZeusInventoryArticleImport.SaveAsync(company, user, source.DataSource, source.InitialCatalog, articles, connection, transaction, ct);
+        // El saldo solo contiene las bodegas con existencias, nunca desactivar las demás.
+        await ZeusInventoryWarehouseCatalog.SyncLocalAsync(connection, transaction, company, user, source.DataSource,
+            source.InitialCatalog, snapshot.Bodegas.Select(w => new ZeusInventoryWarehouseCatalog.Warehouse(w.Codigo, w.Nombre, w.Activa)).ToArray(), false, ct);
         await using var command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandType = CommandType.StoredProcedure;

@@ -70,6 +70,37 @@ public sealed class WeeklyReportConfiguration(TenantConnectionFactory connection
         "MOTOS_BRILLA", "MOTOS_PROGRESER", "MOTOS_CREDICONTADO"];
     private static readonly HashSet<string> Groups = ["MOTO", "ELECTRO", "OTRO"];
 
+    // La consulta y el guardado ven las mismas bodegas. Una referencia anterior sigue disponible
+    // si pertenece al período consultado o está guardada en la correspondencia de centros.
+    private const string PointsSql = """
+        WITH Referencias AS (
+            SELECT centro.PuntoId
+            FROM core.InformeSemanalEmpresa e
+            CROSS APPLY OPENJSON(e.Correspondencias, '$.centros') WITH (PuntoId bigint '$.puntoId') centro
+            WHERE e.EmpresaId=@EmpresaId
+            UNION ALL
+            SELECT valor.PuntoId
+            FROM core.InformeSemanalPeriodo r
+            CROSS APPLY OPENJSON(r.Valores) WITH (PuntoId bigint '$.puntoId') valor
+            WHERE r.EmpresaId=@EmpresaId AND r.Domingos=@Domingos
+              AND ((r.Tipo='M' AND r.Fecha=@Mes) OR (r.Tipo='C' AND r.Fecha=@Corte))
+            UNION ALL
+            SELECT b.SucursalId FROM inv.Bodega b
+            WHERE b.EmpresaId=@EmpresaId AND EXISTS (
+                SELECT 1 FROM inv.MovimientoInventario m
+                WHERE m.EmpresaId=@EmpresaId AND m.BodegaId=b.BodegaId AND m.FechaContable<=@Corte)
+            UNION ALL
+            SELECT SucursalId FROM ven.FacturaVenta WHERE EmpresaId=@EmpresaId AND FechaContable BETWEEN @Mes AND @Corte
+            UNION ALL
+            SELECT SucursalId FROM inv.RecepcionMercancia WHERE EmpresaId=@EmpresaId AND FechaContable BETWEEN @Mes AND @Corte
+        )
+        SELECT s.SucursalId, COALESCE(p.Codigo,s.Codigo) Codigo,
+            CASE WHEN p.Activa=1 THEN p.Nombre ELSE CONCAT(COALESCE(p.Nombre,s.Nombre),N' (histórico)') END Nombre
+        FROM core.Sucursal s LEFT JOIN inv.vPuntoVentaBodega p ON p.EmpresaId=@EmpresaId AND p.SucursalId=s.SucursalId
+        WHERE s.EmpresaId=@EmpresaId AND (p.Activa=1 OR s.SucursalId IN (SELECT PuntoId FROM Referencias))
+        ORDER BY Codigo, s.SucursalId;
+        """;
+
     public async Task<WeeklyReportSettings> GetAsync(long company, WeeklyReportPeriod period, CancellationToken ct)
     {
         await using var connection = await connections.OpenAsync(company, false, ct);
@@ -81,8 +112,7 @@ public sealed class WeeklyReportConfiguration(TenantConnectionFactory connection
             LEFT JOIN core.InformeSemanalPeriodo m ON m.EmpresaId = e.EmpresaId AND m.Tipo = 'M' AND m.Fecha = @Mes AND m.Domingos = @Domingos
             LEFT JOIN core.InformeSemanalPeriodo x ON x.EmpresaId = e.EmpresaId AND x.Tipo = 'C' AND x.Fecha = @Corte AND x.Domingos = @Domingos
             WHERE e.EmpresaId = @EmpresaId;
-            SELECT SucursalId, Codigo, Nombre FROM core.Sucursal WHERE EmpresaId = @EmpresaId ORDER BY Codigo, SucursalId;
-            """;
+            """ + PointsSql;
         AddScope(command, company, period);
         await using var reader = await command.ExecuteReaderAsync(ct);
         if (!await reader.ReadAsync(ct)) throw new ArgumentException("No se encontró la empresa del reporte.");
@@ -106,8 +136,7 @@ public sealed class WeeklyReportConfiguration(TenantConnectionFactory connection
         AddScope(command, company, period);
         command.CommandText = """
             SELECT Version, Correspondencias FROM core.InformeSemanalEmpresa WITH (UPDLOCK, HOLDLOCK) WHERE EmpresaId = @EmpresaId;
-            SELECT SucursalId FROM core.Sucursal WHERE EmpresaId = @EmpresaId;
-            """;
+            """ + PointsSql;
         long revision = 0;
         var mappings = WeeklyReportMappings.Empty;
         var allowedPoints = new HashSet<long>();
@@ -163,10 +192,10 @@ public sealed class WeeklyReportConfiguration(TenantConnectionFactory connection
                 || value.PuntoId is long point && !points.Contains(point) || value.Valor is < 0 or > 1_000_000_000_000_000m
                 || decimal.Round(value.Valor, UnitIndicators.Contains(value.Indicador) ? 0 : 2) != value.Valor
                 || !keys.Add((value.Indicador, value.PuntoId, value.Semana)))
-                throw new ArgumentException($"Verifica indicador, sede, semana, importe y duplicados en las {label}.");
+                throw new ArgumentException($"Verifica indicador, bodega, semana, importe y duplicados en las {label}.");
         }
         if (values.GroupBy(value => (value.Indicador, value.Semana)).Any(group => group.Any(value => value.PuntoId is null) && group.Any(value => value.PuntoId is not null)))
-            throw new ArgumentException($"Usa valores por punto de venta o un total de empresa por cada indicador y semana en las {label}.");
+            throw new ArgumentException($"Usa valores por bodega o un total de empresa por cada indicador y semana en las {label}.");
     }
 
     private static WeeklyReportMappings NormalizeMappings(WeeklyReportMappings mappings, HashSet<long> points)
@@ -179,7 +208,7 @@ public sealed class WeeklyReportConfiguration(TenantConnectionFactory connection
         if (centers.Any(row => !points.Contains(row.PuntoId)) || accounts.Any(row => !row.Prefijo.StartsWith("13", StringComparison.Ordinal)
             || !row.Prefijo.All(char.IsAsciiDigit) || !Groups.Contains(row.Grupo)) || suppliers.Any(row => !Groups.Contains(row.Grupo))
             || HasDuplicates(centers.Select(row => row.Codigo)) || HasDuplicates(accounts.Select(row => row.Prefijo)) || HasDuplicates(suppliers.Select(row => row.Nit)))
-            throw new ArgumentException("Revisa sucursales, prefijos de cuentas de cartera, grupos y códigos repetidos.");
+            throw new ArgumentException("Revisa bodegas, prefijos de cuentas de cartera, grupos y códigos repetidos.");
         return new(centers, accounts, suppliers);
     }
 

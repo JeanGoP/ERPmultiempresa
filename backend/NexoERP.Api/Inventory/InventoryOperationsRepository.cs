@@ -30,6 +30,19 @@ public sealed partial class InventoryOperationsRepository(TenantConnectionFactor
             throw new ArgumentException("La observación del traslado puede tener hasta 500 caracteres.");
         await using var connection=await connections.OpenAsync(e,false,ct);await using var transaction=await connection.BeginTransactionAsync(ct);var tx=(SqlTransaction)transaction;
         var existing=await FindDocumentAsync(connection,tx,"inv.Traslado","TrasladoId",e,r.Numero,ct);if(existing is not null){await transaction.RollbackAsync(ct);return new(existing.Value,r.Numero,"BORRADOR",true);}
+        await using(var points=ZeusRepository.Command(connection,"""
+            SELECT COUNT(*) FROM (VALUES (@O),(@T),(@D)) requested(Id)
+            WHERE requested.Id IS NOT NULL AND NOT EXISTS(
+                SELECT 1 FROM inv.vPuntoVentaBodega p WITH(HOLDLOCK)
+                WHERE p.EmpresaId=@E AND p.BodegaId=requested.Id AND p.Activa=1);
+            """,e,tx))
+        {
+            Add(points,"@O",SqlDbType.BigInt,r.BodegaOrigenId);
+            Add(points,"@T",SqlDbType.BigInt,r.BodegaTransitoId);
+            Add(points,"@D",SqlDbType.BigInt,r.BodegaDestinoId);
+            if(Convert.ToInt32(await points.ExecuteScalarAsync(ct))!=0)
+                throw new ArgumentException("El traslado requiere bodegas activas del catálogo de Zeus de esta empresa.");
+        }
         var assignedUnits = new HashSet<long>();
         foreach (var line in r.Lineas)
         {
@@ -109,8 +122,8 @@ public sealed partial class InventoryOperationsRepository(TenantConnectionFactor
     public async Task<IReadOnlyList<SupplierReturnSourceResponse>> GetSupplierReturnSourcesAsync(long e,string? q,CancellationToken ct)
     {
         await using var connection=await connections.OpenAsync(e,false,ct);await using var command=connection.CreateCommand();command.CommandText="""
-            SELECT l.RecepcionMercanciaLineaId,r.Numero,t.RazonSocial,r.TerceroId,r.BodegaId,b.Nombre,l.ArticuloId,a.Codigo,a.Descripcion,l.LoteId,l.CantidadBase,l.CantidadBase-ISNULL(d.Devuelta,0),CASE WHEN l.CantidadBase=0 THEN 0 ELSE l.CostoTotalCapitalizable/l.CantidadBase END
-            FROM inv.RecepcionMercanciaLinea l JOIN inv.RecepcionMercancia r ON r.EmpresaId=l.EmpresaId AND r.RecepcionMercanciaId=l.RecepcionMercanciaId JOIN ter.Tercero t ON t.EmpresaId=r.EmpresaId AND t.TerceroId=r.TerceroId JOIN inv.Bodega b ON b.EmpresaId=r.EmpresaId AND b.BodegaId=r.BodegaId JOIN inv.Articulo a ON a.EmpresaId=l.EmpresaId AND a.ArticuloId=l.ArticuloId
+            SELECT l.RecepcionMercanciaLineaId,r.Numero,t.RazonSocial,r.TerceroId,b.BodegaId,b.Nombre,l.ArticuloId,a.Codigo,a.Descripcion,l.LoteId,l.CantidadBase,l.CantidadBase-ISNULL(d.Devuelta,0),CASE WHEN l.CantidadBase=0 THEN 0 ELSE l.CostoTotalCapitalizable/l.CantidadBase END
+            FROM inv.RecepcionMercanciaLinea l JOIN inv.RecepcionMercancia r ON r.EmpresaId=l.EmpresaId AND r.RecepcionMercanciaId=l.RecepcionMercanciaId JOIN ter.Tercero t ON t.EmpresaId=r.EmpresaId AND t.TerceroId=r.TerceroId JOIN inv.Bodega b ON b.EmpresaId=r.EmpresaId AND b.BodegaId=COALESCE(l.BodegaId,r.BodegaId) JOIN inv.Articulo a ON a.EmpresaId=l.EmpresaId AND a.ArticuloId=l.ArticuloId
             OUTER APPLY(SELECT SUM(dl.CantidadBase) Devuelta FROM inv.DevolucionProveedorLinea dl JOIN inv.DevolucionProveedor dh ON dh.EmpresaId=dl.EmpresaId AND dh.DevolucionProveedorId=dl.DevolucionProveedorId WHERE dl.EmpresaId=l.EmpresaId AND dl.RecepcionMercanciaLineaId=l.RecepcionMercanciaLineaId AND dh.Estado NOT IN('CANCELADA','REVERTIDA'))d
             WHERE l.EmpresaId=@E AND r.Estado='CONTABILIZADA' AND l.CantidadBase-ISNULL(d.Devuelta,0)>0 AND (@Q IS NULL OR r.Numero LIKE '%'+@Q+'%' OR t.RazonSocial LIKE '%'+@Q+'%' OR a.Codigo LIKE '%'+@Q+'%' OR a.Descripcion LIKE '%'+@Q+'%') ORDER BY r.FechaContable DESC,r.Numero,l.NumeroLinea;
             """;Add(command,"@E",SqlDbType.BigInt,e);Add(command,"@Q",SqlDbType.NVarChar,string.IsNullOrWhiteSpace(q)?null:q.Trim(),120);await using var reader=await command.ExecuteReaderAsync(ct);var result=new List<SupplierReturnSourceResponse>();while(await reader.ReadAsync(ct))result.Add(new(reader.GetInt64(0),reader.GetString(1),reader.GetString(2),reader.GetInt64(3),reader.GetInt64(4),reader.GetString(5),reader.GetInt64(6),reader.GetString(7),reader.GetString(8),reader.IsDBNull(9)?null:reader.GetInt64(9),reader.GetDecimal(10),reader.GetDecimal(11),reader.GetDecimal(12)));return result;

@@ -86,7 +86,7 @@ var dataProtection=builder.Services.AddDataProtection().SetApplicationName("Nexo
 if(OperatingSystem.IsWindows())dataProtection.ProtectKeysWithDpapi();
 
 var app = builder.Build();
-const string ReleaseVersion="2026.12.21.2";
+const string ReleaseVersion="2026.12.21.3";
 app.UseExceptionHandler();
 
 app.Use(async (context,next) =>
@@ -315,6 +315,9 @@ app.MapGet("/api/v1/companies/{empresaId:long}/warehouses", async (long empresaI
     Results.Ok(await inventory.SelectableAsync(empresaId, cancellationToken)));
 app.MapGet("/api/v1/companies/{empresaId:long}/inventory/warehouse-catalog", async (long empresaId,ZeusInventoryWarehouseCatalog inventory,CancellationToken ct) =>
     Results.Ok(await inventory.ListAsync(empresaId,ct)));
+app.MapPost("/api/v1/companies/{empresaId:long}/inventory/warehouse-catalog/sync", async (long empresaId,ZeusInventoryWarehouseCatalog inventory,HttpContext http,CancellationToken ct) =>
+    Results.Ok(await inventory.SyncAsync(empresaId,Convert.ToInt64(http.Items["UsuarioId"]),ct)))
+    .RequireErpPermission("MAESTROS.INVENTARIO.ADMINISTRAR","SEGURIDAD.PERMISOS.ADMINISTRAR");
 app.MapPost("/api/v1/companies/{empresaId:long}/inventory/warehouse-catalog/link", async (long empresaId,LinkExternalInventoryWarehouse input,ZeusInventoryWarehouseCatalog inventory,HttpContext http,CancellationToken ct) =>
 {
     try { return Results.Ok(await inventory.LinkAsync(empresaId,Convert.ToInt64(http.Items["UsuarioId"]),input,ct)); }

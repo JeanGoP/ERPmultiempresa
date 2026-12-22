@@ -63,7 +63,7 @@ public sealed partial class ZeusTransport : IDisbursementCheck
         if(account.Banco!=payment.Banco)throw new ArgumentException("El banco asociado a la cuenta cambió. Revisa la configuración contable.");
         await using var q=c.CreateCommand();q.Transaction=tx;
         q.CommandText="SELECT COUNT(*) FROM dbo.FUENTES WHERE IDFUENTE=@F AND IDTIPDOC='003' AND Deshabilitado=0";q.Parameters.AddWithValue("@F",s.Configuracion.Fuente);
-        if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("La fuente de la sucursal no es un comprobante de egreso habilitado en el catálogo contable (tipo 003).");
+        if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("La fuente de la bodega no es un comprobante de egreso habilitado en el catálogo contable (tipo 003).");
         q.CommandText="SELECT SIMONEDA FROM dbo.MONEDAS WHERE IDMONEDA=@M AND Deshabilitado=0";q.Parameters.AddWithValue("@M",payment.MonedaZeus);
         var kind=await q.ExecuteScalarAsync(ct);if(kind is null)throw new ArgumentException("El medio de pago configurado no está habilitado en el catálogo contable.");
         if(Convert.ToInt32(kind) is not(0 or 1)&&string.IsNullOrWhiteSpace(payment.Referencia))throw new ArgumentException("Ingresa la referencia de transferencia o el número de cheque.");

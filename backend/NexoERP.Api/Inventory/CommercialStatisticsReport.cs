@@ -43,7 +43,7 @@ public sealed class CommercialStatisticsReport(TenantConnectionFactory connectio
         command.Parameters.Add("@Tamano",SqlDbType.Int).Value=PageSize;command.Parameters.Add("@Exportar",SqlDbType.Bit).Value=export;command.Parameters.Add("@Limite",SqlDbType.Int).Value=ExportLimit;
         await using var reader=await command.ExecuteReaderAsync(ct);await reader.ReadAsync(ct);var totals=Measures(reader,0);
         var quality=new CommercialStatisticsQuality(reader.GetInt64(6),reader.GetInt64(7),reader.GetInt64(8),reader.GetInt64(9));var count=reader.GetInt64(10);var actual=reader.GetInt32(11);var pages=reader.GetInt32(12);var currency=reader.GetString(13).Trim();
-        if(export&&count>ExportLimit)throw new ArgumentException($"La consulta supera {ExportLimit:N0} registros. Reduce el período o selecciona un punto de venta para exportarla completa.");
+        if(export&&count>ExportLimit)throw new ArgumentException($"La consulta supera {ExportLimit:N0} registros. Reduce el período o selecciona una bodega para exportarla completa.");
         var points=new List<CommercialPoint>();var payments=new List<CommercialPayment>();var rows=new List<CommercialStatisticsRow>();
         await reader.NextResultAsync(ct);while(await reader.ReadAsync(ct))points.Add(new(reader.GetInt64(0),reader.GetString(1),reader.GetString(2),Measures(reader,3),reader.GetDecimal(9),reader.GetDecimal(10)));
         await reader.NextResultAsync(ct);while(await reader.ReadAsync(ct))payments.Add(new(reader.GetString(0),Measures(reader,1)));
@@ -61,11 +61,13 @@ public sealed class CommercialStatisticsReport(TenantConnectionFactory connectio
         -- El neto de la línea es la base persistida sin IVA, descuentos/cargos ya incorporados.
         -- La unidad base permite comparar compras en cajas con ventas por unidad.
         WITH Compras AS (
-          SELECT COALESCE(r.SucursalId,b.SucursalId,CONVERT(bigint,-1)) SucursalId,l.ArticuloId,COALESCE(d.CondicionPago,'SIN_DEFINIR') Modalidad,
+          -- Una misma entrada puede surtir varias bodegas con una sola fuente contable.
+          SELECT COALESCE(p.SucursalId,r.SucursalId,b.SucursalId,CONVERT(bigint,-1)) SucursalId,l.ArticuloId,COALESCE(d.CondicionPago,'SIN_DEFINIR') Modalidad,
             l.RecepcionMercanciaLineaId,l.CantidadBase,l.CantidadDocumento,dl.DocumentoProveedorLineaId,dl.Cantidad CantidadFactura,dl.TotalNeto,
             CASE WHEN d.Estado='CONTABILIZADO' AND d.TipoDocumento IN('FACTURA','DOCUMENTO_SOPORTE') AND d.Moneda=@Moneda AND dl.Clasificacion='INVENTARIO' AND dl.Cantidad>0 THEN 1 ELSE 0 END Ok
           FROM inv.RecepcionMercancia r JOIN inv.RecepcionMercanciaLinea l ON l.EmpresaId=@E AND l.RecepcionMercanciaId=r.RecepcionMercanciaId
           JOIN inv.Bodega b ON b.EmpresaId=@E AND b.BodegaId=COALESCE(l.BodegaId,r.BodegaId)
+          LEFT JOIN inv.vPuntoVentaBodega p ON p.EmpresaId=@E AND p.BodegaId=b.BodegaId
           LEFT JOIN comp.DocumentoProveedor d ON d.EmpresaId=@E AND d.DocumentoProveedorId=r.DocumentoProveedorId
           LEFT JOIN comp.DocumentoProveedorLinea dl ON dl.EmpresaId=@E AND dl.DocumentoProveedorId=d.DocumentoProveedorId AND dl.DocumentoProveedorLineaId=l.DocumentoProveedorLineaId AND dl.ArticuloId=l.ArticuloId
           WHERE r.EmpresaId=@E AND r.Estado='CONTABILIZADA' AND r.FechaContable BETWEEN @Desde AND @Hasta
@@ -84,14 +86,15 @@ public sealed class CommercialStatisticsReport(TenantConnectionFactory connectio
         -- Una factura guardada ya tiene su salida y costo en Nexo, aunque el envío a Zeus esté pendiente.
         -- Total y anticipo originales son estables al recaudar/refinanciar; no se usa el saldo actual.
         INSERT #NexoComercial
-        SELECT f.SucursalId,l.ArticuloId,CASE WHEN f.Total>f.AnticipoAplicado THEN 'CREDITO' ELSE 'CONTADO' END,
+        SELECT COALESCE(p.SucursalId,f.SucursalId),l.ArticuloId,CASE WHEN f.Total>f.AnticipoAplicado THEN 'CREDITO' ELSE 'CONTADO' END,
           0,0,l.Cantidad,l.Base,l.Costo,0,CASE WHEN l.Costo=0 THEN 1 ELSE 0 END,0,0
         FROM ven.FacturaVenta f JOIN ven.FacturaVentaLinea l ON l.EmpresaId=@E AND l.FacturaVentaId=f.FacturaVentaId
+        LEFT JOIN inv.vPuntoVentaBodega p ON p.EmpresaId=@E AND p.BodegaId=l.BodegaId
         WHERE f.EmpresaId=@E AND f.FechaContable BETWEEN @Desde AND @Hasta;
 
         -- Devoluciones por su propia fecha, incluso de ventas anteriores al período. Nunca restan venta ni costo.
         INSERT #NexoComercial
-        SELECT COALESCE(f.SucursalId,b.SucursalId,CONVERT(bigint,-1)),dl.ArticuloId,
+        SELECT COALESCE(p.SucursalId,f.SucursalId,b.SucursalId,CONVERT(bigint,-1)),dl.ArticuloId,
           CASE WHEN f.FacturaVentaId IS NULL THEN 'SIN_DEFINIR' WHEN f.Total>f.AnticipoAplicado THEN 'CREDITO' ELSE 'CONTADO' END,
           0,0,0,0,0,dl.CantidadBase,0,0,CASE WHEN f.FacturaVentaId IS NULL THEN 1 ELSE 0 END
         FROM inv.DevolucionVenta d JOIN inv.DevolucionVentaLinea dl ON dl.EmpresaId=@E AND dl.DevolucionVentaId=d.DevolucionVentaId
@@ -99,13 +102,15 @@ public sealed class CommercialStatisticsReport(TenantConnectionFactory connectio
         LEFT JOIN ven.FacturaVentaLinea fl ON fl.EmpresaId=@E AND original.TipoDocumentoOrigen='FACTURA_VENTA' AND fl.FacturaVentaLineaId=original.DocumentoLineaOrigenId AND fl.FacturaVentaId=original.DocumentoOrigenId AND fl.ArticuloId=dl.ArticuloId
         LEFT JOIN ven.FacturaVenta f ON f.EmpresaId=@E AND f.FacturaVentaId=fl.FacturaVentaId
         LEFT JOIN inv.Bodega b ON b.EmpresaId=@E AND b.BodegaId=original.BodegaId
+        LEFT JOIN inv.vPuntoVentaBodega p ON p.EmpresaId=@E AND p.BodegaId=original.BodegaId
         WHERE d.EmpresaId=@E AND d.Estado='CONTABILIZADA' AND d.FechaContable BETWEEN @Desde AND @Hasta;
 
-        SELECT n.*,COALESCE(s.Codigo,N'—') SucursalCodigo,COALESCE(s.Nombre,N'Sin punto de venta') Sucursal,
+        SELECT n.*,COALESCE(p.Codigo,s.Codigo,N'—') SucursalCodigo,COALESCE(p.Nombre,s.Nombre,N'Sin bodega') Sucursal,
           a.Codigo Referencia,a.Descripcion Producto,a.TipoInventario,COALESCE(m.Nombre,reconocida.Nombre,N'Sin marca') Marca,u.Codigo Unidad
         INTO #NexoEstadistico FROM #NexoComercial n JOIN inv.Articulo a ON a.EmpresaId=@E AND a.ArticuloId=n.ArticuloId AND a.ManejaInventario=1
         JOIN inv.UnidadMedida u ON u.EmpresaId=@E AND u.UnidadMedidaId=a.UnidadBaseId
         LEFT JOIN core.Sucursal s ON s.EmpresaId=@E AND s.SucursalId=n.SucursalId
+        LEFT JOIN inv.vPuntoVentaBodega p ON p.EmpresaId=@E AND p.SucursalId=n.SucursalId
         LEFT JOIN inv.Marca m ON m.EmpresaId=@E AND m.MarcaId=a.MarcaId
         OUTER APPLY inv.fn_MarcaPorReferenciaDescripcion(@E,a.Codigo,a.Descripcion) catalogo
         LEFT JOIN inv.Marca reconocida ON reconocida.EmpresaId=@E AND reconocida.Nombre=catalogo.Marca

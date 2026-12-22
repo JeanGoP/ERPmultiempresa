@@ -68,13 +68,13 @@ public sealed partial class ZeusRepository
     {
         await using var command = Command(connection,"""
             SELECT t.Numero,t.FechaContableRecepcion,t.Observacion,
-                o.BodegaId,o.Codigo,o.Nombre,d.BodegaId,d.Codigo,d.Nombre,o.SucursalId,s.Nombre,
+                o.BodegaId,s.Codigo,o.Nombre,d.BodegaId,COALESCE(d.CodigoInventarioExterno COLLATE DATABASE_DEFAULT,d.Codigo),d.Nombre,o.SucursalId,s.Nombre,
                 z.Configuracion,zo.Configuracion,zo.Servidor,zo.BaseDatos,zd.Configuracion,zd.Servidor,zd.BaseDatos,
                 costs.Lineas,costs.Salidas,costs.Entradas,costs.ValorSalida,costs.ValorEntrada
             FROM inv.Traslado t
             JOIN inv.Bodega o ON o.EmpresaId=t.EmpresaId AND o.BodegaId=t.BodegaOrigenId
             JOIN inv.Bodega d ON d.EmpresaId=t.EmpresaId AND d.BodegaId=t.BodegaDestinoId
-            LEFT JOIN core.Sucursal s ON s.EmpresaId=o.EmpresaId AND s.SucursalId=o.SucursalId
+            LEFT JOIN inv.vPuntoVentaBodega s ON s.EmpresaId=o.EmpresaId AND s.BodegaId=o.BodegaId AND s.Activa=1
             LEFT JOIN core.ZeusConfiguracion z ON z.EmpresaId=t.EmpresaId
             LEFT JOIN core.ZeusBodegaCuenta zo ON zo.EmpresaId=t.EmpresaId AND zo.BodegaId=o.BodegaId
             LEFT JOIN core.ZeusBodegaCuenta zd ON zd.EmpresaId=t.EmpresaId AND zd.BodegaId=d.BodegaId
@@ -97,7 +97,7 @@ public sealed partial class ZeusRepository
         if (reader.IsDBNull(11) || JsonSerializer.Deserialize<ZeusSettings>(reader.GetString(11)) is not { Habilitado:true } settings)
             throw new ArgumentException("Habilita la integración contable para esta empresa.");
         if (reader.IsDBNull(9) || reader.IsDBNull(10))
-            throw new ArgumentException("Asigna la bodega de origen a una sucursal para elegir la fuente de traslados.");
+            throw new ArgumentException("Verifica que la bodega de origen esté activa en el catálogo de Zeus.");
 
         settings = ZeusRouting.Resolve(settings,reader.GetInt64(9),ZeusRouting.TransferMovement,reader.GetString(10));
         var origin = $"{reader.GetString(4)} · {reader.GetString(5)}";

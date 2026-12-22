@@ -37,7 +37,7 @@ public sealed class SalesProfitabilityReport(TenantConnectionFactory connections
         command.Parameters.Add("@Vista",SqlDbType.VarChar,10).Value=view;var threshold=command.Parameters.Add("@Margen",SqlDbType.Decimal);threshold.Precision=9;threshold.Scale=4;threshold.Value=minimum;
         command.Parameters.Add("@Pagina",SqlDbType.Int).Value=page;command.Parameters.Add("@Tamano",SqlDbType.Int).Value=PageSize;command.Parameters.Add("@Exportar",SqlDbType.Bit).Value=export;command.Parameters.Add("@Limite",SqlDbType.Int).Value=ExportLimit;
         await using var reader=await command.ExecuteReaderAsync(ct);await reader.ReadAsync(ct);var totals=Values(reader,0);var count=reader.GetInt64(9);var baseCount=reader.GetInt64(10);var lowCount=reader.GetInt64(11);var zeroBase=reader.GetInt64(12);var zeroCost=reader.GetInt64(13);var actual=reader.GetInt32(14);var pages=reader.GetInt32(15);var currency=reader.GetString(16).Trim();
-        if(export&&count>ExportLimit)throw new ArgumentException($"La consulta supera {ExportLimit:N0} facturas. Reduce el período o filtra un punto de venta para exportarla completa.");
+        if(export&&count>ExportLimit)throw new ArgumentException($"La consulta supera {ExportLimit:N0} facturas. Reduce el período o filtra por bodega para exportarla completa.");
         var rows=new List<SalesProfitabilityRow>();await reader.NextResultAsync(ct);
         while(await reader.ReadAsync(ct))rows.Add(new(reader.GetInt64(0),reader.GetString(1),DateOnly.FromDateTime(reader.GetDateTime(2)),reader.GetInt64(3),reader.GetString(4),reader.GetString(5),reader.GetString(6),reader.GetString(7),reader.GetString(8),reader.GetString(9),reader.GetBoolean(19),Values(reader,10)));
         return new(from,to,currency,view,minimum,totals,count,baseCount,lowCount,zeroBase,zeroCost,rows,actual,export?rows.Count:PageSize,pages,DateTime.UtcNow);
@@ -52,14 +52,16 @@ public sealed class SalesProfitabilityReport(TenantConnectionFactory connections
             ROW_NUMBER() OVER(PARTITION BY l.FacturaVentaId ORDER BY l.FacturaVentaLineaId)-1 Posicion,
             COUNT_BIG(*) OVER(PARTITION BY l.FacturaVentaId) TotalLineas
           FROM ven.FacturaVenta f JOIN ven.FacturaVentaLinea l ON l.EmpresaId=@E AND l.FacturaVentaId=f.FacturaVentaId
-          WHERE f.EmpresaId=@E AND f.FechaContable BETWEEN @Desde AND @Hasta AND (@Sucursal IS NULL OR f.SucursalId=@Sucursal)
+          WHERE f.EmpresaId=@E AND f.FechaContable BETWEEN @Desde AND @Hasta
         )
-        SELECT l.FacturaVentaId,l.Numero,l.FechaContable,l.SucursalId,s.Codigo SucursalCodigo,s.Nombre Sucursal,t.NumeroIdentificacion Nit,t.RazonSocial Cliente,
+        SELECT l.FacturaVentaId,l.Numero,l.FechaContable,COALESCE(p.SucursalId,l.SucursalId) SucursalId,
+          COALESCE(p.Codigo,s.Codigo) SucursalCodigo,COALESCE(p.Nombre,s.Nombre) Sucursal,t.NumeroIdentificacion Nit,t.RazonSocial Cliente,
           CASE WHEN l.Total>l.AnticipoAplicado THEN 'CREDITO' ELSE 'CONTADO' END Modalidad,a.Codigo Referencia,a.Descripcion Producto,
           l.Cantidad,l.Base,l.Iva,l.Costo,CONVERT(decimal(28,2),l.Base+l.Iva) VentaConIva,
           CASE WHEN validacion.Ok=1 THEN CONVERT(decimal(28,2),COALESCE(ROUND(l.Cantidad*datos.PrecioBase,2),l.Base+l.Iva)) ELSE NULL END BrutoConIva
         INTO #NexoVentaLineas FROM Lineas l JOIN inv.Articulo a ON a.EmpresaId=@E AND a.ArticuloId=l.ArticuloId AND a.ManejaInventario=1
         JOIN core.Sucursal s ON s.EmpresaId=@E AND s.SucursalId=l.SucursalId
+        LEFT JOIN inv.vPuntoVentaBodega p ON p.EmpresaId=@E AND p.BodegaId=l.BodegaId
         JOIN ter.Tercero t ON t.EmpresaId=@E AND t.TerceroId=l.ClienteId
         OUTER APPLY (
           SELECT COUNT_BIG(*) Coincidencias,MIN(j.[type]) TipoJson,
@@ -80,16 +82,22 @@ public sealed class SalesProfitabilityReport(TenantConnectionFactory connections
           AND datos.Cantidad=l.Cantidad AND datos.PrecioFinal=l.PrecioConIva AND datos.Porcentaje>=0 AND datos.Porcentaje<100
           AND ROUND(datos.Porcentaje,2)=datos.Porcentaje AND ROUND(datos.PrecioFinal,2)=datos.PrecioFinal
           AND ((original.PrecioBase IS NULL AND datos.Porcentaje=0) OR (TRY_CONVERT(decimal(18,2),original.PrecioBase) IS NOT NULL AND ROUND(datos.PrecioBase,2)=datos.PrecioBase AND datos.PrecioBase>=datos.PrecioFinal AND ROUND(datos.PrecioBase*(1-datos.Porcentaje/100),2)=l.PrecioConIva))
-          AND (datos.PrecioBase IS NULL OR ROUND(datos.PrecioBase*l.Cantidad,2)>=l.Base+l.Iva) THEN 1 ELSE 0 END Ok) validacion;
+          AND (datos.PrecioBase IS NULL OR ROUND(datos.PrecioBase*l.Cantidad,2)>=l.Base+l.Iva) THEN 1 ELSE 0 END Ok) validacion
+        -- Filtrar después de calcular el ordinal evita alterar el vínculo con las líneas de Contenido.
+        WHERE @Sucursal IS NULL OR COALESCE(p.SucursalId,l.SucursalId)=@Sucursal;
 
-        SELECT FacturaVentaId,Numero,FechaContable,SucursalId,SucursalCodigo,Sucursal,Nit,Cliente,Modalidad,
+        -- Las facturas históricas de varias bodegas conservan una sola fila y un solo margen en el consolidado.
+        SELECT FacturaVentaId,Numero,FechaContable,
+          CASE WHEN MIN(SucursalId)=MAX(SucursalId) THEN MIN(SucursalId) ELSE CONVERT(bigint,0) END SucursalId,
+          CASE WHEN MIN(SucursalId)=MAX(SucursalId) THEN MIN(SucursalCodigo) ELSE N'—' END SucursalCodigo,
+          CASE WHEN MIN(SucursalId)=MAX(SucursalId) THEN MIN(Sucursal) ELSE N'Varias bodegas' END Sucursal,Nit,Cliente,Modalidad,
           STRING_AGG(CONVERT(nvarchar(max),Referencia+N' · '+Producto),N', ') Productos,
           SUM(Cantidad) Unidades,CONVERT(decimal(28,2),SUM(Base)) VentaSinIva,CONVERT(decimal(28,2),SUM(Iva)) Iva,CONVERT(decimal(28,2),SUM(VentaConIva)) VentaConIva,CONVERT(decimal(28,2),SUM(Costo)) Costo,
           CASE WHEN COUNT_BIG(BrutoConIva)=COUNT_BIG(*) THEN SUM(BrutoConIva) ELSE NULL END BrutoConIva,
           CASE WHEN COUNT_BIG(BrutoConIva)=COUNT_BIG(*) THEN SUM(BrutoConIva-VentaConIva) ELSE NULL END DescuentoConIva,
           COALESCE(SUM(BrutoConIva-VentaConIva),0) DescuentoConocido,COUNT_BIG(*)-COUNT_BIG(BrutoConIva) LineasSinDescuento
         INTO #NexoVentaFacturas FROM #NexoVentaLineas
-        GROUP BY FacturaVentaId,Numero,FechaContable,SucursalId,SucursalCodigo,Sucursal,Nit,Cliente,Modalidad;
+        GROUP BY FacturaVentaId,Numero,FechaContable,Nit,Cliente,Modalidad;
         -- Buscar un artículo selecciona la factura completa. El umbral se aplica al margen de la factura, sin redondear.
         SELECT * INTO #NexoVentaFiltro FROM #NexoVentaFacturas f
         WHERE (@Modalidad='' OR Modalidad=@Modalidad) AND NOT EXISTS(SELECT 1 FROM STRING_SPLIT(@Q,' ') token
@@ -127,7 +135,7 @@ public static class SalesProfitabilityModule
         {
             try{if(tipo!="sucursal")throw new ArgumentException("Catálogo no válido para ventas.");return Results.Ok(await catalogs.LookupAsync(empresaId,tipo,q,ct));}
             catch(ArgumentException error){return Results.BadRequest(new{error=error.Message});}
-            catch(SqlException){return Results.Json(new{error="No se pudo buscar el punto de venta. Vuelve a intentar."},statusCode:502);}
+            catch(SqlException){return Results.Json(new{error="No se pudo buscar la bodega. Vuelve a intentar."},statusCode:502);}
         }).RequireErpPermission(SalesProfitabilityReport.Permission);
     }
 }

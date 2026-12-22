@@ -76,7 +76,8 @@ async function apiRequest(path, options = {}) {
   if(options.method==='POST'&&/\/receipts\/\d+\/post$/.test(path)){
     const body=JSON.parse(options.body||'{}');
     const distribution=await chooseReceiptWarehouses(path.replace(/\/post$/,'/distribution'));
-    body.bodegas=distribution.bodegas;body.sucursalId=distribution.sucursalId;
+    delete body.sucursalId;
+    body.bodegas=distribution.bodegas;
     options={...options,body:JSON.stringify(body)};
   }
   const headers = { Accept: 'application/json', ...(options.body ? { 'Content-Type': 'application/json' } : {}), ...(options.headers || {}) };
@@ -187,7 +188,8 @@ function canUseSavedPurchases() { return hasPermission('COMPRAS.DOCUMENTO.CREAR'
 function canUseAccountsPayable() { return hasPermission('COMPRAS.DOCUMENTO.CREAR'); }
 function isMasterViewAllowed(view) {
   if (view === 'price-list') return Boolean(state.erpSession?.api) && hasPermission('MAESTROS.ARTICULO.ADMINISTRAR');
-  const required = { branches:'SEGURIDAD.PERMISOS.ADMINISTRAR', clients:'MAESTROS.CLIENTE.ADMINISTRAR', suppliers: 'MAESTROS.PROVEEDOR.ADMINISTRAR', articles: 'MAESTROS.ARTICULO.ADMINISTRAR', brands: 'MAESTROS.ARTICULO.ADMINISTRAR', units: 'MAESTROS.INVENTARIO.ADMINISTRAR', warehouses: 'MAESTROS.INVENTARIO.ADMINISTRAR', mappings: 'COMPRAS.HOMOLOGACION.ADMINISTRAR' }[view];
+  if (view === 'warehouses') return hasAnyPermission(warehouseSyncPermissions);
+  const required = { clients:'MAESTROS.CLIENTE.ADMINISTRAR', suppliers: 'MAESTROS.PROVEEDOR.ADMINISTRAR', articles: 'MAESTROS.ARTICULO.ADMINISTRAR', brands: 'MAESTROS.ARTICULO.ADMINISTRAR', units: 'MAESTROS.INVENTARIO.ADMINISTRAR', mappings: 'COMPRAS.HOMOLOGACION.ADMINISTRAR' }[view];
   return Boolean(required && hasPermission(required));
 }
 function isInventoryViewAllowed(view) {
@@ -438,8 +440,7 @@ const masterViewConfig = {
   'price-list': ['Lista de precios', 'Consulta y actualiza el precio general con IVA de los artículos activos.', 'artículos'],
   brands: ['Marcas', 'Marcas de esta empresa. Las referencias del catálogo permiten reconocerlas al leer el XML.', 'marcas'],
   units: ['Unidades de medida', 'Unidades base, de compra y de venta.', 'unidades'],
-  warehouses: ['Bodegas', 'Catálogo de la base de inventario conectada.', 'bodegas'],
-  branches: ['Sucursales', 'Puntos o sucursales de esta empresa.', 'sucursales'],
+  warehouses: ['Bodegas', 'Cada bodega activa del inventario conectado funciona como un punto de venta independiente en Nexo.', 'bodegas'],
   mappings: ['Homologación XML', 'Relación entre códigos del proveedor y artículos internos.', 'homologaciones'],
 };
 
@@ -598,10 +599,29 @@ async function refreshArticleMaster({includeUnits=false}={}) {
 
 let companyContextRequestVersion=0;
 
-async function loadWarehouseCatalog(companyId, signal) {
+const warehouseSyncPermissions=['MAESTROS.INVENTARIO.ADMINISTRAR','SEGURIDAD.PERMISOS.ADMINISTRAR'];
+const initialWarehouseLoads=new WeakMap();
+function companyWarehouseCatalog(session,permissions){
+  const id=session.company.id;
+  if(state.apiContext)return loadWarehouseCatalog(id);
+  // Dos pantallas pueden pedir los maestros mientras se abre la empresa.
+  if(!initialWarehouseLoads.has(session)){
+    const sync=session.superAdmin||permissions.some(p=>warehouseSyncPermissions.includes(permissionCode(p)));
+    initialWarehouseLoads.set(session,loadWarehouseCatalog(id,undefined,sync));
+  }
+  return initialWarehouseLoads.get(session);
+}
+
+async function loadWarehouseCatalog(companyId, signal, sync=false) {
+  const path=`/api/v1/companies/${companyId}/inventory/warehouse-catalog`;
   try {
-    return await apiRequest(`/api/v1/companies/${companyId}/inventory/warehouse-catalog`, {cache:'no-store',signal});
-  } catch {
+    return await apiRequest(sync?path+'/sync':path, {method:sync?'POST':'GET',cache:'no-store',signal});
+  } catch (error) {
+    if(sync&&[404,405].includes(error.status)){
+      const catalog=await loadWarehouseCatalog(companyId,signal);
+      return {...catalog,syncError:'Actualiza la API para sincronizar las bodegas como puntos de venta.'};
+    }
+    if(sync)return {estado:'NO_DISPONIBLE',items:[],mensaje:'No fue posible sincronizar las bodegas. '+error.message};
     return {estado:'NO_DISPONIBLE',items:[]};
   }
 }
@@ -618,22 +638,23 @@ function setWarehouseCatalog(context, catalog) {
 function warehouseCatalogMessage(catalog, forSelection=false) {
   if(!catalog)return 'Cargando las bodegas del inventario conectado…';
   if(catalog.estado==='SIN_CONFIGURAR')return 'Configura la conexión a la base de inventario de esta empresa en Integraciones.';
-  if(catalog.estado!=='DISPONIBLE')return 'No se pudieron consultar las bodegas. Revisa la conexión a la base de inventario en Integraciones.';
+  if(catalog.estado!=='DISPONIBLE')return catalog.mensaje||'No se pudieron consultar las bodegas. Revisa la conexión a la base de inventario en Integraciones.';
   if(!catalog.items?.length)return 'La base de inventario conectada no tiene bodegas.';
   if(forSelection&&!catalog.items.some(row=>row.activa))return 'La base de inventario conectada no tiene bodegas activas.';
-  return forSelection?'Vincula una bodega activa a una sucursal desde Maestros → Bodegas.':'';
+  return forSelection?catalog.syncError||'Sincroniza las bodegas desde Inventario → Bodegas → Actualizar catálogo.':'';
 }
 
-async function refreshWarehouseCatalog() {
+async function refreshWarehouseCatalog(sync=false) {
   const context=state.apiContext,company=state.erpSession?.company;
   if(!context||!company)return false;
-  const catalog=await loadWarehouseCatalog(company.id);
+  const catalog=await loadWarehouseCatalog(company.id,undefined,sync&&hasAnyPermission(warehouseSyncPermissions));
   if(context!==state.apiContext||company!==state.erpSession?.company)return false;
   setWarehouseCatalog(context,catalog);
   renderManualReferenceOptions();
   if(!elements.inventoryModule.hidden){populateInventoryWarehouses();void refreshInventory();}
   if(!elements.purchaseModule.hidden&&state.invoice)renderInvoice();
   if(state.masterView==='warehouses'&&!elements.masterDataModule.hidden)renderMasterView();
+  if(sync&&catalog.estado==='DISPONIBLE'&&!catalog.syncError)window.notifySaleCatalogChange?.(company.id);
   return catalog.estado==='DISPONIBLE';
 }
 
@@ -653,12 +674,13 @@ async function loadApiCompanyContext() {
   const current=()=>requestVersion===companyContextRequestVersion&&String(state.erpSession?.company?.id)===String(companyId)&&apiToken()===token;
   const clientQuery=state.masterView==='clients'?elements.masterSearch.value.trim():'';
   try {
-    const [suppliers,units,articles,mappings,warehouseCatalog,periods,accountingPeriods,accounts,companies,permissions,brands,branches,clients]=await Promise.all([
+    const permissionsRequest=apiRequest(`${base}/permissions`);
+    const warehouseRequest=permissionsRequest.then(granted=>current()?companyWarehouseCatalog(state.erpSession,granted):null);
+    const [suppliers,units,articles,mappings,warehouseCatalog,periods,accountingPeriods,accounts,companies,permissions,brands,clients]=await Promise.all([
       apiRequest(`${base}/master-data/suppliers`),apiRequest(`${base}/master-data/units`),apiRequest(`${base}/master-data/articles`, {cache:'no-store'}),
-      apiRequest(`${base}/master-data/item-mappings`),loadWarehouseCatalog(companyId),apiRequest(`${base}/inventory-periods`),
-      apiRequest(`${base}/accounting-periods`),apiRequest(`${base}/accounting-accounts`),apiRequest('/api/v1/companies'),apiRequest(`${base}/permissions`),
+      apiRequest(`${base}/master-data/item-mappings`),warehouseRequest,apiRequest(`${base}/inventory-periods`),
+      apiRequest(`${base}/accounting-periods`),apiRequest(`${base}/accounting-accounts`),apiRequest('/api/v1/companies'),permissionsRequest,
       apiRequest(`${base}/master-data/brands`).then(rows=>({rows,error:null})).catch(error=>({rows:[],error:error.message})),
-      apiRequest(`${base}/master-data/branches`).then(rows=>({rows,error:null})).catch(error=>({rows:[],error:error.message})),
       apiRequest(`${base}/master-data/clients?pagina=1&q=${encodeURIComponent(clientQuery)}`).then(page=>({page,error:null})).catch(error=>({page:{items:[],total:0,pagina:1,tamano:25},error:error.message})),
     ]);
     if(!current())return;
@@ -666,7 +688,6 @@ async function loadApiCompanyContext() {
     renderCompanyOptions(companies);configureSuperAdminCompanyPanel(Boolean(state.erpSession?.superAdmin),companies.length>0);
     state.apiContext={ periods,accountingPeriods,accounts,permissions,permissionCodes:new Set(permissions.map(permissionCode)),masterData:{
       brands:brands.rows,brandsError:brands.error,
-      branches:branches.rows,branchesError:branches.error,
       clients:clients.page.items.map(apiClientToMaster),clientsPage:clients.page,clientsError:clients.error,
       suppliers:suppliers.map(x=>({id:x.terceroId,identificationType:x.tipoIdentificacion,identification:x.numeroIdentificacion,verificationDigit:x.digitoVerificacion||'',name:x.razonSocial,commercialName:x.nombreComercial||'',taxResponsibility:x.codigoResponsabilidadFiscal||'',taxSchemeCode:x.regimenFiscalCodigo||'',taxSchemeName:x.regimenFiscalNombre||'',address:x.direccion||'',cityCode:x.ciudadCodigo||'',city:x.ciudad||'',departmentCode:x.departamentoCodigo||'',department:x.departamento||'',postalCode:x.codigoPostal||'',countryCode:x.paisCodigo||'',country:x.pais||'',contactName:x.contactoNombre||'',phone:x.telefono||'',email:x.correo||'',website:x.sitioWeb||'',xmlData:x.datosXmlJson||null,zeusEstado:x.zeusEstado,zeusMensaje:x.zeusMensaje,active:x.activo})),
       units:units.map(apiUnitToMaster),
@@ -674,6 +695,7 @@ async function loadApiCompanyContext() {
       mappings:mappings.map(x=>({id:x.homologacionArticuloProveedorId,supplierId:x.terceroId,externalCode:x.codigoExterno,externalDescription:x.descripcionExterna||'',articleId:x.articuloId,unitId:null,factor:x.factorAUnidadBase,active:x.activa})),
     }};
     setWarehouseCatalog(state.apiContext,warehouseCatalog);
+    initialWarehouseLoads.delete(state.erpSession);
     applyAccessControls();
     const homeWasVisible = !document.querySelector('#homeDashboardModule').hidden;
     routeToDefaultWorkspace(false);
@@ -952,7 +974,7 @@ function renderMasterView() {
   elements.masterSearch.placeholder='Buscar en este maestro…';
   elements.masterTable.closest('.master-catalog').classList.toggle('price-list-master',priceList);
   if(priceList){window.erpPriceList.render();return;}
-  elements.addMasterRecord.disabled=(state.masterView==='brands'&&Boolean(data.brandsError))||(state.masterView==='branches'&&Boolean(data.branchesError));
+  elements.addMasterRecord.disabled=state.masterView==='brands'&&Boolean(data.brandsError);
   renderMasterStats(data);
   const query=elements.masterSearch.value.trim().toLocaleLowerCase('es-CO');
   if(state.masterView==='clients'){
@@ -963,13 +985,6 @@ function renderMasterView() {
     elements.masterCount.textContent=`${start}–${end} de ${data.clientsPage?.total??0} clientes`;return;
   }
   if(state.masterView==='suppliers'){const count=renderSupplierMasterTable(data,query);elements.masterCount.textContent=`${count} ${config[2]}`;return;}
-  if(state.masterView==='branches'){
-    if(data.branchesError){elements.masterTable.replaceChildren(emptyMessage(`No se pudo consultar el catálogo de sucursales: ${data.branchesError}`));elements.masterCount.textContent='Consulta no disponible';return;}
-    const rows=(data.branches||[]).filter(x=>!query||`${x.codigo} ${x.nombre}`.toLocaleLowerCase('es-CO').includes(query));
-    const table=buildDataTable(['Código','Sucursal','Estado','Acciones'],rows.map(x=>[x.codigo,x.nombre,activeLabel(x.activa),'']));
-    table.querySelectorAll('tbody tr').forEach((row,index)=>{if(!rows[index])return;const button=document.createElement('button');button.type='button';button.className='button secondary';button.textContent='Editar';button.addEventListener('click',()=>openMasterForm(rows[index]));row.lastElementChild.append(button);});
-    elements.masterTable.replaceChildren(table);elements.masterCount.textContent=`${rows.length} sucursales`;return;
-  }
   if(state.masterView==='articles'){renderArticleMasterPage(data,query);return;}
   if(state.masterView==='warehouses'){
     elements.addMasterRecord.textContent='Actualizar catálogo';
@@ -981,20 +996,22 @@ function renderMasterView() {
       elements.masterCount.textContent=catalog?.estado==='DISPONIBLE'?'0 bodegas':'';
       return;
     }
-    elements.masterViewSubtitle.textContent='El alta de bodegas se realiza en la base de inventario conectada. Vincúlalas a una sucursal para usarlas en Nexo.';
+    if(catalog.syncError)showMasterNotice(catalog.syncError,true);
     const warehouses=catalog.items.filter(x=>!query||foldSupplierSearch(`${x.codigo} ${x.nombre}`).includes(foldSupplierSearch(query)));
-    const table=buildDataTable(['Código','Nombre','Sucursal','Ubicaciones','Tránsito','Estado','Acciones'],warehouses.map(x=>[
-      x.codigo,x.nombre,(data.branches||[]).find(b=>String(b.id)===String(x.sucursalId))?.nombre||'—',
+    const table=buildDataTable(['Código','Bodega / punto de venta','Ubicaciones','Tránsito','Estado','Acciones'],warehouses.map(x=>[
+      x.codigo,x.nombre,
       x.bodegaId?(x.usaUbicaciones?'Sí':'No'):'—',x.bodegaId?(x.esTransito?'Sí':'No'):'—',
-      !x.activa?'Inactiva':!x.bodegaId?'Pendiente de vincular':!x.sucursalId?'Pendiente de sucursal':'Vinculada',''
+      !x.activa?'Inactiva':x.bodegaId&&x.sucursalId?'Activa':'Pendiente de sincronizar',''
     ]));
     table.querySelectorAll('tbody tr').forEach((row,index)=>{
       const warehouse=warehouses[index];
       if(!warehouse?.activa)return;
-      const edit=document.createElement('button');
-      edit.type='button';edit.className='button secondary';edit.textContent=!warehouse.bodegaId?'Vincular':warehouse.sucursalId?'Editar vínculo':'Asignar sucursal';
-      edit.onclick=()=>openMasterForm(warehouse);
-      row.lastElementChild.append(edit);
+      if(hasPermission('MAESTROS.INVENTARIO.ADMINISTRAR')&&!catalog.syncError){
+        const edit=document.createElement('button');
+        edit.type='button';edit.className='button secondary';edit.textContent=warehouse.bodegaId?'Editar':'Vincular';
+        edit.onclick=()=>openMasterForm(warehouse);
+        row.lastElementChild.append(edit);
+      }
       if(warehouse.bodegaId&&hasPermission('SEGURIDAD.PERMISOS.ADMINISTRAR')){
         row.lastElementChild.append(warehouseAccountsButton({id:warehouse.bodegaId,code:warehouse.codigo,name:warehouse.nombre}));
       }
@@ -2057,7 +2074,6 @@ function openMasterForm(record=null) {
   if(state.masterView==='warehouses'&&!record?.activa)return;
   const data=getCompanyMasterData().data; const editingArticle=state.masterView==='articles'&&record?.id!=null?record:null;const editingSupplier=state.masterView==='suppliers'&&record?.id!=null?record:null;const editingClient=state.masterView==='clients'&&record?.id!=null?record:null;state.masterEditingArticleId=editingArticle?.id||null;state.masterEditingSupplierId=editingSupplier?.id||null;state.masterEditingClientId=editingClient?.id||null;state.masterEditingBrandId=state.masterView==='brands'?record?.id||null:null;
   elements.masterFormFields.replaceChildren(); elements.masterFormError.hidden=true;
-  state.masterEditingBranchId=state.masterView==='branches'?record?.id||null:null;
   elements.masterDialogTitle.textContent=editingArticle?'Editar artículo':editingSupplier?'Editar proveedor':editingClient?'Editar cliente':`Nuevo: ${masterViewConfig[state.masterView][0]}`;
   elements.masterDialogSubtitle.textContent=editingArticle?'Actualiza la información permitida del artículo.':editingSupplier?'Corrige o completa los datos fiscales, de ubicación y contacto del proveedor.':state.masterView==='clients'?'El tercero se sincronizará con el catálogo contable. Su registro de cliente se completará al emitir la primera factura.':'Completa la información requerida.';
   elements.masterRecordDialog.classList.toggle('person-master-dialog',state.masterView==='suppliers'||state.masterView==='clients');
@@ -2110,18 +2126,15 @@ function openMasterForm(record=null) {
     }
   }
   else if(state.masterView==='brands') { const name=addMasterField('Nombre de la marca *','name','text',null,true);name.maxLength=100;name.value=record?.nombre||'';addMasterCheck('Activa para reconocimiento','active',record?.activa??true);if(record?.id)elements.masterDialogTitle.textContent='Editar marca'; }
-  else if(state.masterView==='branches') {const code=addMasterField('Código *','code');code.maxLength=20;code.value=record?.codigo||'';const name=addMasterField('Nombre *','name','text',null,true);name.maxLength=80;name.value=record?.nombre||'';addMasterCheck('Activa','active',record?.activa??true);if(record?.id)elements.masterDialogTitle.textContent='Editar sucursal';}
   else if(state.masterView==='units') { addMasterField('Código *','code'); addMasterField('Símbolo *','symbol'); addMasterField('Nombre *','name','text',null,true); }
   else if(state.masterView==='articles') { addMasterField('Código interno *','code'); addMasterField('Tipo *','type','text',[['INVENTARIO','Artículo inventariable'],['SERVICIO','Servicio'],['ACTIVO_FIJO','Activo fijo'],['CONCEPTO','Concepto de costo']]); addMasterField('Descripción *','description','text',null,true); addMasterField('Unidad base *','unitId','text',data.units.map(x=>[x.id,`${x.code} · ${x.name}`])); addMasterField('Unidad de compra','purchaseUnitId','text',[['','Igual a la unidad base'],...data.units.map(x=>[x.id,`${x.code} · ${x.name}`])],false,false); const purchaseFactor=addMasterField('Factor a unidad base','purchaseFactor','number',null,false,false); purchaseFactor.min='0.0000000001'; purchaseFactor.step='0.0000000001'; purchaseFactor.value='1'; const iva=addMasterField('IVA de venta % (0 = no grava)','ivaVenta','number',null,false,false);iva.min='0';iva.max='100';iva.step='0.0001';iva.placeholder='Pendiente de clasificar'; const listPrice=addMasterField('Precio de lista con IVA','precioListaConIva','number',null,false,false);listPrice.min='0.01';listPrice.step='0.01';listPrice.placeholder='Opcional por ahora'; addMasterCheck('Maneja inventario','inventory',true); addMasterCheck('Maneja serial / motor / chasis','serial'); addMasterCheck('Maneja lote','lot'); addMasterCheck('Requiere vencimiento','expiry'); }
   else if(state.masterView==='warehouses') {
     const code=addMasterField('Código','code');code.value=record.codigo;code.readOnly=true;
     const name=addMasterField('Nombre','name');name.value=record.nombre;name.readOnly=true;
-    const branch=addMasterField('Sucursal *','sucursalId','text',[['','Selecciona sucursal…'],...(data.branches||[]).filter(x=>x.activa).map(x=>[x.id,`${x.codigo} · ${x.nombre}`])]);
-    branch.value=String(record.sucursalId||'');
     addMasterCheck('Usa ubicaciones','locations',record.usaUbicaciones);
     addMasterCheck('Es bodega de tránsito','transit',record.esTransito);
-    elements.masterDialogTitle.textContent=record.bodegaId?'Editar vínculo de bodega':'Vincular bodega';
-    elements.masterDialogSubtitle.textContent='Elige la sucursal que usará esta bodega en Nexo.';
+    elements.masterDialogTitle.textContent=record.bodegaId?'Editar bodega':'Vincular bodega';
+    elements.masterDialogSubtitle.textContent='El código y el nombre provienen del inventario conectado. Configura el uso de esta bodega en Nexo.';
   }
   else { addMasterField('Proveedor *','supplierId','text',data.suppliers.map(x=>[x.id,`${x.identification} · ${x.name}`]),true); addMasterField('Código externo *','externalCode'); addMasterField('Descripción externa','externalDescription','text',null,true,false); addMasterField('Artículo interno *','articleId','text',data.articles.map(x=>[x.id,`${x.code} · ${x.description}`]),true); addMasterField('Unidad','unitId','text',[['','Unidad base'],...data.units.map(x=>[x.id,`${x.code} · ${x.name}`])],false,false); const factor=addMasterField('Factor a unidad base *','factor','number'); factor.min='0.0000000001'; factor.step='0.0000000001'; factor.value='1'; }
   if(state.masterView==='articles'){
@@ -2178,13 +2191,13 @@ async function saveMasterRecord(event) {
       submit.disabled=true;
       try{
         await apiRequest(`/api/v1/companies/${company.id}/inventory/warehouse-catalog/link`,{method:'POST',body:JSON.stringify({
-          codigo:values.code,sucursalId:Number(values.sucursalId),usaUbicaciones:checkbox('locations'),esTransito:checkbox('transit')
+          codigo:values.code,usaUbicaciones:checkbox('locations'),esTransito:checkbox('transit')
         })});
         if(company!==state.erpSession?.company)return;
         closeErpDialog(elements.masterRecordDialog);
         const refreshed=await refreshWarehouseCatalog();
         if(company!==state.erpSession?.company||state.masterView!=='warehouses')return;
-        showMasterNotice(refreshed?'Vínculo de bodega guardado.':'Vínculo guardado. Vuelve a actualizar el catálogo para verlo.');
+        showMasterNotice(refreshed?'Bodega guardada en Nexo.':'Bodega guardada. Vuelve a actualizar el catálogo para verla.');
         window.notifySaleCatalogChange?.(company.id);
       }catch(error){
         if(company===state.erpSession?.company)throw error;
@@ -2192,11 +2205,6 @@ async function saveMasterRecord(event) {
         submit.disabled=false;
       }
       return;
-    }
-    if(state.masterView==='branches'){
-      const id=state.masterEditingBranchId;
-      await apiRequest(`${base}/branches${id?`/${id}`:''}`,{method:id?'PUT':'POST',body:JSON.stringify({codigo:values.code.trim(),nombre:values.name.trim(),activa:checkbox('active')})});
-      state.masterEditingBranchId=null;await loadApiCompanyContext();closeErpDialog(elements.masterRecordDialog);renderMasterView();showMasterNotice('Sucursal guardada correctamente.');return;
     }
     if(state.masterView==='brands'){
       const id=state.masterEditingBrandId;
@@ -3915,7 +3923,7 @@ elements.addMasterRecord.addEventListener('click',async()=>{
   const company=state.erpSession?.company;
   elements.addMasterRecord.disabled=true;
   showMasterNotice('');
-  try{await refreshWarehouseCatalog();}
+  try{await refreshWarehouseCatalog(true);}
   finally{
     if(company===state.erpSession?.company&&state.masterView==='warehouses')elements.addMasterRecord.disabled=!state.apiContext;
   }

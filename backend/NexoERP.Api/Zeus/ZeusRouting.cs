@@ -12,21 +12,21 @@ public static class ZeusRouting
     public static void Validate(ZeusSourceRoute[]? routes)
     {
         if(routes is null)return;
-        if(routes.Length>200)throw new ArgumentException("Máximo 200 reglas de fuentes por empresa.");
+        if(routes.Length>3000)throw new ArgumentException("Máximo 3000 reglas de fuentes por empresa.");
         foreach(var r in routes)
-            if(r is null||string.IsNullOrWhiteSpace(r.Sucursal)||r.Sucursal.Length>80||r.Sucursal.Any(char.IsControl)
+            if(r is null||string.IsNullOrWhiteSpace(r.Sucursal)||r.Sucursal.Length>120||r.Sucursal.Any(char.IsControl)
                 ||!Movements.Contains(r.Movimiento)||r.Fuente is null||r.Fuente.Length!=2||r.Fuente.Any(c=>!char.IsAsciiLetterOrDigit(c))
                 ||r.Serie is null||r.Serie.Length!=2||r.Serie.Any(c=>!char.IsAsciiDigit(c))||r.Usuarios is null
                 ||r.UnidadNegocio is not null&&(string.IsNullOrWhiteSpace(r.UnidadNegocio)||r.UnidadNegocio.Length>20||r.UnidadNegocio.Any(char.IsControl))
                 ||r.TipoFactura is not null&&(string.IsNullOrWhiteSpace(r.TipoFactura)||r.TipoFactura.Length>10||r.TipoFactura.Any(char.IsControl))
                 ||r.SucursalId is <=0||r.Usuarios.Length>1000||r.Usuarios.Any(u=>u<=0)||r.Usuarios.Distinct().Count()!=r.Usuarios.Length)
-                throw new ArgumentException("Revisa sucursal, movimiento, fuente de dos caracteres, serie de dos dígitos y usuarios de cada regla.");
+                throw new ArgumentException("Revisa bodega, movimiento, fuente de dos caracteres, serie de dos dígitos y usuarios de cada regla.");
         foreach(var group in routes.GroupBy(r=>r.Movimiento))
         {
-            if(group.GroupBy(r=>r.Sucursal.Trim(),StringComparer.OrdinalIgnoreCase).Any(g=>g.Select(r=>(r.Fuente,r.Serie,r.UnidadNegocio,r.TipoFactura)).Distinct().Count()>1))
-                throw new ArgumentException("Una sucursal debe tener la misma fuente y serie para el mismo movimiento.");
+            if(group.Where(r=>!r.SucursalId.HasValue).GroupBy(r=>r.Sucursal.Trim(),StringComparer.OrdinalIgnoreCase).Any(g=>g.Select(r=>(r.Fuente,r.Serie,r.UnidadNegocio,r.TipoFactura)).Distinct().Count()>1))
+                throw new ArgumentException("Una bodega debe tener la misma fuente y serie para el mismo movimiento.");
             if(group.Where(r=>r.SucursalId.HasValue).GroupBy(r=>r.SucursalId).Any(g=>g.Select(r=>(r.Fuente,r.Serie,r.UnidadNegocio,r.TipoFactura)).Distinct().Count()>1))
-                throw new ArgumentException("Cada sucursal y movimiento admite una sola fuente y serie.");
+                throw new ArgumentException("Cada bodega y movimiento admite una sola fuente y serie.");
         }
     }
     public static ZeusSettings Resolve(ZeusSettings settings,long? branch,string movement,string? branchName=null)
@@ -41,13 +41,12 @@ public static class ZeusRouting
 
         var rules=(settings.FuentesAutomaticas??[]).Where(r=>r.Movimiento==movement).ToArray();
         if(rules.Length==0&&movement!=TransferMovement&&!string.IsNullOrWhiteSpace(settings.Fuente))return settings;
-        var route=rules.FirstOrDefault(r=>r.SucursalId is { } id
-            ? id==branch
-            : string.Equals(r.Sucursal.Trim(),branchName?.Trim(),StringComparison.OrdinalIgnoreCase));
+        // Dos bodegas pueden tener el mismo nombre. Las reglas sin vínculo se conservan solo para consulta.
+        var route=rules.FirstOrDefault(r=>r.SucursalId is long id && id==branch);
         if(route is null)
             throw new ArgumentException(movement==TransferMovement
-                ? "Configura una fuente de Traslado entre bodegas para la sucursal de origen en Integración contable → Fuentes por sucursal."
-                : "La sucursal no tiene fuente para este movimiento. Configúrala en Integración contable → Fuentes automáticas.");
-        return settings with{Fuente=route.Fuente,Serie=route.Serie,SucursalOperacion=route.Sucursal,UnidadNegocio=route.UnidadNegocio??settings.UnidadNegocio,TipoFactura=route.TipoFactura??settings.TipoFactura};
+                ? "Configura una fuente de Traslado entre bodegas para la bodega de origen en Integración contable → Fuentes por bodega."
+                : "La bodega no tiene fuente para este movimiento. Configúrala en Integración contable → Fuentes automáticas.");
+        return settings with{Fuente=route.Fuente,Serie=route.Serie,SucursalOperacion=branchName??route.Sucursal,UnidadNegocio=route.UnidadNegocio??settings.UnidadNegocio,TipoFactura=route.TipoFactura??settings.TipoFactura};
     }
 }

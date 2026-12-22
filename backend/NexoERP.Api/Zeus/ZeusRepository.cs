@@ -51,7 +51,7 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
         if(!string.IsNullOrEmpty(presentation)&&string.IsNullOrEmpty(template))
             throw new ArgumentException("Ingresa el código del artículo modelo para configurar su presentación.");
         var settings=input.Configuracion with{SucursalOperacion=null};
-        ZeusJournal.Validate(settings);
+        ZeusRouting.Validate(settings.FuentesAutomaticas);
         if(input.OrdenCobroCartera is not null&&input.OrdenCobroCartera is not(CustomerPaymentPolicy.PerInvoice or CustomerPaymentPolicy.OldestAcrossInvoices))
             throw new ArgumentException("Selecciona un orden de cobro válido para la empresa.");
         if(input.MoraMensualPct is <0 or >100||input.MoraMensualPct.HasValue&&decimal.Round(input.MoraMensualPct.Value,4)!=input.MoraMensualPct.Value)
@@ -61,9 +61,16 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
         await using(var configLock=Command(c,"SELECT Configuracion FROM core.ZeusConfiguracion WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E",company,tx))
         {
             var current=await configLock.ExecuteScalarAsync(ct) as string;
-            if(!replaceArticleTemplate&&current is not null)
+            var saved=current is null?null:JsonSerializer.Deserialize<ZeusSettings>(current);
+            if(settings.FuentesAutomaticas is not null || saved?.FuentesAutomaticas is not null)
             {
-                var saved=JsonSerializer.Deserialize<ZeusSettings>(current);
+                var points=await BranchCatalogRepository.ReadAsync(c,tx,company,ct);
+                settings=settings with{FuentesAutomaticas=BranchCatalogRepository.MergeRoutes(points,
+                    settings.FuentesAutomaticas??[],saved?.FuentesAutomaticas??[])};
+            }
+            ZeusJournal.Validate(settings);
+            if(!replaceArticleTemplate&&saved is not null)
+            {
                 template=saved?.PlantillaArticuloInventario;
                 presentation=saved?.PresentacionPlantillaArticuloInventario;
             }
@@ -73,17 +80,6 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
             PlantillaArticuloInventario=string.IsNullOrEmpty(template)?null:template,
             PresentacionPlantillaArticuloInventario=string.IsNullOrEmpty(presentation)?null:presentation
         }};
-        if(input.Configuracion.FuentesAutomaticas is not null)
-        {
-            var routes=new List<ZeusSourceRoute>();
-            foreach(var route in input.Configuracion.FuentesAutomaticas)
-            {
-                var branch=await BranchCatalogRepository.ResolveAsync(c,tx,company,route,ct);
-                routes.Add(route with{SucursalId=branch.Id,Sucursal=branch.Nombre,Usuarios=[]});
-            }
-            input=input with{Configuracion=input.Configuracion with{FuentesAutomaticas=routes.ToArray()}};
-            ZeusRouting.Validate(input.Configuracion.FuentesAutomaticas);
-        }
         foreach(var assigned in (input.Configuracion.FuentesAutomaticas??[]).SelectMany(r=>r.Usuarios).Distinct())
         {
             await using var member=Command(c,"SELECT COUNT(*) FROM seg.Usuario u WHERE u.UsuarioId=@A AND u.Activo=1 AND (u.EsSuperAdministrador=1 OR EXISTS(SELECT 1 FROM seg.UsuarioEmpresaRol ur WHERE ur.EmpresaId=@E AND ur.UsuarioId=u.UsuarioId AND ur.Activo=1))",company,tx);
@@ -142,7 +138,8 @@ public sealed partial class ZeusRepository(TenantConnectionFactory connections)
             }
             else if((settings.FuentesAutomaticas??[]).Any(r=>r.Movimiento==ZeusRouting.PurchaseEntryMovement))
             {
-                var branch=await ReceiptBranch.ResolveAsync(c,tx,company,receipt,null,ct);
+                var branch=await ReceiptBranch.ResolveAsync(c,tx,company,receipt,ct)
+                    ?? throw new ArgumentException("Configura la fuente general de entradas para contabilizar una entrada con varias bodegas.");
                 settings=ZeusRouting.Resolve(settings,branch.Id,ZeusRouting.PurchaseEntryMovement,branch.Name) with{SucursalOperacion=branch.Name};
             }
         }

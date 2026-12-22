@@ -1,6 +1,7 @@
 using System.Data;
 using System.Reflection;
 using Microsoft.Data.SqlClient;
+using NexoERP.Api.Accounting;
 using NexoERP.Api.Inventory;
 
 var count=0;
@@ -21,6 +22,7 @@ await using(var setup=connection.CreateCommand())
         CREATE TABLE #WNEmpresa(EmpresaId bigint,MonedaFuncional char(3));
         CREATE TABLE #WNSucursal(EmpresaId bigint,SucursalId bigint,Codigo nvarchar(30),Nombre nvarchar(120));
         CREATE TABLE #WNBodega(EmpresaId bigint,BodegaId bigint,SucursalId bigint NULL);
+        CREATE TABLE #WNPunto(EmpresaId bigint,BodegaId bigint,SucursalId bigint,Codigo nvarchar(30),Nombre nvarchar(120));
         CREATE TABLE #WNArticulo(EmpresaId bigint,ArticuloId bigint,TipoInventario varchar(20),ManejaInventario bit);
         CREATE TABLE #WNMovimiento(EmpresaId bigint,MovimientoInventarioId bigint,FechaContable date,ArticuloId bigint,BodegaId bigint,
           CantidadEntrada decimal(20,6),CantidadSalida decimal(20,6),ValorTotalAnterior decimal(20,4),ValorTotalPosterior decimal(20,4),
@@ -37,6 +39,7 @@ await using(var setup=connection.CreateCommand())
         INSERT #WNEmpresa VALUES(1,'COP'),(2,'USD');
         INSERT #WNSucursal VALUES(1,11,'01',N'Sucursal factura histórica'),(1,12,'02',N'Sucursal bodega actual'),(1,13,'03',N'Destino traslado'),(2,11,'99',N'Otra empresa');
         INSERT #WNBodega VALUES(1,101,12),(1,102,13),(1,103,NULL),(2,101,11);
+        INSERT #WNPunto VALUES(2,101,11,N'Z-01',N'Otra empresa');
         INSERT #WNArticulo VALUES(1,1,'MOTO',1),(1,2,'ELECTRO',1),(1,3,'SIN_CLASIFICAR',1),(1,4,'OTRO',0),(2,1,'MOTO',1);
         INSERT #WNFactura VALUES(1,501,11,1190,1190,999,12),(1,502,11,595,0,0,1),(2,501,11,99999,0,0,12);
         INSERT #WNFacturaLinea VALUES(1,601,501,2,2,1000,190),(1,602,502,1,1,500,95),(2,601,501,1,1,99999,0);
@@ -74,7 +77,8 @@ foreach(var pair in new Dictionary<string,string>{
     ["ven.FacturaVentaLinea"]="#WNFacturaLinea",["ven.FacturaVenta"]="#WNFactura",
     ["inv.RecepcionMercanciaLinea"]="#WNRecepcionLinea",["inv.RecepcionMercancia"]="#WNRecepcion",
     ["comp.DocumentoProveedorLinea"]="#WNDocumentoLinea",["comp.DocumentoProveedor"]="#WNDocumento",
-    ["inv.Articulo"]="#WNArticulo",["inv.Bodega"]="#WNBodega",["core.Sucursal"]="#WNSucursal",["core.Empresa"]="#WNEmpresa"})
+    ["inv.Articulo"]="#WNArticulo",["inv.Bodega"]="#WNBodega",["inv.vPuntoVentaBodega"]="#WNPunto",
+    ["core.Sucursal"]="#WNSucursal",["core.Empresa"]="#WNEmpresa"})
     sql=sql.Replace(pair.Key,pair.Value,StringComparison.Ordinal);
 DataSet Query(long company=1)
 {
@@ -93,7 +97,7 @@ DataRow Stock(int day,long branch,string category)=>stock.Single(row=>((DateTime
 Check(result.Tables[0].Rows[0][0].ToString()=="COP","Moneda funcional de la empresa");
 var purchase=Flow("COMPRA","MOTO");
 Check((long)purchase[1]==11L&&(decimal)purchase[7]==2&&(decimal)purchase[8]==200&&(decimal)purchase[9]==238,
-    "Compra conserva sucursal original, unidades y valores incluso con recepción revertida hoy");
+    "Compra sin vínculo conserva punto histórico, unidades y valores incluso con recepción revertida hoy");
 Check(((DateTime)purchase[0]).DayOfWeek==DayOfWeek.Sunday,"Domingos conservados para que el agregador aplique su calendario");
 var cash=Flow("VENTA","ELECTRO");
 Check((string)cash[5]=="CONTADO"&&(long)cash[1]==11L&&(decimal)cash[7]==2&&(decimal)cash[8]==1000&&(decimal)cash[9]==1190,
@@ -117,4 +121,59 @@ Check((long)result.Tables[3].Rows[0][0]==2L&&(long)result.Tables[3].Rows[0][1]==
 Check(flows.All(row=>(string)row[3]!="Otra empresa")&&flows.All(row=>(decimal)row[7]<100),"Aislamiento por empresa con IDs coincidentes");
 var other=Query(2);
 Check(other.Tables[1].Rows.Count==1&&(decimal)other.Tables[1].Rows[0][8]==88888,"Otra empresa conserva únicamente sus movimientos y moneda");
+await using(var mapped=connection.CreateCommand())
+{
+    mapped.CommandText="""
+        INSERT #WNPunto VALUES(1,101,12,N'Z-01',N'Bodega Norte'),(1,102,13,N'Z-02',N'Bodega Sur');
+        UPDATE #WNMovimiento SET CantidadEntrada=1,ValorTotalPosterior=1100 WHERE EmpresaId=1 AND MovimientoInventarioId=3;
+        INSERT #WNMovimiento VALUES(1,16,'20260301',1,102,1,0,0,100,'RECEPCION_MERCANCIA',201,301);
+        """;
+    await mapped.ExecuteNonQueryAsync();
+}
+using var linked=Query();
+var purchases=linked.Tables[1].Rows.Cast<DataRow>().Where(row=>(string)row[6]=="COMPRA"&&(string)row[4]=="MOTO").ToArray();
+Check(purchases.Select(row=>(string)row[2]).Order().SequenceEqual(["Z-01","Z-02"])&&purchases.All(row=>(decimal)row[7]==1&&(decimal)row[8]==100),
+    "Compra con cabecera única asigna las unidades y el valor de cada movimiento a su propia bodega");
+Check(linked.Tables[1].Rows.Cast<DataRow>().Any(row=>(string)row[6]=="VENTA"&&(string)row[3]=="Bodega Norte")&&
+    linked.Tables[2].Rows.Cast<DataRow>().Any(row=>(string)row[3]=="Bodega Sur"),"Ventas y existencias muestran nombres externos");
+await using(var setup=connection.CreateCommand())
+{
+    setup.CommandText="""
+        ALTER TABLE #WNFactura ADD FechaContable date;
+        ALTER TABLE #WNRecepcion ADD FechaContable date;
+        ALTER TABLE #WNPunto ADD Activa bit NOT NULL DEFAULT 1;
+        CREATE TABLE #WNConfig(EmpresaId bigint,Correspondencias nvarchar(max));
+        CREATE TABLE #WNPeriodo(EmpresaId bigint,Tipo char(1),Fecha date,Domingos bit,Valores nvarchar(max));
+        INSERT #WNSucursal VALUES (1,14,N'04',N'Centro'),(1,15,N'05',N'Meta'),(1,16,N'06',N'Captura'),
+            (1,17,N'07',N'Sin uso'),(1,18,N'08',N'Nueva');
+        INSERT #WNConfig VALUES (1,N'{"centros":[{"codigo":"CC1","puntoId":14}]}'),(2,N'{"centros":[{"codigo":"CC2","puntoId":17}]}');
+        INSERT #WNPeriodo VALUES (1,'M','20260301',1,N'[{"puntoId":15}]'),(1,'C','20260331',1,N'[{"puntoId":16}]'),
+            (1,'C','20260330',1,N'[{"puntoId":17}]');
+        """;
+    await setup.ExecuteNonQueryAsync();
+    setup.CommandText="""
+        UPDATE #WNPunto SET Activa=0 WHERE EmpresaId=1 AND BodegaId=102;
+        INSERT #WNPunto VALUES (1,108,18,N'Z-08',N'Nueva de Zeus',1);
+        """;
+    await setup.ExecuteNonQueryAsync();
+}
+await using(var points=connection.CreateCommand())
+{
+    var pointSql=(string)typeof(WeeklyReportConfiguration).GetField("PointsSql",BindingFlags.NonPublic|BindingFlags.Static)!.GetRawConstantValue()!;
+    foreach(var pair in new Dictionary<string,string>{
+        ["core.InformeSemanalEmpresa"]="#WNConfig",["core.InformeSemanalPeriodo"]="#WNPeriodo",
+        ["core.Sucursal"]="#WNSucursal",["inv.vPuntoVentaBodega"]="#WNPunto",["inv.MovimientoInventario"]="#WNMovimiento",
+        ["inv.Bodega"]="#WNBodega",["inv.RecepcionMercancia"]="#WNRecepcion",["ven.FacturaVenta"]="#WNFactura"})
+        pointSql=pointSql.Replace(pair.Key,pair.Value,StringComparison.Ordinal);
+    points.CommandText=pointSql;
+    points.Parameters.AddWithValue("@EmpresaId",1L);
+    points.Parameters.AddWithValue("@Domingos",true);
+    points.Parameters.Add("@Mes",SqlDbType.Date).Value=new DateTime(2026,3,1);
+    points.Parameters.Add("@Corte",SqlDbType.Date).Value=new DateTime(2026,3,31);
+    await using var reader=await points.ExecuteReaderAsync();
+    var names=new Dictionary<long,string>();
+    while(await reader.ReadAsync())names.Add(reader.GetInt64(0),reader.GetString(2));
+    Check(names.Keys.Order().SequenceEqual([12L,13L,14L,15L,16L,18L])&&names[18]=="Nueva de Zeus"&&names[13].Contains("histórico"),
+        "Configuración conserva centros, metas, capturas y movimientos históricos, incluye bodegas activas y omite puntos sin uso");
+}
 Console.WriteLine($"{count} comprobaciones semanales Nexo correctas.");

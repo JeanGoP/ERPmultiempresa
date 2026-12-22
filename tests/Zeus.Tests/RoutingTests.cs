@@ -6,6 +6,8 @@ static class RoutingTests
     {
         check(ZeusRouting.Resolve(settings,1,"ENTRADA_MERCANCIA")==settings,"Empresa sin rutas conserva fuente anterior");
         var configured=settings with{FuentesAutomaticas=[new("Principal","ENTRADA_MERCANCIA","12","00",[],8),new("Norte","ENTRADA_MERCANCIA","13","01",[],7),new("Norte","RECIBO_CAJA","20","00",[],7)]};
+        var archived=settings with{FuentesAutomaticas=[new("Norte","EGRESO","14","00",[])]};
+        reject(()=>ZeusRouting.Resolve(archived,7,"EGRESO","Norte"),"Una regla anterior por nombre no se aplica a una bodega homónima");
         var north=ZeusRouting.Resolve(configured,7,"ENTRADA_MERCANCIA");
         check(north.Fuente=="13"&&north.Serie=="01"&&north.SucursalOperacion=="Norte","Fuente automática por sucursal y movimiento, sin selector de fuentes");
         check(ZeusRouting.Resolve(configured,8,"ENTRADA_MERCANCIA").Fuente=="12","Otra sucursal usa su propia fuente");

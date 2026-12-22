@@ -18,13 +18,13 @@
     }));
   }
 
-  function findArticles(index, branchId, query, limit = 20) {
+  function findArticles(index, warehouseId, query, limit = 20) {
     const text = fold(query);
     const terms = text.split(/\s+/).filter(Boolean);
     if (!terms.length) return { items: [], total: 0 };
     const found = [];
     for (const entry of index) {
-      if (String(entry.article.sucursalId) !== String(branchId)) continue;
+      if (String(entry.article.bodegaId) !== String(warehouseId)) continue;
       const matches = entry.identifiers.filter(identifier => terms.some(term => identifier.search.includes(term)));
       if (!terms.every(term => entry.search.includes(term) || matches.some(identifier => identifier.search.includes(term)))) continue;
       const exactSerial = entry.identifiers.find(identifier => identifier.exact === text || identifier.search === text);

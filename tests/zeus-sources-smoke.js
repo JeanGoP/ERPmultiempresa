@@ -1,8 +1,14 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const context=vm.createContext({zeusEscape:s=>String(s).replaceAll('<','&lt;'),zeusUI:{},$:()=>null});
 vm.runInContext(fs.readFileSync('public/zeus-sources.js','utf8'),context);
-const html=context.zeusSourcesSection({fuentesAutomaticas:[{sucursal:'Norte<script>',movimiento:'ENTRADA_MERCANCIA',fuente:'13',serie:'00',usuarios:[7]}]});
-assert.match(html,/Fuentes por sucursal/);assert.match(html,/Norte&lt;script>/);assert.match(html,/value="13"/);
+context.zeusUI.sourceWarehouses=[{id:3,codigo:'01',nombre:'Principal',activa:true},{id:4,codigo:'02',nombre:'Inactiva',activa:false},{id:5,codigo:'03',nombre:'Norte',activa:true}];
+const historical={sucursal:'Norte<script>',sucursalId:99,movimiento:'ENTRADA_MERCANCIA',fuente:'15',serie:'03',unidadNegocio:'Histórica',tipoFactura:'FAC',usuarios:[7]};
+const html=context.zeusSourcesSection({fuentesAutomaticas:[historical,{sucursalId:3,sucursal:'Principal',movimiento:'ENTRADA_MERCANCIA',fuente:'13',serie:'00',usuarios:[]}]});
+assert.match(html,/Fuentes por bodega/);assert.match(html,/Bodega \/ punto de venta/);assert.doesNotMatch(html,/sucursal/i);
+assert.match(html,/Fuentes anteriores sin bodega \(1\)/);
+assert.match(html,/Norte&lt;script>.*Entrada de mercancía.*15.*03.*Histórica.*FAC/);
+assert.doesNotMatch(html,/value="15"|value="99"|<script>/);
+assert.match(html,/value="13"/);
 assert.match(html,/name="sourceUnit"/);assert.match(html,/name="sourceDocument"/);
 const ui=fs.readFileSync('public/zeus.js','utf8');
 assert.match(ui,/Fuentes contables y medios de pago/);assert.doesNotMatch(ui,/Destino y comprobante/);
@@ -17,19 +23,18 @@ for(const label of ['Facturación','Recibo de caja','Comprobante de egreso'])ass
 assert.ok(html.includes('>Nota de cartera</option>'));
 assert.match(context.zeusSourceRow({movimiento:'TRASLADO',fuente:'31'}),/value="TRASLADO" selected>Traslado entre bodegas/);
 assert.equal(context.zeusReadSources({fuentesAutomaticas:null}),null);
-vm.runInContext("zeusSourceBranches=[{id:3,codigo:'01',nombre:'Principal',activa:true},{id:4,codigo:'02',nombre:'Inactiva',activa:false},{id:5,codigo:'03',nombre:'Norte',activa:true}]",context);
 assert.match(context.zeusSourceRow({sucursalId:3}),/value="3" selected/);
 assert.doesNotMatch(context.zeusSourceRow({}),/>02 · Inactiva/);
-const row=(branch,movement='ENTRADA_MERCANCIA')=>({querySelector:selector=>({value:({sourceBranch:branch,sourceMovement:movement,sourceCode:'12',sourceSeries:'00',sourceUnit:'Norte',sourceDocument:'FA'})[selector.slice(6,-1)]})});
+const row=(warehouse,movement='ENTRADA_MERCANCIA')=>({querySelector:selector=>({value:({sourceWarehouse:warehouse,sourceMovement:movement,sourceCode:'12',sourceSeries:'00',sourceUnit:'Norte',sourceDocument:'FA'})[selector.slice(6,-1)]})});
 context.$=()=>({});context.document={querySelectorAll:()=>[row('3'),row('5')]};
 assert.equal(context.zeusReadSources({})[0].sucursalId,3);assert.equal(context.zeusReadSources({})[0].usuarios.length,0);
 assert.equal(context.zeusReadSources({})[0].unidadNegocio,'Norte');assert.equal(context.zeusReadSources({})[0].tipoFactura,'FA');
-context.document.querySelectorAll=()=>[row('3'),row('3')];assert.throws(()=>context.zeusReadSources({}),/sucursal y movimiento/);
+context.document.querySelectorAll=()=>[row('3'),row('3')];assert.throws(()=>context.zeusReadSources({}),/bodega y movimiento/);
 context.document.querySelectorAll=()=>[row('4')];assert.throws(()=>context.zeusReadSources({}),/activa/);
 
 const general={fuente:'08',serie:'02',unidadNegocio:'Local',tipoFactura:'FA'};
 const byBranch={sucursal:'Norte',sucursalId:5,movimiento:'ENTRADA_MERCANCIA',fuente:'13',serie:'04',usuarios:[]};
-const configured={fuenteEntradaGeneral:general,fuentesAutomaticas:[byBranch]};
+const configured={fuenteEntradaGeneral:general,fuentesAutomaticas:[byBranch,historical]};
 const generalHtml=context.zeusSourcesSection(configured);
 assert.match(generalHtml,/Fuente general de entrada de mercancía/);
 assert.match(generalHtml,/id="zeusUseGeneralEntry"[^>]*checked/);
@@ -39,7 +44,7 @@ assert.match(context.zeusSourceRow({},true),/Selecciona movimiento/);
 assert.match(ui,/s\.fuenteEntradaGeneral=.*zeusReadGeneralEntry/);
 assert.match(ui,/zeusSameGeneralEntry\(saved\?\.configuracion\?\.fuenteEntradaGeneral,value\.fuenteEntradaGeneral\)/);
 
-vm.runInContext("zeusSourceBranches=[{id:5,codigo:'03',nombre:'Norte',activa:true}]",context);
+context.zeusUI.sourceWarehouses=[{id:5,codigo:'03',nombre:'Norte',activa:true}];
 const switchControl={checked:true};
 const inputValues={entrySourceCode:' 08 ',entrySourceSeries:'02',entrySourceUnit:'Local',entrySourceDocument:'FA'};
 const fields={querySelector:selector=>({value:inputValues[selector.slice(6,-1)]})};
@@ -67,4 +72,8 @@ assert.equal(expense.hidden,false);assert.equal(expense.entryOption.disabled,tru
 switchControl.checked=false;context.zeusSyncEntrySourceMode();
 assert.equal(fields.disabled,true);assert.equal(oldEntry.hidden,false);assert.equal(oldEntry.field.disabled,false);
 assert.equal(expense.entryOption.disabled,false);
-console.log('Fuentes contables: fuente general, conservación de fuentes anteriores y reglas por sucursal verificadas.');
+context.zeusUI.sourceWarehouses=[];
+context.document.querySelectorAll=()=>[];
+assert.match(context.zeusSourcesSection(configured),/Sincroniza las bodegas activas/);
+assert.equal(context.zeusReadSources(configured).length,0,'Las reglas históricas sin bodega no se envían ni se reasignan por nombre');
+console.log('Fuentes contables: fuente general, consulta de reglas históricas y configuración por bodega verificadas.');

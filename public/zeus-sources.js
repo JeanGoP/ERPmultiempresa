@@ -1,11 +1,21 @@
-/* Fuente general de entradas y fuentes por sucursal para los demás movimientos. */
-let zeusSourceBranches=null;
+/* Las fuentes usan el identificador contable que Nexo asigna a cada bodega. */
 const zeusEntryMovement='ENTRADA_MERCANCIA';
 const zeusSourceMovements={ENTRADA_MERCANCIA:'Entrada de mercancía',FACTURACION:'Facturación',RECIBO_CAJA:'Recibo de caja',EGRESO:'Comprobante de egreso',NOTA_CARTERA:'Nota de cartera',TRASLADO:'Traslado entre bodegas'};
-function zeusBranchOptions(id,name=''){
-  const active=(zeusSourceBranches||[]).filter(b=>b.activa);
-  const selected=active.find(b=>id?b.id===Number(id):b.nombre.trim().toLocaleLowerCase()===name.trim().toLocaleLowerCase());
-  return '<option value="">'+(zeusSourceBranches===null?'Cargando sucursales…':active.length?'Selecciona sucursal…':'Crea una sucursal en Datos maestros → Sucursales')+'</option>'+active.map(b=>'<option value="'+b.id+'" '+(b===selected?'selected':'')+'>'+zeusEscape(b.codigo)+' · '+zeusEscape(b.nombre)+'</option>').join('')+(!selected&&(id||name)?'<option value="" selected disabled>'+zeusEscape(name||'Sucursal guardada')+' · pendiente de validar</option>':'');
+function zeusSourceWarehouse(id){
+  return zeusUI.sourceWarehouses?.find(w=>w.activa&&w.id===Number(id));
+}
+function zeusWarehouseOptions(id){
+  const active=(zeusUI.sourceWarehouses||[]).filter(w=>w.activa);
+  return '<option value="">'+(active.length?'Selecciona bodega…':'Sin bodegas activas')+'</option>'+
+    active.map(w=>'<option value="'+w.id+'" '+(w.id===Number(id)?'selected':'')+'>'+zeusEscape(w.codigo)+' · '+zeusEscape(w.nombre)+'</option>').join('');
+}
+function zeusUnassignedSources(rules,settings){
+  if(!rules.length)return '';
+  const rows=rules.map(r=>[r.sucursal,zeusSourceMovements[r.movimiento]||r.movimiento,r.fuente,r.serie,r.unidadNegocio??settings.unidadNegocio,r.tipoFactura??settings.tipoFactura]);
+  return `<details class="zeus-legacy"><summary>Fuentes anteriores sin bodega (${rows.length})</summary>
+    <p>Estas reglas se conservan en Nexo. Para usarlas, agrega una fuente y selecciona la bodega correspondiente.</p>
+    <div class="zeus-scroll"><table><thead><tr><th>Nombre anterior</th><th>Movimiento</th><th>Fuente</th><th>Serie</th><th>Unidad de negocio</th><th>Tipo de documento</th></tr></thead>
+    <tbody>${rows.map(values=>'<tr>'+values.map(v=>'<td>'+zeusEscape(v||'—')+'</td>').join('')+'</tr>').join('')}</tbody></table></div></details>`;
 }
 function zeusSourceRow(rule={},general=false){
   const saved=zeusUI.settings||{};
@@ -13,7 +23,7 @@ function zeusSourceRow(rule={},general=false){
   const movementOptions=(general&&!rule.movimiento?'<option value="">Selecciona movimiento…</option>':'')+
     Object.entries(zeusSourceMovements).map(([id,label])=>
       '<option value="'+id+'" '+(rule.movimiento===id?'selected':'')+(general&&id===zeusEntryMovement&&rule.movimiento!==id?' hidden disabled':'')+'>'+label+'</option>').join('');
-  return '<div class="zeus-source-rule zeus-grid"><label>Sucursal / punto<select name="sourceBranch" required data-branch-id="'+zeusEscape(rule.sucursalId||'')+'" data-branch-name="'+zeusEscape(rule.sucursal||'')+'">'+zeusBranchOptions(rule.sucursalId,rule.sucursal||'')+'</select></label><label>Movimiento<select name="sourceMovement" required>'+movementOptions+'</select></label><label>Fuente<input name="sourceCode" maxlength="2" minlength="2" required value="'+zeusEscape(rule.fuente||'')+'"></label><label>Serie<input name="sourceSeries" maxlength="2" pattern="[0-9]{2}" required value="'+zeusEscape(rule.serie||'00')+'"></label>'+documentFields+'<button type="button" class="button secondary" data-source-action="remove">Quitar</button></div>';
+  return '<div class="zeus-source-rule zeus-grid"><label>Bodega / punto de venta<select name="sourceWarehouse" required>'+zeusWarehouseOptions(rule.sucursalId)+'</select></label><label>Movimiento<select name="sourceMovement" required>'+movementOptions+'</select></label><label>Fuente<input name="sourceCode" maxlength="2" pattern="[A-Za-z0-9]{2}" required value="'+zeusEscape(rule.fuente||'')+'"></label><label>Serie<input name="sourceSeries" maxlength="2" pattern="[0-9]{2}" required value="'+zeusEscape(rule.serie||'00')+'"></label>'+documentFields+'<button type="button" class="button secondary" data-source-action="remove">Quitar</button></div>';
 }
 function zeusGeneralEntrySection(value){
   const entry=value??{};
@@ -29,11 +39,17 @@ function zeusGeneralEntrySection(value){
     </fieldset></div>`;
 }
 function zeusSourcesSection(settings){
-  zeusSourceBranches=null;
   const unique=(settings.fuentesAutomaticas||[]).filter((r,i,all)=>all.findIndex(x=>(x.sucursalId||x.sucursal)===(r.sucursalId||r.sucursal)&&x.movimiento===r.movimiento&&x.fuente===r.fuente&&x.serie===r.serie&&x.unidadNegocio===r.unidadNegocio&&x.tipoFactura===r.tipoFactura)===i);
+  const assigned=unique.filter(rule=>zeusSourceWarehouse(rule.sucursalId));
+  const unassigned=unique.filter(rule=>!zeusSourceWarehouse(rule.sucursalId));
+  const hasWarehouses=zeusUI.sourceWarehouses?.some(w=>w.activa);
   const general=Boolean(settings.fuenteEntradaGeneral);
   const legacy=!unique.some(r=>r.movimiento===zeusEntryMovement)&&settings.fuente?'<details class="zeus-legacy" id="zeusLegacySource" '+(general?'hidden':'')+'><summary>Configuración anterior conservada</summary><p>'+zeusEscape([settings.fuente,settings.serie,settings.unidadNegocio,settings.tipoFactura].filter(Boolean).join(' · '))+'</p></details>':'';
-  return zeusGeneralEntrySection(settings.fuenteEntradaGeneral)+'<div class="zeus-sources"><h3>Fuentes por sucursal</h3>'+legacy+'<div id="zeusSourceRules">'+unique.map(rule=>zeusSourceRow(rule,general)).join('')+'</div><button type="button" class="button secondary" data-source-action="add">+ Agregar fuente</button><p id="zeusSourceStatus" role="status"></p></div>';
+  return zeusGeneralEntrySection(settings.fuenteEntradaGeneral)+`<div class="zeus-sources"><h3>Fuentes por bodega</h3>
+    ${legacy}${zeusUnassignedSources(unassigned,settings)}
+    <div id="zeusSourceRules">${assigned.map(rule=>zeusSourceRow(rule,general)).join('')}</div>
+    ${hasWarehouses?'<button type="button" class="button secondary" data-source-action="add">+ Agregar fuente</button>':'<p>Sincroniza las bodegas activas en Inventario → Bodegas → Actualizar catálogo.</p>'}
+  </div>`;
 }
 function zeusSyncEntrySourceMode(){
   const general=$('#zeusUseGeneralEntry')?.checked;
@@ -62,27 +78,20 @@ function zeusReadGeneralEntry(settings){
     throw new Error('Completa la fuente de dos caracteres, la serie de dos dígitos, la unidad de negocio y el tipo de documento de la entrada.');
   return {fuente,serie,unidadNegocio,tipoFactura};
 }
-async function zeusLoadSourceBranches(scope){
-  try{
-    const branches=await apiRequest(scope.base.replace(/\/zeus$/,'')+'/master-data/branches');if(!zeusCurrent(scope)||!$('#zeusSourceRules'))return;
-    zeusSourceBranches=branches;
-    document.querySelectorAll('#zeusSourceRules [name=sourceBranch]').forEach(select=>{select.innerHTML=zeusBranchOptions(select.value||select.dataset.branchId,select.dataset.branchName||'');});
-  }catch(error){if(zeusCurrent(scope)&&$('#zeusSourceStatus'))$('#zeusSourceStatus').textContent='No se pudieron consultar sucursales: '+error.message;}
-}
 function zeusReadSources(settings){
   if(!$('#zeusSourceRules'))return settings.fuentesAutomaticas??null;
   const assignments=new Set();
   const general=$('#zeusUseGeneralEntry')?.checked;
-  const sources=general?(settings.fuentesAutomaticas??[]).filter(rule=>rule.movimiento===zeusEntryMovement):[];
+  const sources=general?(settings.fuentesAutomaticas??[]).filter(rule=>rule.movimiento===zeusEntryMovement&&zeusSourceWarehouse(rule.sucursalId)):[];
   for(const row of document.querySelectorAll('#zeusSourceRules .zeus-source-rule')){
     const value=name=>row.querySelector('[name='+name+']').value.trim();
     const movimiento=value('sourceMovement');
     if(general&&movimiento===zeusEntryMovement)continue;
-    const branch=(zeusSourceBranches||[]).find(b=>b.id===Number(value('sourceBranch'))&&b.activa);
-    if(!branch)throw new Error('Selecciona una sucursal activa del catálogo de esta empresa.');
-    const key=branch.id+':'+movimiento;
-    if(assignments.has(key))throw new Error('Solo puede haber una fuente por sucursal y movimiento.');assignments.add(key);
-    sources.push({sucursalId:branch.id,sucursal:branch.nombre,movimiento,fuente:value('sourceCode'),serie:value('sourceSeries'),unidadNegocio:value('sourceUnit'),tipoFactura:value('sourceDocument'),usuarios:[]});
+    const warehouse=zeusSourceWarehouse(value('sourceWarehouse'));
+    if(!warehouse)throw new Error('Selecciona una bodega activa del catálogo de esta empresa.');
+    const key=warehouse.id+':'+movimiento;
+    if(assignments.has(key))throw new Error('Solo puede haber una fuente por bodega y movimiento.');assignments.add(key);
+    sources.push({sucursalId:warehouse.id,sucursal:warehouse.nombre,movimiento,fuente:value('sourceCode'),serie:value('sourceSeries'),unidadNegocio:value('sourceUnit'),tipoFactura:value('sourceDocument'),usuarios:[]});
   }
   return sources;
 }

@@ -41,13 +41,13 @@ public sealed class SalesPriceApprovalRepository(TenantConnectionFactory connect
             q.CommandText="""
                 SELECT a.PrecioListaConIva,ISNULL(s.CostoPromedio,0),a.PorcentajeIvaVenta,a.ManejaInventario,a.Codigo,a.Descripcion
                 FROM inv.Articulo a
-                JOIN inv.Bodega b ON b.EmpresaId=a.EmpresaId AND b.BodegaId=@Warehouse AND b.SucursalId=@Branch AND b.Activa=1
+                JOIN inv.vPuntoVentaBodega b ON b.EmpresaId=a.EmpresaId AND b.BodegaId=@Warehouse AND b.SucursalId=@Branch AND b.Activa=1
                 LEFT JOIN inv.SaldoArticuloBodega s ON s.EmpresaId=a.EmpresaId AND s.ArticuloId=a.ArticuloId AND s.BodegaId=b.BodegaId
                 WHERE a.EmpresaId=@E AND a.ArticuloId=@Article AND a.Activo=1
                 """;
             await using(var r=await q.ExecuteReaderAsync(ct))
             {
-                if(!await r.ReadAsync(ct)||r.IsDBNull(2))throw new ArgumentException("Un artículo no está activo en la sucursal o no tiene IVA configurado.");
+                if(!await r.ReadAsync(ct)||r.IsDBNull(2))throw new ArgumentException("Un artículo no está activo en la bodega o no tiene IVA configurado.");
                 issues.AddRange(SalesPricing.Assess(line.PrecioUnitarioConIva,r.IsDBNull(0)?null:r.GetDecimal(0),maxDiscount,
                     r.GetDecimal(1),r.GetDecimal(2),r.GetBoolean(3),line.ArticuloId,line.BodegaId,r.GetString(4)+" · "+r.GetString(5),
                     line.PrecioBaseConIva,line.DescuentoPorcentaje));

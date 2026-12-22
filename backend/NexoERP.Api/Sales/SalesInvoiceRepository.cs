@@ -200,13 +200,14 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
         await using var q=ZeusRepository.Command(c,"""
             SELECT f.Numero,f.FechaContable,f.Vencimiento,f.Cuotas,f.FrecuenciaCuotas,f.Total,
                 f.AnticipoAplicado,f.SaldoPendiente,f.ZeusEstado,f.ZeusFuente,f.ZeusDocumento,f.ZeusError,
-                t.NumeroIdentificacion,t.RazonSocial,s.Codigo,s.Nombre,f.CentroCostoIngresoZeus,
+                t.NumeroIdentificacion,t.RazonSocial,COALESCE(p.Codigo,s.Codigo),COALESCE(p.Nombre,s.Nombre),f.CentroCostoIngresoZeus,
                 f.ClaseCartera,f.Observacion,f.SucursalId,f.ClienteId,
                 t.Direccion,t.Telefono,t.Ciudad,client.VendedorZeus,creator.NombreCompleto,f.CreadoEnUtc,e.MonedaFuncional,
                 t.TipoIdentificacion,t.DigitoVerificacion,e.RazonSocial,e.Nit,e.DigitoVerificacion,e.FormatoFacturaJson
             FROM ven.FacturaVenta f
             JOIN ter.Tercero t ON t.EmpresaId=f.EmpresaId AND t.TerceroId=f.ClienteId
             JOIN core.Sucursal s ON s.EmpresaId=f.EmpresaId AND s.SucursalId=f.SucursalId
+            LEFT JOIN inv.vPuntoVentaBodega p ON p.EmpresaId=f.EmpresaId AND p.SucursalId=f.SucursalId
             JOIN core.Empresa e ON e.EmpresaId=f.EmpresaId
             LEFT JOIN ven.ClientePerfil client ON client.EmpresaId=f.EmpresaId AND client.TerceroId=f.ClienteId
             LEFT JOIN seg.Usuario creator ON creator.UsuarioId=f.CreadoPor
@@ -215,7 +216,7 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
                 SELECT l.*,ROW_NUMBER() OVER(ORDER BY l.FacturaVentaLineaId)-1 LinePosition
                 FROM ven.FacturaVentaLinea l WHERE l.EmpresaId=@E AND l.FacturaVentaId=@Id
             )
-            SELECT a.Codigo,a.Descripcion,b.Codigo,b.Nombre,l.Cantidad,l.PrecioConIva,l.TarifaIva,l.Base,l.Iva,
+            SELECT a.Codigo,a.Descripcion,COALESCE(b.CodigoInventarioExterno COLLATE DATABASE_DEFAULT,b.Codigo),b.Nombre,l.Cantidad,l.PrecioConIva,l.TarifaIva,l.Base,l.Iva,
                 measure.Simbolo,lots.NumeroLote,
                 (SELECT ids.Serial,ids.Motor,ids.Chasis,ids.Vin,reception.Color,reception.Modelo
                  FROM OPENJSON(l.UnidadesJson) savedUnit
@@ -320,20 +321,21 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
             """:"";
         var legacyInventory=includeInventory?$"""
             SELECT a.ArticuloId,a.Codigo,a.Descripcion,a.Tipo,a.ManejaInventario,a.ManejaSerial,a.PorcentajeIvaVenta,
-                b.BodegaId,b.Codigo,b.Nombre,b.SucursalId,availability.Disponible,s.CostoPromedio,a.PrecioListaConIva
+                b.BodegaId,b.CodigoInventarioExterno,b.Nombre,b.SucursalId,availability.Disponible,s.CostoPromedio,a.PrecioListaConIva
             FROM inv.Articulo a CROSS JOIN inv.Bodega b
+            {ActiveBranchWarehouse}
             LEFT JOIN inv.SaldoArticuloBodega s ON s.EmpresaId=a.EmpresaId AND s.ArticuloId=a.ArticuloId AND s.BodegaId=b.BodegaId
             {InventoryAvailability.JoinSql}
             WHERE a.EmpresaId=@E AND b.EmpresaId=@E AND a.Activo=1 AND b.Activa=1 AND b.SucursalId IS NOT NULL
             ORDER BY b.Codigo,a.Codigo;
             SELECT u.UnidadSerializadaId,u.ArticuloId,u.BodegaActualId,u.Estado,ui.Tipo,ui.Valor
-            FROM inv.UnidadSerializada u LEFT JOIN inv.UnidadIdentificador ui ON ui.EmpresaId=u.EmpresaId AND ui.UnidadSerializadaId=u.UnidadSerializadaId
+            FROM inv.UnidadSerializada u
+            JOIN inv.vPuntoVentaBodega pv ON pv.EmpresaId=u.EmpresaId AND pv.BodegaId=u.BodegaActualId AND pv.Activa=1
+            LEFT JOIN inv.UnidadIdentificador ui ON ui.EmpresaId=u.EmpresaId AND ui.UnidadSerializadaId=u.UnidadSerializadaId
             WHERE u.EmpresaId=@E AND u.Estado='DISPONIBLE' AND u.BodegaActualId IS NOT NULL;
             """:"";
-        var warehouseCode=includeInventory?"b.Codigo":"b.CodigoInventarioExterno";
-        var warehouseJoin=includeInventory?"":ActiveBranchWarehouse;
         await using var q=ZeusRepository.Command(c,$"""
-            SELECT SucursalId,Codigo,Nombre FROM core.Sucursal WHERE EmpresaId=@E AND Activa=1 ORDER BY Codigo;
+            SELECT SucursalId,Codigo,Nombre FROM inv.vPuntoVentaBodega WHERE EmpresaId=@E AND Activa=1 ORDER BY Codigo;
             {legacyCustomers}
             {legacyInventory}
             SELECT r.ReciboCajaId,COALESCE(a.Saldo,0),r.Concepto,r.FechaContable,r.ZeusEstado,r.ReversionEstado,
@@ -343,11 +345,11 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
             WHERE r.EmpresaId=@E AND r.ClienteId=@C AND r.Tipo='ANTICIPO'
             ORDER BY r.FechaContable,r.ReciboCajaId;
             SELECT ConceptoVentaId,Codigo,Nombre,CuentaIngresoZeus,MostrarEnCuerpo,MostrarEnTotales FROM ven.ConceptoVenta WHERE EmpresaId=@E AND Activo=1 ORDER BY Codigo;
-            SELECT b.BodegaId,{warehouseCode},b.Nombre,b.SucursalId,z.Configuracion
+            SELECT b.BodegaId,b.CodigoInventarioExterno,b.Nombre,b.SucursalId,z.Configuracion
             FROM inv.Bodega b
-            {warehouseJoin}
+            {ActiveBranchWarehouse}
             LEFT JOIN core.ZeusBodegaCuenta z ON z.EmpresaId=b.EmpresaId AND z.BodegaId=b.BodegaId
-            WHERE b.EmpresaId=@E AND b.Activa=1 AND b.SucursalId IS NOT NULL ORDER BY {warehouseCode};
+            WHERE b.EmpresaId=@E AND b.Activa=1 AND b.SucursalId IS NOT NULL ORDER BY b.CodigoInventarioExterno;
             SELECT MaxDescuentoVentaPct FROM core.Empresa WHERE EmpresaId=@E;
             """,company);
         q.Parameters.Add("@C",SqlDbType.BigInt).Value=(object?)client??DBNull.Value;
@@ -423,7 +425,7 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
     public async Task<object> PostAsync(long company,SalesInvoiceInput input,long user,CancellationToken ct)
     {
         if(input.OperacionGuid==Guid.Empty||input.ClienteId<=0||input.SucursalId<=0||input.FechaContable.Year<2000||input.Vencimiento<input.FechaContable)
-            throw new ArgumentException("Selecciona cliente, sucursal, fecha y vencimiento válidos.");
+            throw new ArgumentException("Selecciona cliente, bodega, fecha y vencimiento válidos.");
         if(string.IsNullOrWhiteSpace(input.Numero)||input.Numero.Length>15||input.Numero.Any(char.IsControl))
             throw new ArgumentException("Escribe el número de la factura (máximo 15 caracteres).");
         if(input.Lineas is null||input.Lineas.Length>100||input.Cuotas is <1 or >120)
@@ -464,8 +466,8 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
         q.CommandText="SELECT PeriodoInventarioId FROM core.PeriodoInventario WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@E AND Estado IN('ABIERTO','REABIERTO') AND @Date BETWEEN FechaInicio AND FechaFin";
         var period=await q.ExecuteScalarAsync(ct);
         if(period is null)throw new ArgumentException("Abre el período de la fecha contable antes de facturar.");
-        q.CommandText="SELECT Nombre FROM core.Sucursal WHERE EmpresaId=@E AND SucursalId=@B AND Activa=1";
-        var branch=await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Selecciona una sucursal activa.");
+        q.CommandText="SELECT Nombre FROM inv.vPuntoVentaBodega WHERE EmpresaId=@E AND SucursalId=@B AND Activa=1";
+        var branch=await q.ExecuteScalarAsync(ct) as string??throw new ArgumentException("Selecciona una bodega activa.");
         q.CommandText="SELECT p.ZeusEstado,t.NumeroIdentificacion,t.RazonSocial FROM ter.Tercero t JOIN ven.ClientePerfil p ON p.EmpresaId=t.EmpresaId AND p.TerceroId=t.TerceroId WHERE t.EmpresaId=@E AND t.TerceroId=@C AND t.Activo=1";
         string customerState,identification,customerName;
         await using(var r=await q.ExecuteReaderAsync(ct))
@@ -479,7 +481,7 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
         q.CommandText="SELECT MaxDescuentoVentaPct FROM core.Empresa WITH(HOLDLOCK) WHERE EmpresaId=@E";
         var maxDiscount=Convert.ToDecimal(await q.ExecuteScalarAsync(ct));
         if(!settings.Habilitado||(settings.FuentesAutomaticas??[]).All(x=>x.Movimiento!="FACTURACION"||x.SucursalId!=input.SucursalId))
-            throw new ArgumentException("Configura y habilita la fuente FACTURACION de esta sucursal en el sistema contable.");
+            throw new ArgumentException("Configura y habilita la fuente FACTURACION de esta bodega en el sistema contable.");
         settings=ZeusRouting.Resolve(settings,input.SucursalId,"FACTURACION",branch);
         var dimensions=await zeus.AccountingDimensionsAsync(company,settings,ct);
         var activeCenters=dimensions.CentrosCosto.Select(x=>x.Codigo).ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -510,7 +512,7 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
             q.Parameters.Add("@Warehouse",SqlDbType.BigInt).Value=line.BodegaId;
             q.CommandText=$"""
                 SELECT a.PorcentajeIvaVenta,a.ManejaInventario,a.ManejaSerial,availability.Disponible,z.Configuracion,z.Servidor,z.BaseDatos,a.PrecioListaConIva,ISNULL(s.CostoPromedio,0),a.Codigo,a.Descripcion
-                FROM inv.Articulo a JOIN inv.Bodega b ON b.EmpresaId=a.EmpresaId AND b.BodegaId=@Warehouse AND b.SucursalId=@B AND b.Activa=1
+                FROM inv.Articulo a JOIN inv.vPuntoVentaBodega b ON b.EmpresaId=a.EmpresaId AND b.BodegaId=@Warehouse AND b.SucursalId=@B AND b.Activa=1
                 LEFT JOIN inv.SaldoArticuloBodega s WITH(UPDLOCK,HOLDLOCK) ON s.EmpresaId=a.EmpresaId AND s.BodegaId=@Warehouse AND s.ArticuloId=a.ArticuloId
                 LEFT JOIN core.ZeusBodegaCuenta z ON z.EmpresaId=a.EmpresaId AND z.BodegaId=@Warehouse
                 {InventoryAvailability.JoinSql}
@@ -519,7 +521,7 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
             decimal rate,stock,cost;decimal? listPrice;bool inventory,serial;string? accountsJson,server,db;string articleLabel;
             await using(var r=await q.ExecuteReaderAsync(ct))
             {
-                if(!await r.ReadAsync(ct)||r.IsDBNull(0))throw new ArgumentException("El artículo no existe, no pertenece a la sucursal o no tiene IVA de venta clasificado.");
+                if(!await r.ReadAsync(ct)||r.IsDBNull(0))throw new ArgumentException("El artículo no existe, no pertenece a la bodega o no tiene IVA de venta clasificado.");
                 rate=r.GetDecimal(0);inventory=r.GetBoolean(1);serial=r.GetBoolean(2);stock=r.GetDecimal(3);
                 accountsJson=r.IsDBNull(4)?null:r.GetString(4);server=r.IsDBNull(5)?null:r.GetString(5);db=r.IsDBNull(6)?null:r.GetString(6);
                 listPrice=r.IsDBNull(7)?null:r.GetDecimal(7);cost=r.GetDecimal(8);articleLabel=r.GetString(9)+" · "+r.GetString(10);
@@ -567,7 +569,7 @@ public sealed partial class SalesInvoiceRepository(TenantConnectionFactory conne
         {
             if(input.BodegaCarteraId is not >0)throw new ArgumentException("Selecciona la bodega para tomar la cuenta 13 de clientes de esta venta de conceptos.");
             ZeusRepository.Add(q,"@Warehouse",input.BodegaCarteraId.Value);
-            q.CommandText="SELECT z.Configuracion,z.Servidor,z.BaseDatos FROM inv.Bodega b JOIN core.ZeusBodegaCuenta z ON z.EmpresaId=b.EmpresaId AND z.BodegaId=b.BodegaId WHERE b.EmpresaId=@E AND b.BodegaId=@Warehouse AND b.SucursalId=@B AND b.Activa=1";
+            q.CommandText="SELECT z.Configuracion,z.Servidor,z.BaseDatos FROM inv.vPuntoVentaBodega b JOIN core.ZeusBodegaCuenta z ON z.EmpresaId=b.EmpresaId AND z.BodegaId=b.BodegaId WHERE b.EmpresaId=@E AND b.BodegaId=@Warehouse AND b.SucursalId=@B AND b.Activa=1";
             string? accountsJson,server,db;
             await using(var r=await q.ExecuteReaderAsync(ct))
             {

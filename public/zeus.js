@@ -36,7 +36,7 @@ function zeusSupplierSendButton(supplier){
 }
 const zeusConcepts={INVENTARIO:'Inventario',PROVEEDOR:'Cuenta por pagar · proveedor',IVA:'IVA',OTRO_IMPUESTO:'Otro impuesto',RETEFUENTE:'Retención en la fuente',RETEIVA:'Retención de IVA',RETEICA:'Retención de ICA',CUENTA_POR_COBRAR:'Cuenta por cobrar (futuro)',GASTO:'Gasto (futuro)',FLETE:'Flete',ANTICIPO:'Anticipo (futuro)',DESCUENTO:'Descuento (futuro)',DESCUENTO_PRONTO_PAGO:'Descuento por pronto pago',REDONDEO:'Redondeo (futuro)'};
 const zeusStates={SIN_ENVIO:'Sin envío necesario',SIN_PREPARAR:'Sin preparar',REQUIERE_REVISION:'Por revisar',POR_APROBAR:'Por aprobar',PENDIENTE:'En cola',ENVIANDO:'Enviando',CONTABILIZADO:'Contabilizado',RECHAZADO:'Rechazado',INCIERTO:'Por conciliar',CANCELADO:'Descartado'};
-const zeusUI={epoch:0,company:null,tab:'jobs',version:0,settings:null,collectionPolicy:null,jobs:[],receipts:[],offset:0,receipt:null,preview:null,dirty:false,busy:false,status:null,articleQuery:'',articlePage:1};
+const zeusUI={epoch:0,company:null,tab:'jobs',version:0,settings:null,sourceWarehouses:[],collectionPolicy:null,jobs:[],receipts:[],offset:0,receipt:null,preview:null,dirty:false,busy:false,status:null,articleQuery:'',articlePage:1};
 const zeusPanel=document.createElement('section');zeusPanel.id='zeusModule';zeusPanel.className='zeus-workspace';zeusPanel.hidden=true;elements.purchaseModule.before(zeusPanel);
 function zeusEscape(value){return String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
 function zeusNormalize(row){return Object.fromEntries(Object.entries(row).map(([key,value])=>[key[0].toLowerCase()+key.slice(1),value]));}
@@ -48,7 +48,7 @@ function zeusPosting(){return hasPermission('INVENTARIO.AJUSTE.REVERSAR')||zeusT
 function zeusScope(){return {epoch:zeusUI.epoch,company:String(state.erpSession?.company?.id),base:`/api/v1/companies/${state.erpSession?.company?.id}/zeus`};}
 function zeusCurrent(s){return s.epoch===zeusUI.epoch&&s.company===String(state.erpSession?.company?.id);}
 function closeZeus(){zeusPanel.hidden=true;$('#zeusNav').classList.remove('active');}
-function resetZeus(){closeZeus();zeusUI.epoch++;Object.assign(zeusUI,{company:null,settings:null,collectionPolicy:null,version:0,jobs:[],receipts:[],receipt:null,preview:null,dirty:false,busy:false,status:null,offset:0,articleQuery:'',articlePage:1});zeusPanel.inert=false;zeusPanel.removeAttribute('aria-busy');zeusPanel.replaceChildren();}
+function resetZeus(){closeZeus();zeusUI.epoch++;Object.assign(zeusUI,{company:null,settings:null,sourceWarehouses:[],collectionPolicy:null,version:0,jobs:[],receipts:[],receipt:null,preview:null,dirty:false,busy:false,status:null,offset:0,articleQuery:'',articlePage:1});zeusPanel.inert=false;zeusPanel.removeAttribute('aria-busy');zeusPanel.replaceChildren();}
 function zeusNotice(message,error=false){const box=$('#zeusNotice');if(box){box.textContent=globalThis.accountingDisplayText?.(message)??message;box.hidden=!message;box.classList.toggle('error',error);}}
 async function zeusRun(action){
   if(zeusUI.busy)return;const scope=zeusScope();zeusUI.busy=true;zeusPanel.setAttribute('aria-busy','true');
@@ -86,14 +86,25 @@ async function zeusLoadTab(scope){
   document.querySelectorAll('[data-zeus-tab]').forEach(b=>{b.classList.toggle('active',b.dataset.zeusTab===zeusUI.tab);b.setAttribute('aria-current',b.dataset.zeusTab===zeusUI.tab?'page':'false');});
   $('#zeusContent').innerHTML='<p class="zeus-empty">Cargando información de la empresa…</p>';
   if(zeusUI.tab==='settings'){
-    if(!state.apiContext)await loadApiCompanyContext();
+    let saved,warehouses;
+    try{
+      if(!state.apiContext)await loadApiCompanyContext();
+      if(!zeusCurrent(scope))return;
+      if(!state.apiContext)throw new Error('No se pudieron cargar los maestros de la empresa. Actualiza antes de configurar la integración contable.');
+      if(state.apiContext.warehouseCatalog?.syncError)throw new Error(state.apiContext.warehouseCatalog.syncError);
+      [saved,warehouses]=await Promise.all([
+        apiRequest(`${scope.base}/configuration`,{cache:'no-store'}).catch(error=>{if(error.status!==404)throw error;}),
+        apiRequest(scope.base.replace(/\/zeus$/,'')+'/master-data/branches',{cache:'no-store'})
+      ]);
+    }finally{
+      if(zeusCurrent(scope))$('#zeusContent').replaceChildren();
+    }
     if(!zeusCurrent(scope))return;
-    if(!state.apiContext)throw new Error('No se pudieron cargar los maestros de la empresa. Actualiza antes de configurar la integración contable.');
-    let saved;try{saved=await apiRequest(`${scope.base}/configuration`);}catch(error){if(error.status!==404)throw error;}
-    if(!zeusCurrent(scope))return;
+    if(!Array.isArray(warehouses)||warehouses.some(w=>!(w.bodegaId>0)))
+      throw new Error('No se pudo confirmar el catálogo de bodegas. Revisa la versión de la API y actualiza la configuración.');
+    zeusUI.sourceWarehouses=warehouses;
     zeusUI.version=saved?.version||0;zeusUI.settings=saved?.configuracion||{habilitado:false,servidorEsperado:'',baseEsperada:'',fuente:'',serie:'',unidadNegocio:'',usuarioZeus:'',tipoFactura:'',cuentas:[],proveedores:[]};zeusUI.collectionPolicy={ordenCobroCartera:saved?.ordenCobroCartera||'POR_FACTURA',moraMensualPct:saved?.moraMensualPct??0};zeusUI.dirty=false;zeusRenderSettings();
     await Promise.all([zeusAutoLoadSupplierChart(scope),zeusAutoLoadAdvanceChart(scope),zeusAutoLoadRetentionChart(scope)]);
-    if(typeof zeusLoadSourceBranches==='function')await zeusLoadSourceBranches(scope);
     if(typeof loadZeusCashAccounts==='function'&&zeusAdmin())await loadZeusCashAccounts(scope);
   }else if(zeusUI.tab==='articles'){
     $('#zeusContent').innerHTML=`<section class="zeus-card" aria-labelledby="zeusArticlesTitle">

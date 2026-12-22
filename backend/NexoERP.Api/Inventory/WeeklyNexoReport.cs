@@ -49,10 +49,10 @@ public sealed class WeeklyNexoReport(TenantConnectionFactory connections)
             "Fuente Nexo operativa. Las ventas por artículos usan la base y el IVA guardados; no incluyen financiación ni conceptos adicionales de la factura.",
             "Contado/crédito corresponde al total y anticipo originales de la factura, sin usar el saldo o el plan de cuotas actual.",
             "Las categorías usan TipoInventario del maestro. Nexo no dispone de una clasificación independiente fiable para 3W, TK ni financiera; no se infieren del nombre.",
-            "El inventario se reconstruye con movimientos hasta cada corte, incluidos traslados y ajustes de costo. Categoría y asignación bodega/sucursal usan los maestros actuales, que no tienen versión histórica."
+            "El inventario se reconstruye hasta cada corte con traslados y ajustes de costo. Se usa la bodega de cada movimiento y la categoría actual del artículo."
         };
         if(missingValues>0)warnings.Add($"{missingValues} movimiento(s) conservan unidades pero tienen importes no disponibles por falta de factura enlazada o moneda diferente. Un grupo incompleto muestra importe nulo.");
-        if(missingBranch>0)warnings.Add($"{missingBranch} movimiento(s) no tienen una sucursal identificable y se presentan como Sin punto de venta.");
+        if(missingBranch>0)warnings.Add($"{missingBranch} movimiento(s) históricos se presentan como Sin bodega.");
         if(unclassified>0)warnings.Add($"{unclassified} movimiento(s) corresponden a artículos Sin clasificar.");
         return new(from,until,currency,"NEXO_OPERATIVO",rows,inventory,warnings,DateTime.UtcNow);
     }
@@ -78,7 +78,7 @@ public sealed class WeeklyNexoReport(TenantConnectionFactory connections)
           LEFT JOIN inv.MovimientoInventario original ON original.EmpresaId=@E AND original.MovimientoInventarioId=rv.MovimientoOriginalId
           WHERE m.EmpresaId=@E AND m.FechaContable BETWEEN @Desde AND @Hasta AND m.CantidadEntrada+m.CantidadSalida>0
         )
-        SELECT e.FechaContable,COALESCE(f.SucursalId,r.SucursalId,b.SucursalId,CONVERT(bigint,-1)) SucursalId,
+        SELECT e.FechaContable,COALESCE(p.SucursalId,f.SucursalId,r.SucursalId,b.SucursalId,CONVERT(bigint,-1)) SucursalId,
           CASE WHEN a.TipoInventario IN('MOTO','ELECTRO','REPUESTO','OTRO') THEN a.TipoInventario ELSE 'SIN_CLASIFICAR' END Categoria,
           CASE WHEN e.TipoOrigen IN('FACTURA_VENTA','DEVOLUCION_VENTA') THEN
             CASE WHEN f.FacturaVentaId IS NULL THEN 'SIN_DEFINIR' WHEN f.Total>f.AnticipoAplicado THEN 'CREDITO' ELSE 'CONTADO' END
@@ -98,6 +98,7 @@ public sealed class WeeklyNexoReport(TenantConnectionFactory connections)
         INTO #NexoWeeklyFlows
         FROM Eventos e JOIN inv.Articulo a ON a.EmpresaId=@E AND a.ArticuloId=e.ArticuloId AND a.ManejaInventario=1
         LEFT JOIN inv.Bodega b ON b.EmpresaId=@E AND b.BodegaId=e.BodegaOrigenId
+        LEFT JOIN inv.vPuntoVentaBodega p ON p.EmpresaId=@E AND p.BodegaId=e.BodegaOrigenId
         LEFT JOIN inv.DevolucionVentaLinea dv ON dv.EmpresaId=@E AND e.TipoOrigen='DEVOLUCION_VENTA'
           AND dv.DevolucionVentaId=e.OrigenId AND dv.DevolucionVentaLineaId=e.LineaOrigenId AND dv.ArticuloId=e.ArticuloId
         LEFT JOIN inv.MovimientoInventario ventaOriginal ON ventaOriginal.EmpresaId=@E AND ventaOriginal.MovimientoInventarioId=dv.MovimientoSalidaOriginalId
@@ -117,12 +118,13 @@ public sealed class WeeklyNexoReport(TenantConnectionFactory connections)
           AND dl.DocumentoProveedorLineaId=rl.DocumentoProveedorLineaId AND dl.ArticuloId=e.ArticuloId
         WHERE e.TipoOrigen IN('RECEPCION_MERCANCIA','FACTURA_VENTA','DEVOLUCION_PROVEEDOR','DEVOLUCION_VENTA');
 
-        SELECT x.FechaContable,x.SucursalId,COALESCE(s.Codigo,N'') SucursalCodigo,COALESCE(s.Nombre,N'Sin punto de venta') Sucursal,
+        SELECT x.FechaContable,x.SucursalId,COALESCE(p.Codigo,s.Codigo,N'') SucursalCodigo,COALESCE(p.Nombre,s.Nombre,N'Sin bodega') Sucursal,
           x.Categoria,x.Modalidad,x.Tipo,SUM(x.Unidades) Unidades,
           CASE WHEN COUNT_BIG(x.ValorSinIva)=COUNT_BIG(*) THEN SUM(x.ValorSinIva) END ValorSinIva,
           CASE WHEN COUNT_BIG(x.ValorConIva)=COUNT_BIG(*) THEN SUM(x.ValorConIva) END ValorConIva
         FROM #NexoWeeklyFlows x LEFT JOIN core.Sucursal s ON s.EmpresaId=@E AND s.SucursalId=x.SucursalId
-        GROUP BY x.FechaContable,x.SucursalId,s.Codigo,s.Nombre,x.Categoria,x.Modalidad,x.Tipo
+        LEFT JOIN inv.vPuntoVentaBodega p ON p.EmpresaId=@E AND p.SucursalId=x.SucursalId
+        GROUP BY x.FechaContable,x.SucursalId,p.Codigo,p.Nombre,s.Codigo,s.Nombre,x.Categoria,x.Modalidad,x.Tipo
         ORDER BY x.FechaContable,x.SucursalId,x.Categoria,x.Modalidad,x.Tipo;
 
         -- El delta de valor incluye AJUSTE_COSTO, que no tiene entradas/salidas físicas.
@@ -137,9 +139,10 @@ public sealed class WeeklyNexoReport(TenantConnectionFactory connections)
           LEFT JOIN inv.Bodega b ON b.EmpresaId=@E AND b.BodegaId=m.BodegaId
           GROUP BY c.Corte,b.SucursalId,CASE WHEN a.TipoInventario IN('MOTO','ELECTRO','REPUESTO','OTRO') THEN a.TipoInventario ELSE 'SIN_CLASIFICAR' END
         )
-        SELECT x.Corte,x.SucursalId,COALESCE(s.Codigo,N'') SucursalCodigo,COALESCE(s.Nombre,N'Sin punto de venta') Sucursal,
+        SELECT x.Corte,x.SucursalId,COALESCE(p.Codigo,s.Codigo,N'') SucursalCodigo,COALESCE(p.Nombre,s.Nombre,N'Sin bodega') Sucursal,
           x.Categoria,x.Unidades,x.ValorCosto
         FROM Stock x LEFT JOIN core.Sucursal s ON s.EmpresaId=@E AND s.SucursalId=x.SucursalId
+        LEFT JOIN inv.vPuntoVentaBodega p ON p.EmpresaId=@E AND p.SucursalId=x.SucursalId
         WHERE x.Unidades<>0 OR x.ValorCosto<>0 ORDER BY x.Corte,x.SucursalId,x.Categoria;
         SELECT COUNT_BIG(CASE WHEN ValorSinIva IS NULL OR ValorConIva IS NULL THEN 1 END),
           COUNT_BIG(CASE WHEN SucursalId=-1 THEN 1 END),COUNT_BIG(CASE WHEN Categoria='SIN_CLASIFICAR' THEN 1 END)

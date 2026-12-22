@@ -55,7 +55,8 @@
       const data=await (id?apiRequest(url()+'/'+id):{datos:blank()});if(!valid(token))return;
       current={id,datos:data.datos};historicTerm='';expenseCatalog=null;
       const result=await apiRequest(url()+'/options'+(current.datos.terceroId?'?terceroId='+current.datos.terceroId:''));if(!valid(token))return;
-      options=result;dirty=false;form();notice('');
+      options=result;accounts=[];dirty=false;form();
+      notice(options.sucursales.length?'':'No hay bodegas disponibles. Revisa las bodegas de Zeus en Inventario → Bodegas.',!options.sucursales.length);
       const configured=await apiRequest(url()+'/accounts');if(!valid(token))return;accounts=configured;accountHint();
       if(current.datos.terceroId){
         const historic=await apiRequest(url()+'/zeus-obligations?terceroId='+encodeURIComponent(current.datos.terceroId));
@@ -68,7 +69,7 @@
     const input=(name,label,max,required=false,type='text')=>`<label>${label}<input name="${name}" type="${type}" value="${esc(d[name])}" maxlength="${max}" ${required?'required':''}></label>`;
     $e('[data-content]').innerHTML=`<form data-form><fieldset><div class="egreso-toolbar"><h3>Nuevo egreso</h3></div>
       <div class="egreso-document-reader"><label>Leer soporte para preparar el egreso<input type="file" name="soporte" accept="application/pdf,image/png,image/jpeg"></label><button type="button" class="button secondary" data-read-document>Leer PDF o foto</button><p class="egreso-help">Solo propone datos; revisa proveedor, factura, cuenta y valor. El soporte no se almacena ni se contabiliza por sí solo.</p><div data-read-result role="status" aria-live="polite"></div></div>
-      <div class="egreso-grid"><label>Sucursal<select name="sucursalId" required><option value="">Selecciona…</option>${options.sucursales.map(x=>`<option value="${x.id}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label>
+      <div class="egreso-grid"><label>Bodega / punto de venta<select name="sucursalId" required><option value="">Selecciona…</option>${options.sucursales.map(x=>`<option value="${x.id}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label>
       ${input('fechaContable','Fecha contable',10,true,'date')}${input('moneda','Moneda',3,true)}
       <label>Medio de pago<select name="medioPago"><option>TRANSFERENCIA</option><option>EFECTIVO</option><option>CHEQUE</option></select></label>
       <label class="egreso-wide">Beneficiario<input data-beneficiary list="egresoBeneficiarios" placeholder="Buscar por nombre o identificación…" autocomplete="off" required aria-describedby="egresoBeneficiaryStatus"><input type="hidden" name="terceroId"><datalist id="egresoBeneficiarios"></datalist></label>
@@ -381,7 +382,7 @@
     }catch(e){if(valid(token))notice(e.message,true);}
     finally{busy=false;if(valid(token)&&$e('fieldset'))$e('fieldset').disabled=false;}
   }
-  function accountHint(){const a=accounts.find(x=>x.sucursalId===Number(current?.datos.sucursalId)&&x.medioPago===current?.datos.medioPago);if($e('[data-account]'))$e('[data-account]').textContent=a?`Salida: ${a.cuenta} · ${a.nombre}`:'Falta configurar caja/banco de esta sucursal y medio de pago.';}
+  function accountHint(){const a=accounts.find(x=>x.sucursalId===Number(current?.datos.sucursalId)&&x.medioPago===current?.datos.medioPago);if($e('[data-account]'))$e('[data-account]').textContent=a?`Salida: ${a.cuenta} · ${a.nombre}`:'Falta configurar caja/banco de esta bodega y medio de pago.';}
   function paymentReference(){const field=$e('[name="referencia"]'),cash=$e('[name="medioPago"]')?.value==='EFECTIVO';if(!field)return;$e('[data-payment-reference]').hidden=cash;field.required=!cash;if(cash){field.value='';current.datos.referencia='';}}
   async function view(id){
     const token=++generation;shell();
@@ -405,7 +406,8 @@
     const notice=(text)=>{if(valid())$e('[data-notice]').textContent=text;};
     notice('Consultando cuentas contables y medios de pago…');
     try{const [{opts,saved},chart]=await Promise.all([apiRequest(url()+'/cash-configuration'),apiRequest(url()+'/cash-chart')]);if(!valid(token))return;
-      $e('[data-content]').innerHTML=`<fieldset><h3>Caja / banco por sucursal</h3><div class="egreso-grid"><label>Sucursal<select name="branch">${opts.sucursales.map(x=>`<option value="${x.id}">${esc(x.nombre)}</option>`).join('')}</select></label><label>Medio de pago<select name="method"><option>TRANSFERENCIA</option><option>EFECTIVO</option><option>CHEQUE</option></select></label><label class="egreso-wide">Cuenta contable<select name="account"><option value="">Selecciona…</option>${chart.cuentas.map(x=>`<option value="${esc(x.codigo)}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label><label class="egreso-wide">Medio de pago contable<select name="currency"><option value="">Selecciona…</option>${chart.medios.map(x=>`<option value="${esc(x.codigo)}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label></div></fieldset>`;
+      if(!opts.sucursales.length){notice('No hay bodegas disponibles. Revisa las bodegas de Zeus en Inventario → Bodegas.');return;}
+      $e('[data-content]').innerHTML=`<fieldset><h3>Caja / banco por bodega</h3><div class="egreso-grid"><label>Bodega / punto de venta<select name="branch">${opts.sucursales.map(x=>`<option value="${x.id}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label><label>Medio de pago<select name="method"><option>TRANSFERENCIA</option><option>EFECTIVO</option><option>CHEQUE</option></select></label><label class="egreso-wide">Cuenta contable<select name="account"><option value="">Selecciona…</option>${chart.cuentas.map(x=>`<option value="${esc(x.codigo)}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label><label class="egreso-wide">Medio de pago contable<select name="currency"><option value="">Selecciona…</option>${chart.medios.map(x=>`<option value="${esc(x.codigo)}">${esc(x.codigo+' · '+x.nombre)}</option>`).join('')}</select></label></div></fieldset>`;
       const selected=()=>saved.find(x=>x.sucursalId===Number($e('[name="branch"]').value)&&x.medioPago===$e('[name="method"]').value);
       const changes=new Map(),key=()=>`${$e('[name="branch"]').value}:${$e('[name="method"]').value}`;
       const fill=()=>{const s=changes.get(key())||selected();$e('[name="account"]').value=s?.cuenta||'';$e('[name="currency"]').value=s?.monedaZeus||'';};
@@ -415,7 +417,7 @@
       root.prepareSave=()=>{
         if(!valid())throw new Error('Actualiza la configuración de la empresa.');
         const pending=[...changes.entries()];
-        for(const [,body] of pending)if(!body.sucursalId||!chart.cuentas.some(x=>x.codigo===body.cuenta)||!chart.medios.some(x=>x.codigo===body.monedaZeus))throw new Error('Completa la cuenta y el medio de pago contable de cada sucursal modificada.');
+        for(const [,body] of pending)if(!body.sucursalId||!chart.cuentas.some(x=>x.codigo===body.cuenta)||!chart.medios.some(x=>x.codigo===body.monedaZeus))throw new Error('Completa la cuenta y el medio de pago contable de cada bodega modificada.');
         return async()=>{
           for(const [id,body] of pending){
             if(!valid())throw new Error('Cambió la empresa o la pantalla.');

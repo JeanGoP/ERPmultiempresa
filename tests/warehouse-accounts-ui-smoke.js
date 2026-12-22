@@ -9,7 +9,48 @@ vm.runInContext(fs.readFileSync('public/warehouse-accounts.js','utf8'),context);
 const fields=['inventario','ivaCompras','ivaVentas','ivaDevolucionVentas','ingreso','costoVenta','devolucionVenta'];
 const form={reportValidity:()=>true,elements:{...Object.fromEntries(fields.map(k=>[k,{value:'1435'}])),carteraClientes:{value:'13050501'},centroCosto:{value:'CC01'}}};
 const submit=()=>dialog.parts.form.events.submit({preventDefault(){},currentTarget:form});
+async function verifyWarehouseSync(){
+ const app=fs.readFileSync('public/app.js','utf8');
+ for(const file of ['public/index.html','public/navigation.js'])assert.doesNotMatch(fs.readFileSync(file,'utf8'),/data-master-view="branches"/);
+ assert.doesNotMatch(app,/masterEditingBranchId|master-data\/branches|name="sucursalId"|addMasterField\('Sucursal/);
+ const requests=[],inventory='MAESTROS.INVENTARIO.ADMINISTRAR',security='SEGURIDAD.PERMISOS.ADMINISTRAR';
+ const state={apiContext:null,erpSession:{company:{id:9}}};
+ const catalog={estado:'DISPONIBLE',items:[
+   {codigo:'01',nombre:'Principal',activa:true,bodegaId:10,sucursalId:20},
+   {codigo:'02',nombre:'Cerrada',activa:false,bodegaId:11,sucursalId:21}
+ ]};
+ let oldApi=false;
+ const ctx=vm.createContext({state,permissionCode:p=>p.codigo,apiRequest:async (url,options)=>{
+   requests.push([url,options.method]);
+   if(oldApi&&options.method==='POST')throw Object.assign(new Error('Sin API'),{status:404});
+   return catalog;
+ }});
+ vm.runInContext(app.slice(app.indexOf('const warehouseSyncPermissions='),app.indexOf('async function refreshWarehouseCatalog')),ctx);
+ const load=(session,code)=>ctx.companyWarehouseCatalog(session,[{codigo:code}]);
+ const first=load(state.erpSession,inventory),second=load(state.erpSession,inventory);
+ assert.equal(first,second,'Aperturas simultáneas comparten la sincronización');
+ const synced=await first;
+ assert.deepEqual(requests,[['/api/v1/companies/9/inventory/warehouse-catalog/sync','POST']]);
+ ctx.setWarehouseCatalog(state.apiContext={},synced);
+ assert.deepEqual(Array.from(state.apiContext.warehouses,w=>w.bodegaId),[10]);
+ await load(state.erpSession,inventory);
+ assert.deepEqual(requests.at(-1),['/api/v1/companies/9/inventory/warehouse-catalog','GET'],'Recargar maestros no repite la sincronización');
+ state.apiContext=null;
+ await load({company:{id:8}},security);
+ await load({company:{id:7},superAdmin:true});
+ await load({company:{id:6}},'VENTAS.FACTURA.CONTABILIZAR');
+ assert.deepEqual(requests.slice(-3),[
+   ['/api/v1/companies/8/inventory/warehouse-catalog/sync','POST'],
+   ['/api/v1/companies/7/inventory/warehouse-catalog/sync','POST'],
+   ['/api/v1/companies/6/inventory/warehouse-catalog','GET']
+ ]);
+ oldApi=true;
+ const pending=await load({company:{id:5}},inventory);
+ assert.match(pending.syncError,/Actualiza la API/);
+ assert.equal(requests.at(-1)[1],'GET','Una API anterior mantiene disponible la consulta');
+}
 (async()=>{
+ await verifyWarehouseSync();
  const button=context.warehouseAccountsButton({id:7,code:'01',name:'Principal'});await button.events.click();
  assert.equal(calls.length,1);assert.equal(calls[0].options,undefined);assert.match(calls[0].url,/companies\/3\/zeus\/warehouses\/7\/accounts$/);
  for(const key of fields)assert.ok(dialog.innerHTML.includes(`name="${key}"`));

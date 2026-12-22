@@ -31,7 +31,7 @@ public sealed class DisbursementRepository(TenantConnectionFactory connections)
             return value;
         }
         if(input.OperacionGuid==Guid.Empty||input.Version<0||input.SucursalId<=0||input.TerceroId<=0||input.FechaContable.Year<2000)
-            throw new ArgumentException("Faltan identificador de operación, sucursal, beneficiario o fecha contable válida.");
+            throw new ArgumentException("Faltan identificador de operación, bodega, beneficiario o fecha contable válida.");
         var currency=Text(input.Moneda,3,"moneda").ToUpperInvariant();
         if(currency.Length!=3||currency.Any(c=>c<'A'||c>'Z'))throw new ArgumentException("La moneda debe tener tres letras.");
         if(input.MedioPago is not ("TRANSFERENCIA" or "EFECTIVO" or "CHEQUE"))throw new ArgumentException("Medio de pago no válido.");
@@ -96,9 +96,9 @@ public sealed class DisbursementRepository(TenantConnectionFactory connections)
         if(id is null&&found is not null||id is not null&&(found!=id||input.Version!=version))
             throw new DraftConflict("El borrador cambió o la operación ya existe. Abre la versión guardada antes de modificarlo.");
 
-        q.CommandText="SELECT COUNT(*) FROM core.Sucursal WHERE EmpresaId=@E AND SucursalId=@Branch AND Activa=1";
+        q.CommandText="SELECT COUNT(*) FROM inv.vPuntoVentaBodega WHERE EmpresaId=@E AND SucursalId=@Branch AND Activa=1";
         ZeusRepository.Add(q,"@Branch",input.SucursalId);
-        if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("Selecciona una sucursal activa de esta empresa.");
+        if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("Selecciona una bodega activa de esta empresa.");
         q.CommandText="SELECT COUNT(*) FROM ter.Tercero WHERE EmpresaId=@E AND TerceroId=@Supplier AND Activo=1";
         ZeusRepository.Add(q,"@Supplier",input.TerceroId);
         if(Convert.ToInt32(await q.ExecuteScalarAsync(ct))!=1)throw new ArgumentException("El beneficiario no está activo en esta empresa.");
@@ -156,7 +156,7 @@ public sealed class DisbursementRepository(TenantConnectionFactory connections)
         if(search?.Length>120)throw new ArgumentException("Búsqueda demasiado larga.");
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var q=ZeusRepository.Command(c,"""
-            SELECT SucursalId,Codigo,Nombre FROM core.Sucursal WHERE EmpresaId=@E AND Activa=1 ORDER BY Codigo;
+            SELECT SucursalId,Codigo,Nombre FROM inv.vPuntoVentaBodega WHERE EmpresaId=@E AND Activa=1 ORDER BY Codigo;
             SELECT TOP(101) TerceroId,NumeroIdentificacion,RazonSocial FROM ter.Tercero
             WHERE EmpresaId=@E AND Activo=1 AND (@Search='' OR RazonSocial LIKE '%'+@Search+'%' OR NumeroIdentificacion LIKE '%'+@Search+'%' OR TerceroId=@Supplier) ORDER BY CASE WHEN TerceroId=@Supplier THEN 0 ELSE 1 END,RazonSocial,TerceroId;
             SELECT p.DocumentoPorPagarId,d.NumeroDocumento,p.Moneda,p.SaldoPendiente,p.FechaReconocimiento,p.FechaVencimiento,p.ValorOriginal

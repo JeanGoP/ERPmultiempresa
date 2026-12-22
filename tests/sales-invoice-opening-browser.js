@@ -24,7 +24,7 @@ async function verifyOpening(browser, remoteCustomers) {
       document.querySelector('#loginView').hidden = true;
       document.querySelector('#erpShell').hidden = false;
       window.pendingInvoiceRequests = [];
-      apiRequest = request => new Promise((resolve, reject) => window.pendingInvoiceRequests.push({ request, resolve, reject }));
+      apiRequest = (request, init) => new Promise((resolve, reject) => window.pendingInvoiceRequests.push({ request, init, resolve, reject }));
     });
     await page.getByRole('button', { name: 'Ventas', exact: true }).click();
     await page.getByRole('button', { name: 'Facturas de venta', exact: true }).click();
@@ -49,13 +49,19 @@ async function verifyOpening(browser, remoteCustomers) {
     await complete('/accounting-dimensions', { cuentasRequierenCentroCosto: [], centrosCosto: [] });
     assert.equal(await submit.isEnabled(), false, 'Las dimensiones por sí solas no habilitan la emisión');
     const opts = {
-      sucursales: [{ id: 6, codigo: '01', nombre: 'Montelíbano' }], articulos: [], seriales: [], conceptos: [],
-      bodegas: [{ id: 22, codigo: '15', nombre: 'Principal', sucursalId: 6 }], anticipos: [],
+      articulos: [], seriales: [], conceptos: [{id:9,codigo:'FIN',nombre:'Financiación',cuentaIngresoZeus:'413502001'}],
+      bodegas: [
+        { id: 22, codigo: '15', nombre: 'Principal', sucursalId: 6, centroCosto: 'P1' },
+        { id: 23, codigo: '16', nombre: 'Centro', sucursalId: 7, centroCosto: 'C2' }
+      ], anticipos: [],
       maxDescuentoVentaPct: 10, busquedaArticulos: true,
       ...(remoteCustomers ? { busquedaClientes: true, clientes: [] } : { clientes: [customer] })
     };
     await complete('/options?incluirInventario=false&incluirClientes=false', opts);
-    await field('sucursalId').selectOption('6');
+    assert.equal(await field('sucursalId').count(), 0);
+    assert.equal(await field('bodegaCarteraId').count(), 0);
+    await field('bodegaId').selectOption('22');
+    assert.match(await invoice.locator('[data-general-center-hint]').textContent(), /P1/);
     if (remoteCustomers) {
       await complete('/portfolio-types', null, 'Consulta de cartera interrumpida en la prueba.');
       const retry = invoice.locator('[data-retry-invoice-setup="portfolio"]');
@@ -83,6 +89,41 @@ async function verifyOpening(browser, remoteCustomers) {
     assert.equal(await field('clienteId').inputValue(), '21');
     assert.equal(await invoice.getByText('Resultado obsoleto', { exact: true }).count(), 0);
     await complete('/advances?clienteId=21', { items: [] });
+    const picker = page.locator('.customer-catalog-dialog');
+    await invoice.locator('[data-find-article]').click();
+    await picker.locator('[data-catalog-query]').fill('VIN123');
+    const article = {id:1,codigo:'M1',descripcion:'Moto',bodegaId:22,bodegaCodigo:'15',bodega:'Principal',sucursalId:6,
+      inventario:true,existencia:1,serial:true,precioListaConIva:100000,iva:19};
+    await complete('/article-search?sucursalId=6&q=VIN123', {items:[
+      { article,exactSerialId:101 },
+      { article:{...article,bodegaId:23,sucursalId:7,bodega:'Centro'} }
+    ]});
+    assert.equal(await picker.locator('[data-result="1"]').isDisabled(),true);
+    await picker.locator('[data-result="0"]').click();
+    assert.match(await invoice.locator('.customer-serial-count').textContent(),/1 de 1/);
+    if(remoteCustomers){
+      await field('bodegaId').selectOption('23');
+      assert.match(await invoice.locator('[data-general-center-hint]').textContent(), /C2/);
+      assert.equal(await invoice.locator('.customer-serial-count').count(),0);
+      await invoice.locator('[data-remove]').click();
+      await invoice.locator('[data-add-concept]').click();
+      await invoice.locator('[data-find-concept]').click();
+      await picker.locator('[data-catalog-query]').fill('FIN');
+      await picker.locator('[data-result="0"]').click();
+      await invoice.locator('[data-concept-value]').fill('5000');
+    }
+    await submit.click();
+    if(!remoteCustomers)await complete('/article-details?sucursalId=6',{articulos:[article],seriales:[{id:101,articuloId:1,bodegaId:22,tipo:'VIN',valor:'VIN123'}]});
+    await complete('/options?incluirInventario=false&incluirClientes=false',opts);
+    await page.waitForFunction(()=>window.pendingInvoiceRequests.some(x=>x.request.endsWith('/sales-invoices')));
+    const body=await page.evaluate(()=>JSON.parse(window.pendingInvoiceRequests.find(x=>x.request.endsWith('/sales-invoices')).init.body));
+    assert.equal(body.sucursalId,remoteCustomers?7:6,'La ruta contable corresponde a la bodega elegida');
+    assert.equal(body.bodegaCarteraId,remoteCustomers?23:null,'Las facturas de conceptos usan la misma bodega');
+    if(remoteCustomers)assert.deepEqual(body.lineas,[]);
+    else{
+      assert.equal(body.lineas[0].bodegaId,22);
+      assert.deepEqual(body.lineas[0].unidadesSerializadas,[101]);
+    }
   } finally {
     await page.close();
   }
@@ -93,7 +134,7 @@ async function verifyOpening(browser, remoteCustomers) {
   try {
     await verifyOpening(browser, false);
     await verifyOpening(browser, true);
-    console.log('Factura de venta: formulario inmediato, catálogos independientes, datos preservados y búsqueda de clientes compatible.');
+    console.log('Factura de venta: apertura, clientes, una bodega por factura, seriales, centro de costo y conceptos verificados.');
   } finally {
     await browser.close();
   }

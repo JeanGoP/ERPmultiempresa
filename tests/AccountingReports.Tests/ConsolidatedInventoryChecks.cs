@@ -53,6 +53,7 @@ internal static class ConsolidatedInventoryChecks
             .Replace("inv.OrigenInventario","#CIOrigen",StringComparison.Ordinal)
             .Replace("inv.Articulo","#CIArticulo",StringComparison.Ordinal)
             .Replace("inv.Bodega","#CIBodega",StringComparison.Ordinal)
+            .Replace("inv.vPuntoVentaBodega","(SELECT CONVERT(bigint,1) EmpresaId,CONVERT(bigint,12) BodegaId,N'Z-12' Codigo,N'Bodega destino' Nombre)",StringComparison.Ordinal)
             .Replace("inv.Marca","#CIMarca",StringComparison.Ordinal)
             .Replace("ter.Tercero","#CITercero",StringComparison.Ordinal);
 
@@ -107,6 +108,7 @@ internal static class ConsolidatedInventoryChecks
         using(var destination=Query(warehouse:12))
         {
             Summary(destination,1m,3.3333m,1,1,1);
+            if((string)Rows(destination).Single()[1]!="Z-12")throw new Exception("Se mostró el código interno en lugar del código de Zeus.");
             if((long)Rows(destination).Single()[8]!=101)throw new Exception("El traslado cambió el proveedor original o consultó la bodega de recepción.");
         }
         using(var other=Query(company:2))Summary(other,9m,900m,1,1,1);

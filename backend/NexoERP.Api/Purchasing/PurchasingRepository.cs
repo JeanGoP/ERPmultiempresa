@@ -409,7 +409,7 @@ public sealed class PurchasingRepository(TenantConnectionFactory connections)
             LEFT JOIN inv.Articulo a ON a.EmpresaId=l.EmpresaId AND a.ArticuloId=l.ArticuloId
             LEFT JOIN inv.UnidadMedida u ON u.EmpresaId=l.EmpresaId AND u.UnidadMedidaId=l.UnidadMedidaId
             OUTER APPLY (
-                SELECT TOP (1) b.Codigo,b.Nombre
+                SELECT TOP (1) COALESCE(b.CodigoInventarioExterno COLLATE DATABASE_DEFAULT,b.Codigo) Codigo,b.Nombre
                 FROM inv.RecepcionMercancia h
                 JOIN inv.RecepcionMercanciaLinea rl ON rl.EmpresaId=h.EmpresaId AND rl.RecepcionMercanciaId=h.RecepcionMercanciaId AND rl.DocumentoProveedorLineaId=l.DocumentoProveedorLineaId
                 JOIN inv.Bodega b ON b.EmpresaId=h.EmpresaId AND b.BodegaId=COALESCE(rl.BodegaId,h.BodegaId)
@@ -978,8 +978,8 @@ public sealed class PurchasingRepository(TenantConnectionFactory connections)
         }
         if(!result.YaExistia)
         {
-            var branch=await ReceiptBranch.ResolveAsync(connection,transaction,empresaId,recepcionId,input.SucursalId,cancellationToken);
-            await ReceiptBranch.SaveAsync(connection,transaction,empresaId,recepcionId,branch.Id,input.UsuarioId??throw new ArgumentException("Falta el usuario."),cancellationToken);
+            var branch=await ReceiptBranch.ResolveAsync(connection,transaction,empresaId,recepcionId,cancellationToken);
+            if(branch is { } point) await ReceiptBranch.SaveAsync(connection,transaction,empresaId,recepcionId,point.Id,input.UsuarioId??throw new ArgumentException("Falta el usuario."),cancellationToken);
         }
         var zeus=await ZeusRepository.EnqueueAutomaticAsync(connection,transaction,empresaId,recepcionId,input.UsuarioId??throw new ArgumentException("Falta el usuario que contabiliza la entrada."),cancellationToken);
         await transaction.CommitAsync(cancellationToken);

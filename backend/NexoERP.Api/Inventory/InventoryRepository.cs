@@ -62,10 +62,10 @@ public sealed class InventoryRepository(TenantConnectionFactory connections)
         await using var connection = await connections.OpenAsync(empresaId, false, cancellationToken);
         await using var command = connection.CreateCommand();
         command.CommandText = """
-            SELECT BodegaId, Codigo, Nombre, UsaUbicaciones, EsTransito,SucursalId
-            FROM inv.Bodega
-            WHERE EmpresaId=@EmpresaId AND Activa=1
-            ORDER BY Nombre;
+            SELECT p.BodegaId,p.Codigo,p.Nombre,b.UsaUbicaciones,b.EsTransito,p.SucursalId
+            FROM inv.vPuntoVentaBodega p JOIN inv.Bodega b ON b.EmpresaId=p.EmpresaId AND b.BodegaId=p.BodegaId
+            WHERE p.EmpresaId=@EmpresaId AND p.Activa=1
+            ORDER BY p.Nombre;
             """;
         command.Parameters.Add(new SqlParameter("@EmpresaId", SqlDbType.BigInt) { Value = empresaId });
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -131,7 +131,7 @@ public sealed class InventoryRepository(TenantConnectionFactory connections)
                 HAVING SUM(m.CantidadEntrada-m.CantidadSalida)<>0
             )
             SELECT m.BodegaId,b.Nombre,m.UbicacionId,u.Codigo,m.ArticuloId,a.Codigo,a.Descripcion,m.LoteId,l.NumeroLote,l.FechaVencimiento,
-                   m.Existencia,m.Valor,b.Codigo,availability.Disponible
+                   m.Existencia,m.Valor,COALESCE(b.CodigoInventarioExterno COLLATE DATABASE_DEFAULT,b.Codigo),availability.Disponible
             FROM detalle m JOIN inv.Bodega b ON b.EmpresaId=m.EmpresaId AND b.BodegaId=m.BodegaId JOIN inv.Articulo a ON a.EmpresaId=m.EmpresaId AND a.ArticuloId=m.ArticuloId
             LEFT JOIN inv.SaldoArticuloBodega s ON s.EmpresaId=m.EmpresaId AND s.BodegaId=m.BodegaId AND s.ArticuloId=m.ArticuloId
             LEFT JOIN inv.Ubicacion u ON u.EmpresaId=m.EmpresaId AND u.UbicacionId=m.UbicacionId LEFT JOIN inv.Lote l ON l.EmpresaId=m.EmpresaId AND l.LoteId=m.LoteId

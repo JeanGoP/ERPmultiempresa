@@ -174,7 +174,7 @@ public sealed class PortfolioRefinancingRepository(TenantConnectionFactory conne
         if(!current.Habilitado||current.ServidorEsperado!=original.Configuracion.ServidorEsperado||current.BaseEsperada!=original.Configuracion.BaseEsperada)
             throw new ArgumentException("La factura pertenece a otro destino contable o la integración está deshabilitada.");
         if(!(current.FuentesAutomaticas??[]).Any(x=>x.Movimiento=="NOTA_CARTERA"&&x.SucursalId==branch))
-            throw new ArgumentException("Configura una fuente de nota de cartera para esta sucursal en Integración contable.");
+            throw new ArgumentException("Configura una fuente de nota de cartera para esta bodega en Integración contable.");
         var route=ZeusRouting.Resolve(current,branch,"NOTA_CARTERA",branchName);
         if(increment>0)
         {

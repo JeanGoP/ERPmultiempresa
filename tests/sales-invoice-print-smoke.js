@@ -8,6 +8,9 @@ vm.runInNewContext(fs.readFileSync(path.join(__dirname,'../public/sales-invoice-
 const data={header:{numero:'FV-7',fecha:'2026-10-14',sucursalCodigo:'01',sucursal:'CENTRO',cliente:'Ana <script>',identificacion:'123',total:119000,anticipo:19000,observacion:'Garantía <especial>'},articulos:[{codigo:'M1',descripcion:'Moto',bodegaCodigo:'B1',bodega:'Principal',cantidad:1,precio:119000,base:100000,iva:19000,ivaTarifa:19}],conceptos:[],anticipos:[{reciboId:2,fecha:'2026-10-10',concepto:'Cuota inicial',valor:19000}],cuotas:[{numero:1,tipo:'ORDINARIA',vence:'2026-11-14',valor:100000}]};
 const report=context.window.salesInvoicePrint.html(data,{name:'MOTOCENTRO',nit:'NIT 900006537-4'});
 assert.match(report,/FACTURA DE VENTA/);
+assert.match(report,/<dt>Bodega<\/dt><dd>B1 · Principal<\/dd>/);
+assert.equal(context.window.salesInvoicePrint.warehouseLabel({...data,articulos:[...data.articulos,{bodegaCodigo:'B2',bodega:'Centro'}]}),'Varias bodegas');
+assert.equal(context.window.salesInvoicePrint.warehouseLabel({...data,articulos:[]}), '01 · CENTRO');
 assert.match(report,/No válido como factura electrónica DIAN/);
 assert.match(report,/FV-7/);
 assert.match(report,/MOTOCENTRO/);

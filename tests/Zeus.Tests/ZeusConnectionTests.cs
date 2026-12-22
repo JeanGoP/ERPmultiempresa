@@ -134,6 +134,7 @@ internal static class ZeusConnectionTests
                 Nombre varchar(100),Descripcion varchar(1000),CodigoBarra varchar(50),Presentacion varchar(150),DesHabilitado bit);
             INSERT dbo.Articulo VALUES ('0001','Árbol de prueba',NULL,'000123','UNIDAD',0),
                 ('0001',NULL,'Kit alterno',NULL,'KIT',1),('0002',NULL,'100% literal','0099',NULL,NULL);
+            ALTER TABLE dbo.Articulo ADD ExigeSerie bit;
             WITH Filas AS (SELECT 3 AS N UNION ALL SELECT N+1 FROM Filas WHERE N<60)
             INSERT dbo.Articulo(Codigo,Nombre,DesHabilitado)
                 SELECT RIGHT('0000'+CONVERT(varchar(4),N),4),'Artículo '+CONVERT(varchar(4),N),0 FROM Filas;
@@ -159,8 +160,9 @@ internal static class ZeusConnectionTests
         await using var command=connection.CreateCommand();
         command.CommandText="""
             EXEC('CREATE SCHEMA inv');
-            CREATE TABLE core.Sucursal(EmpresaId bigint,SucursalId bigint,Activa bit,PRIMARY KEY(EmpresaId,SucursalId));
-            INSERT core.Sucursal VALUES(3,301,1),(3,302,0),(4,401,1);
+            CREATE TABLE core.Sucursal(EmpresaId bigint,SucursalId bigint IDENTITY,Activa bit DEFAULT 1,Codigo nvarchar(20),Nombre nvarchar(80),PRIMARY KEY(EmpresaId,SucursalId));
+            ALTER TABLE audit.Evento ADD ValoresAnteriores nvarchar(max),DocumentoNumero nvarchar(50);
+            CREATE TABLE cxp.EgresoCuentaSucursal(EmpresaId bigint,SucursalId bigint,MedioPago varchar(20),Cuenta varchar(16),Nombre nvarchar(100),Banco varchar(3),MonedaZeus varchar(3),Servidor nvarchar(150),BaseDatos nvarchar(128),ActualizadoPor bigint);
             CREATE TABLE inv.Bodega(EmpresaId bigint,BodegaId bigint IDENTITY PRIMARY KEY,Codigo nvarchar(30),Nombre nvarchar(120),
                 UsaUbicaciones bit NOT NULL DEFAULT 0,EsTransito bit NOT NULL DEFAULT 0,Activa bit NOT NULL DEFAULT 1,SucursalId bigint,
                 UNIQUE(EmpresaId,Codigo));
@@ -179,10 +181,13 @@ internal static class ZeusConnectionTests
             command.CommandText=batch;
             await command.ExecuteNonQueryAsync();
         }
-        var warehouseMigration=await File.ReadAllTextAsync(Path.Combine(root,"database/migrations/056_receipt_branch_routing.sql"));
-        command.CommandText=System.Text.RegularExpressions.Regex.Split(warehouseMigration,@"(?im)^\s*GO\s*$")
-            .Single(batch=>batch.TrimStart().StartsWith("CREATE OR ALTER PROCEDURE inv.usp_GuardarBodega"));
-        await command.ExecuteNonQueryAsync();
+        var warehouseMigration=await File.ReadAllTextAsync(Path.Combine(root,"database/migrations/108_warehouse_sales_points.sql"));
+        foreach(var batch in System.Text.RegularExpressions.Regex.Split(warehouseMigration,@"(?im)^\s*GO\s*$"))
+        {
+            if(string.IsNullOrWhiteSpace(batch))continue;
+            command.CommandText=batch;
+            await command.ExecuteNonQueryAsync();
+        }
 
         command.CommandText="GRANT SELECT ON OBJECT::dbo.Bodega TO consulta_inventario; EXECUTE AS USER='consulta_inventario';";
         await command.ExecuteNonQueryAsync();
@@ -204,7 +209,7 @@ internal static class ZeusConnectionTests
         var factory=new TenantConnectionFactory(config);
         var catalog=new ZeusInventoryWarehouseCatalog(factory,new ZeusConnectionStore(factory,config,new EphemeralDataProtectionProvider()));
         check((await catalog.ListAsync(4,default)).Estado=="SIN_CONFIGURAR","Sin base de inventario no se muestran bodegas locales");
-        var input=new LinkExternalInventoryWarehouse("01",301,false,false);
+        var input=new LinkExternalInventoryWarehouse("01",false,false);
         var linked=await catalog.LinkLocalAsync(3,1,input,remote,"servidor-test","Inventario Primera",default);
         var updated=await catalog.LinkLocalAsync(3,1,input with{UsaUbicaciones=true},remote,"servidor-test","Inventario Primera",default);
         check(linked.BodegaId==updated.BodegaId&&updated.UsaUbicaciones&&updated.Codigo=="01",
@@ -217,16 +222,7 @@ internal static class ZeusConnectionTests
             throw new Exception("Vinculó una bodega de un destino anterior");
         }
         catch(SqlException error)when(error.Number==52160){check(true,"El vínculo exige el destino actual de inventario");}
-        foreach(var invalidBranch in new long[]{302,401})
-        {
-            try
-            {
-                await catalog.LinkLocalAsync(3,1,input with{SucursalId=invalidBranch},remote,"servidor-test","Inventario Primera",default);
-                throw new Exception("Guardó una sucursal inactiva o de otra empresa");
-            }
-            catch(SqlException error)when(error.Number==52030){check(true,"El vínculo exige una sucursal activa de la misma empresa");}
-        }
-        command.CommandText="SELECT SucursalId FROM inv.Bodega WHERE EmpresaId=3 AND CodigoInventarioExterno='01';";
-        check((long)(await command.ExecuteScalarAsync())! == 301,"Un vínculo rechazado conserva la sucursal anterior");
+        check(updated.SucursalId is >0 && updated.SucursalId==linked.SucursalId && updated.SucursalId!=301,
+            "Cada vínculo conserva la identidad de la bodega sin heredar la de otra por código local");
     }
 }

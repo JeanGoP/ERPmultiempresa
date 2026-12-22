@@ -8,12 +8,14 @@ const requests=[];let writes=0;
 const context=vm.createContext({document:{querySelector:()=>root},state:{erpSession:{company:{id:1}}},zeusCurrent:()=>true,esc:s=>String(s),apiRequest:async(url,options)=>{
  requests.push(url);
  if(options){writes++;const payload=JSON.parse(options.body);assert.equal(payload.version,3);assert.equal(payload.cuenta,'111005');assert.equal(payload.monedaZeus,'TRA');return;}
- if(url.endsWith('/cash-configuration'))return {opts:{sucursales:[{id:1,nombre:'Sucursal'}]},saved:[{sucursalId:1,medioPago:'TRANSFERENCIA',cuenta:'111005',monedaZeus:'TRA',version:3}]};
+ if(url.endsWith('/cash-configuration'))return {opts:{sucursales:[{id:1,codigo:'01',nombre:'Montelíbano'}]},saved:[{sucursalId:1,medioPago:'TRANSFERENCIA',cuenta:'111005',monedaZeus:'TRA',version:3}]};
  assert.ok(url.endsWith('/cash-chart'));return {cuentas:[{codigo:'111005',nombre:'Banco'}],medios:[{codigo:'TRA',nombre:'Transferencia'}]};
 }});
 vm.runInContext(source.slice(source.indexOf('  async function configure(scope){'),source.lastIndexOf('})();')),context);
 (async()=>{
  await context.configure({});assert.equal(elements['[name="account"]'].value,'111005');
+ assert.match(elements['[data-content]'].innerHTML,/Caja \/ banco por bodega/);
+ assert.match(elements['[data-content]'].innerHTML,/01 · Montelíbano/);
  assert.doesNotMatch(elements['[data-content]'].innerHTML,/<form|<button/,'Sin formulario ni botón de guardar independiente');
  await root.prepareSave()();assert.equal(writes,0,'Sin cambios no guarda cuentas');
  elements['[name="account"]'].value='';elements['[name="account"]'].onchange();

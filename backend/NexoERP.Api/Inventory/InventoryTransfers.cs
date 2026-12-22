@@ -32,7 +32,7 @@ public sealed partial class InventoryOperationsRepository
         """;
     private const string TransferColumns = """
         t.TrasladoId,t.Numero,t.Estado,COALESCE(t.FechaContableRecepcion,t.FechaContableSalida),t.FechaSalida,
-        bo.BodegaId,bo.Codigo,bo.Nombre,bd.BodegaId,bd.Codigo,bd.Nombre,
+        bo.BodegaId,COALESCE(bo.CodigoInventarioExterno COLLATE DATABASE_DEFAULT,bo.Codigo),bo.Nombre,bd.BodegaId,COALESCE(bd.CodigoInventarioExterno COLLATE DATABASE_DEFAULT,bd.Codigo),bd.Nombre,
         t.TrasladoOriginalId,original.Numero,reversal.TrasladoId,reversal.Numero
         """;
 
@@ -46,8 +46,8 @@ public sealed partial class InventoryOperationsRepository
         const string filter = """
             WHERE t.EmpresaId=@Company AND (
                 @Search IS NULL OR t.Numero COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'
-                OR CONCAT(bo.Codigo,' ',bo.Nombre) COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'
-                OR CONCAT(bd.Codigo,' ',bd.Nombre) COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'
+                OR CONCAT(COALESCE(bo.CodigoInventarioExterno COLLATE DATABASE_DEFAULT,bo.Codigo),' ',bo.Nombre) COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'
+                OR CONCAT(COALESCE(bd.CodigoInventarioExterno COLLATE DATABASE_DEFAULT,bd.Codigo),' ',bd.Nombre) COLLATE Latin1_General_100_CI_AI LIKE @Search ESCAPE '\'
                 OR EXISTS (
                     SELECT 1 FROM inv.TrasladoLinea l
                     JOIN inv.Articulo a ON a.EmpresaId=l.EmpresaId AND a.ArticuloId=l.ArticuloId

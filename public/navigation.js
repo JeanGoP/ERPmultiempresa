@@ -16,7 +16,6 @@
     ['inventory', '[data-master-view="brands"]'],
     ['inventory', '[data-master-view="units"]'],
     ['inventory', '[data-master-view="warehouses"]'],
-    ['administration', '[data-master-view="branches"]'],
   ];
   destinations.forEach(([name, selector]) => {
     const group = nav.querySelector(`[data-nav-group="${name}"]`);

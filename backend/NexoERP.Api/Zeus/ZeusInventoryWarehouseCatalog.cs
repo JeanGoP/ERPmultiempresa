@@ -1,6 +1,5 @@
 using System.Data;
-using System.Security.Cryptography;
-using System.Text;
+using System.Text.Json;
 using Microsoft.Data.SqlClient;
 using NexoERP.Api.Data;
 using NexoERP.Api.Inventory;
@@ -10,13 +9,17 @@ namespace NexoERP.Api.Zeus;
 public sealed record ExternalInventoryWarehouse(string Codigo, string Nombre, long? BodegaId, long? SucursalId,
     bool UsaUbicaciones, bool EsTransito, bool Activa);
 public sealed record ExternalInventoryWarehouseCatalog(string Estado, string? Mensaje, IReadOnlyList<ExternalInventoryWarehouse> Items);
-public sealed record LinkExternalInventoryWarehouse(string Codigo, long SucursalId, bool UsaUbicaciones, bool EsTransito);
+public sealed record LinkExternalInventoryWarehouse(string Codigo, bool UsaUbicaciones, bool EsTransito);
 
 public sealed class ZeusInventoryWarehouseCatalog(TenantConnectionFactory nexo, ZeusConnectionStore connections)
 {
     internal sealed record Warehouse(string Codigo, string Nombre, bool Activa);
 
-    public async Task<ExternalInventoryWarehouseCatalog> ListAsync(long company, CancellationToken ct)
+    public Task<ExternalInventoryWarehouseCatalog> ListAsync(long company, CancellationToken ct) => ReadAsync(company, null, ct);
+
+    public Task<ExternalInventoryWarehouseCatalog> SyncAsync(long company, long user, CancellationToken ct) => ReadAsync(company, user, ct);
+
+    private async Task<ExternalInventoryWarehouseCatalog> ReadAsync(long company, long? user, CancellationToken ct)
     {
         try
         {
@@ -27,6 +30,11 @@ public sealed class ZeusInventoryWarehouseCatalog(TenantConnectionFactory nexo, 
             await using var external = new SqlConnection(destination.ConnectionString);
             await external.OpenAsync(ct);
             var warehouses = await ReadExternalAsync(external, null, ct);
+            if (user.HasValue)
+            {
+                await using var local = await nexo.OpenAsync(company, false, ct);
+                await SyncLocalAsync(local, null, company, user.Value, destination.DataSource, destination.InitialCatalog, warehouses, true, ct);
+            }
             var links = await ReadLinksAsync(company, destination.DataSource, destination.InitialCatalog, ct);
             return new("DISPONIBLE", null, warehouses.Select(warehouse =>
             {
@@ -36,7 +44,8 @@ public sealed class ZeusInventoryWarehouseCatalog(TenantConnectionFactory nexo, 
             }).ToArray());
         }
         catch (ArgumentException error) { return new("NO_DISPONIBLE", error.Message, []); }
-        catch (SqlException) { return new("NO_DISPONIBLE", "No se pudo consultar el catálogo de bodegas. Revisa la conexión y el permiso de lectura de Bodega.", []); }
+        catch (SqlException error) when (error.Number == 52160) { return new("NO_DISPONIBLE", error.Message, []); }
+        catch (SqlException) { return new("NO_DISPONIBLE", "No se pudo actualizar el catálogo de bodegas. Revisa la conexión de inventario y la versión de la base de Nexo.", []); }
     }
 
     public async Task<IReadOnlyList<WarehouseResponse>> SelectableAsync(long company, CancellationToken ct)
@@ -49,8 +58,8 @@ public sealed class ZeusInventoryWarehouseCatalog(TenantConnectionFactory nexo, 
     public async Task<ExternalInventoryWarehouse> LinkAsync(long company, long user, LinkExternalInventoryWarehouse input, CancellationToken ct)
     {
         var code = input.Codigo?.Trim();
-        if (string.IsNullOrEmpty(code) || code.Length > 30 || code.Any(char.IsControl) || input.SucursalId <= 0)
-            throw new ArgumentException("Selecciona una bodega externa y una sucursal activa de esta empresa.");
+        if (string.IsNullOrEmpty(code) || code.Length > 30 || code.Any(char.IsControl))
+            throw new ArgumentException("Selecciona una bodega de Zeus de esta empresa.");
         var connectionString = await connections.ResolveInventoryAsync(company, ct)
             ?? throw new ArgumentException("Configura la base de inventario de la empresa antes de vincular bodegas.");
         var destination = new SqlConnectionStringBuilder(connectionString) { ConnectTimeout = 6 };
@@ -81,7 +90,11 @@ public sealed class ZeusInventoryWarehouseCatalog(TenantConnectionFactory nexo, 
         {
             var externalCode = reader.GetString(0);
             if (!codes.Add(externalCode)) throw new ArgumentException("El catálogo de inventario tiene códigos de bodega repetidos.");
-            result.Add(new(externalCode, reader.GetString(1), reader.GetBoolean(2)));
+            var active = reader.GetBoolean(2);
+            var name = reader.IsDBNull(1) ? "" : reader.GetString(1).Trim();
+            if (externalCode.Length > 30 || externalCode.Any(char.IsControl) || name.Length > 120 || name.Any(char.IsControl) || active && name.Length == 0)
+                throw new ArgumentException($"Revisa el código y el nombre de la bodega {externalCode} en Zeus.");
+            result.Add(new(externalCode, name.Length == 0 ? externalCode : name, active));
         }
         return result;
     }
@@ -112,44 +125,43 @@ public sealed class ZeusInventoryWarehouseCatalog(TenantConnectionFactory nexo, 
     {
         await using var connection = await nexo.OpenAsync(company, false, ct);
         await using var tx = (SqlTransaction)await connection.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+        await SyncLocalAsync(connection, tx, company, user, server, database, [warehouse], false, ct);
         await using var cmd = TargetCommand(connection, company, server, database, """
-            IF NOT EXISTS(SELECT 1 FROM core.ZeusConexion WITH(UPDLOCK,HOLDLOCK)
-                WHERE EmpresaId=@EmpresaId AND Servidor=@Servidor AND BaseDatosInventario=@Base)
-                THROW 52160,'Cambió la conexión de inventario. Vuelve a consultar las bodegas.',1;
-
-            DECLARE @Id bigint, @CodigoLocal nvarchar(30);
-            SELECT @Id=BodegaId,@CodigoLocal=Codigo FROM inv.Bodega WITH(UPDLOCK,HOLDLOCK)
-                WHERE EmpresaId=@EmpresaId AND ServidorInventarioExterno=@Servidor AND BaseInventarioExterno=@Base AND CodigoInventarioExterno=@CodigoExterno;
-            IF @Id IS NULL
-            BEGIN
-                -- Una coincidencia de código local no identifica por sí sola la misma bodega.
-                SET @CodigoLocal=@CodigoExterno;
-                IF EXISTS(SELECT 1 FROM inv.Bodega WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@EmpresaId AND Codigo=@CodigoLocal)
-                    SET @CodigoLocal=@CodigoTecnico;
-                IF EXISTS(SELECT 1 FROM inv.Bodega WITH(UPDLOCK,HOLDLOCK) WHERE EmpresaId=@EmpresaId AND Codigo=@CodigoLocal)
-                    THROW 52160,'El código de referencia está en uso. Revisa la configuración de bodegas.',1;
-            END;
-
-            DECLARE @Guardada table(BodegaId bigint,Creada bit);
-            INSERT @Guardada EXEC inv.usp_GuardarBodega @EmpresaId=@EmpresaId,@Codigo=@CodigoLocal,@Nombre=@Nombre,
-                @UsaUbicaciones=@UsaUbicaciones,@EsTransito=@EsTransito,@UsuarioId=@UsuarioId,@SucursalId=@SucursalId;
-            SELECT @Id=BodegaId FROM @Guardada;
-            UPDATE inv.Bodega SET ServidorInventarioExterno=@Servidor,BaseInventarioExterno=@Base,CodigoInventarioExterno=@CodigoExterno
-                WHERE EmpresaId=@EmpresaId AND BodegaId=@Id;
-            IF @@ROWCOUNT<>1 THROW 52160,'No se pudo vincular la referencia de inventario.',1;
-            SELECT @Id;
+            DECLARE @Id bigint, @Punto bigint;
+            SELECT @Id=BodegaId,@Punto=SucursalId FROM inv.Bodega WITH(UPDLOCK,HOLDLOCK)
+                WHERE EmpresaId=@EmpresaId AND ServidorInventarioExterno=@Servidor AND BaseInventarioExterno=@Base
+                  AND CodigoInventarioExterno=@CodigoExterno AND Activa=1;
+            IF @Punto IS NULL THROW 52160,'No se pudo confirmar la bodega en Nexo.',1;
+            UPDATE inv.Bodega SET UsaUbicaciones=@UsaUbicaciones,EsTransito=@EsTransito WHERE EmpresaId=@EmpresaId AND BodegaId=@Id;
+            INSERT audit.Evento(EmpresaId,UsuarioId,Operacion,Entidad,EntidadId,ValoresPosteriores,AplicacionOrigen)
+            VALUES(@EmpresaId,@UsuarioId,'BODEGA_ACTUALIZADA','inv.Bodega',CONVERT(nvarchar(100),@Id),
+                (SELECT @UsaUbicaciones usaUbicaciones,@EsTransito esTransito FOR JSON PATH,WITHOUT_ARRAY_WRAPPER),'MAESTROS');
+            SELECT @Id,@Punto;
             """, tx);
         cmd.Parameters.Add("@CodigoExterno", SqlDbType.NVarChar, 30).Value = warehouse.Codigo;
-        var identity = Encoding.UTF8.GetBytes($"{server.ToUpperInvariant()}\n{database.ToUpperInvariant()}\n{warehouse.Codigo.ToUpperInvariant()}");
-        cmd.Parameters.Add("@CodigoTecnico", SqlDbType.NVarChar, 30).Value = "EXT-" + Convert.ToHexString(SHA256.HashData(identity))[..26];
-        cmd.Parameters.Add("@Nombre", SqlDbType.NVarChar, 120).Value = warehouse.Nombre;
-        cmd.Parameters.Add("@SucursalId", SqlDbType.BigInt).Value = input.SucursalId;
         cmd.Parameters.Add("@UsuarioId", SqlDbType.BigInt).Value = user;
         cmd.Parameters.Add("@UsaUbicaciones", SqlDbType.Bit).Value = input.UsaUbicaciones;
         cmd.Parameters.Add("@EsTransito", SqlDbType.Bit).Value = input.EsTransito;
-        var id = (long)(await cmd.ExecuteScalarAsync(ct))!;
+        long id, point;
+        await using (var reader = await cmd.ExecuteReaderAsync(ct))
+        {
+            if (!await reader.ReadAsync(ct)) throw new ArgumentException("No se pudo confirmar la bodega en Nexo.");
+            id = reader.GetInt64(0);
+            point = reader.GetInt64(1);
+        }
         await tx.CommitAsync(ct);
-        return new(warehouse.Codigo, warehouse.Nombre, id, input.SucursalId, input.UsaUbicaciones, input.EsTransito, warehouse.Activa);
+        return new(warehouse.Codigo, warehouse.Nombre, id, point, input.UsaUbicaciones, input.EsTransito, warehouse.Activa);
+    }
+
+    internal static async Task SyncLocalAsync(SqlConnection connection, SqlTransaction? tx, long company, long user,
+        string server, string database, IReadOnlyList<Warehouse> warehouses, bool complete, CancellationToken ct)
+    {
+        await using var command = TargetCommand(connection, company, server, database, "inv.usp_SincronizarPuntosBodega", tx);
+        command.CommandType = CommandType.StoredProcedure;
+        command.Parameters.Add("@UsuarioId", SqlDbType.BigInt).Value = user;
+        command.Parameters.Add("@BodegasJson", SqlDbType.NVarChar, -1).Value = JsonSerializer.Serialize(warehouses);
+        command.Parameters.Add("@Completo", SqlDbType.Bit).Value = complete;
+        await command.ExecuteNonQueryAsync(ct);
     }
 
     private static SqlCommand TargetCommand(SqlConnection connection, long company, string server, string database, string sql, SqlTransaction? transaction = null)

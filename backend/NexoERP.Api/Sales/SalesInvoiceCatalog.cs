@@ -70,7 +70,7 @@ public sealed partial class SalesInvoiceRepository
     public async Task<object> SearchArticlesAsync(long company,long branch,string? query,CancellationToken ct)
     {
         var term=(query??"").Trim();
-        if(branch<=0)throw new ArgumentException("Selecciona la sucursal de la factura.");
+        if(branch<=0)throw new ArgumentException("Selecciona la bodega de la factura.");
         if(term.Length>200)throw new ArgumentException("Busca con un máximo de 200 caracteres.");
         if(term.Length==0)return new{items=Array.Empty<object>(),hasMore=false};
         var words=term.Split((char[]?)null,StringSplitOptions.RemoveEmptyEntries|StringSplitOptions.TrimEntries);
@@ -177,7 +177,7 @@ public sealed partial class SalesInvoiceRepository
 
     public async Task<object> ArticleDetailsAsync(long company,long branch,SalesCatalogPlacement[] requested,CancellationToken ct)
     {
-        if(branch<=0)throw new ArgumentException("Selecciona la sucursal de la factura.");
+        if(branch<=0)throw new ArgumentException("Selecciona la bodega de la factura.");
         var articles=new List<CatalogArticle>();
         var serials=new List<object>();
         if(requested.Length==0)return new{articulos=articles,seriales=serials};

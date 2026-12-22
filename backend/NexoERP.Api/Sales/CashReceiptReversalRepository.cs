@@ -80,7 +80,7 @@ public sealed class CashReceiptReversalRepository(TenantConnectionFactory connec
         string branch;long branchId;
         await using(var r=await q.ExecuteReaderAsync(ct)){await r.ReadAsync(ct);branch=r.GetString(0);branchId=r.GetInt64(1);}
         if(!(current.FuentesAutomaticas??[]).Any(x=>x.Movimiento=="RECIBO_CAJA"&&x.SucursalId==branchId))
-            throw new ArgumentException("Configura una fuente activa de recibos de caja para esta sucursal.");
+            throw new ArgumentException("Configura una fuente activa de recibos de caja para esta bodega.");
         var settings=ZeusRouting.Resolve(current,branchId,"RECIBO_CAJA",branch);
         var key=Guid.NewGuid();
         var source=original.Origen with{Factura=$"RC-{id}-REV",FechaContable=input.FechaContable.ToDateTime(TimeOnly.MinValue),

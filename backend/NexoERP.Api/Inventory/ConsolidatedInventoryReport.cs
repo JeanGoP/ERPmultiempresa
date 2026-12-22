@@ -57,8 +57,8 @@ public sealed class ConsolidatedInventoryReport(TenantConnectionFactory connecti
         query=(query??"").Trim();if(query.Length>100||query.Any(char.IsControl))throw new ArgumentException("La búsqueda admite hasta 100 caracteres.");
         var catalog=kind switch
         {
-            "sucursal"=>"SELECT SucursalId Id,Codigo,Nombre FROM core.Sucursal WHERE EmpresaId=@E UNION ALL SELECT CONVERT(bigint,-1),N'',N'Sin punto de venta'",
-            "bodega"=>"SELECT BodegaId Id,Codigo,Nombre FROM inv.Bodega WHERE EmpresaId=@E",
+            "sucursal"=>"SELECT SucursalId Id,Codigo,Nombre FROM inv.vPuntoVentaBodega WHERE EmpresaId=@E AND Activa=1 UNION ALL SELECT CONVERT(bigint,-1),N'',N'Sin bodega'",
+            "bodega"=>"SELECT BodegaId Id,Codigo,Nombre FROM inv.vPuntoVentaBodega WHERE EmpresaId=@E AND Activa=1",
             "marca"=>"SELECT MarcaId Id,CONVERT(nvarchar(30),'') Codigo,Nombre FROM inv.Marca WHERE EmpresaId=@E UNION ALL SELECT CONVERT(bigint,-1),N'',N'Sin marca'",
             "proveedor"=>"SELECT TerceroId Id,NumeroIdentificacion Codigo,RazonSocial Nombre FROM ter.Tercero t WHERE EmpresaId=@E AND (EsProveedor=1 OR EXISTS(SELECT 1 FROM inv.RecepcionMercancia r WHERE r.EmpresaId=@E AND r.TerceroId=t.TerceroId)) UNION ALL SELECT CONVERT(bigint,-1),N'',N'Proveedor no identificado' UNION ALL SELECT CONVERT(bigint,-2),N'',N'Origen por revisar'",
             _=>throw new ArgumentException("Catálogo de inventario no válido.")
@@ -73,11 +73,12 @@ public sealed class ConsolidatedInventoryReport(TenantConnectionFactory connecti
 
     internal const string QuerySql="""
         SET NOCOUNT ON;
-        SELECT s.BodegaId,b.Codigo BodegaCodigo,b.Nombre Bodega,s.ArticuloId,a.Codigo Referencia,a.Descripcion Producto,a.TipoInventario,
+        SELECT s.BodegaId,COALESCE(p.Codigo,b.Codigo) BodegaCodigo,COALESCE(p.Nombre,b.Nombre) Bodega,s.ArticuloId,a.Codigo Referencia,a.Descripcion Producto,a.TipoInventario,
           COALESCE(m.MarcaId,reconocida.MarcaId,CONVERT(bigint,-1)) MarcaId,COALESCE(m.Nombre,reconocida.Nombre,N'Sin marca') Marca,
           s.Existencia,CONVERT(decimal(28,4),s.ValorTotal) Valor
         INTO #NexoBase FROM inv.SaldoArticuloBodega s
         JOIN inv.Bodega b ON b.EmpresaId=@E AND b.BodegaId=s.BodegaId
+        LEFT JOIN inv.vPuntoVentaBodega p ON p.EmpresaId=@E AND p.BodegaId=s.BodegaId
         JOIN inv.Articulo a ON a.EmpresaId=@E AND a.ArticuloId=s.ArticuloId
         LEFT JOIN inv.Marca m ON m.EmpresaId=@E AND m.MarcaId=a.MarcaId
         OUTER APPLY inv.fn_MarcaPorReferenciaDescripcion(@E,a.Codigo,a.Descripcion) catalogo

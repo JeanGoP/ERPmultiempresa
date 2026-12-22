@@ -17,14 +17,14 @@ automáticamente en pagos. Los borradores de entrada de mercancía no se modific
 Permiso nuevo y crítico: `TESORERIA.EGRESO.CONTABILIZAR`. No se concede implícitamente
 a quienes solo podían preparar borradores. El superadministrador conserva acceso.
 
-Configuración inicial: fuente EGRESO por sucursal en Integración Zeus. En
-Integración Zeus → Configuración de empresa → Caja / banco por sucursal se configuran
+Configura la fuente EGRESO por bodega en Integración contable. En
+Integración Zeus → Configuración de empresa → Caja / banco por bodega se configuran
 la cuenta y el medio del catálogo MONEDAS de Zeus para
 EFECTIVO / TRANSFERENCIA / CHEQUE. Se consulta el plan real; no se permite cambiar la
 cuenta de salida al registrar un pago. Esa configuración requiere administración de seguridad.
 Las cuentas de caja/banco están integradas en la primera sección junto a las fuentes.
 El único botón «Guardar configuración de empresa» guarda la configuración general y
-los cambios bancarios pendientes de las sucursales/medios editados. Si falla un guardado
+los cambios bancarios pendientes de las bodegas y medios editados. Si falla un guardado
 bancario después del general, se informa el resultado parcial y se conservan los pendientes.
 
 Al escoger proveedor se consultan todas sus facturas pendientes del ERP. Se seleccionan
@@ -34,7 +34,7 @@ de negocio se recuperan del snapshot de la entrada contabilizada en Zeus, no de 
 digitadas ni de la configuración actual si cambió. Una obligación sin entrada confirmada
 en Zeus requiere conciliar su origen antes de pagar por esta integración.
 
-La API valida período abierto, proveedor y sucursal activos, cuentas, fuente tipo 003,
+La API valida período abierto, proveedor y bodega activos, cuentas, fuente tipo 003,
 medio de pago antes del registro ERP. El importe se valida contra el saldo pendiente del ERP.
 En una transacción serializable crea
 el CE-id, líneas débito/crédito, pagos en `cxp.MovimientoProveedor`, reduce saldos y deja

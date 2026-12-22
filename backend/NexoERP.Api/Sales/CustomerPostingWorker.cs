@@ -145,7 +145,7 @@ public sealed class CustomerPostingQueue(TenantConnectionFactory connections)
     {
         await using var c=await connections.OpenAsync(company,false,ct);
         await using var tx=(SqlTransaction)await c.BeginTransactionAsync(System.Data.IsolationLevel.Serializable,ct);
-        await using var q=ZeusRepository.Command(c,"SELECT ReversionSnapshot,SucursalId,s.Nombre FROM cxc.ReciboCaja r WITH(UPDLOCK,HOLDLOCK) JOIN core.Sucursal s ON s.EmpresaId=r.EmpresaId AND s.SucursalId=r.SucursalId WHERE r.EmpresaId=@E AND r.ReciboCajaId=@Id AND r.ReversionEstado='RECHAZADO'",company,tx);
+        await using var q=ZeusRepository.Command(c,"SELECT ReversionSnapshot,r.SucursalId,s.Nombre FROM cxc.ReciboCaja r WITH(UPDLOCK,HOLDLOCK) JOIN core.Sucursal s ON s.EmpresaId=r.EmpresaId AND s.SucursalId=r.SucursalId WHERE r.EmpresaId=@E AND r.ReciboCajaId=@Id AND r.ReversionEstado='RECHAZADO'",company,tx);
         ZeusRepository.Add(q,"@Id",id);
         ZeusSnapshot snapshot;long branch;string branchName;
         await using(var r=await q.ExecuteReaderAsync(ct))
@@ -158,7 +158,7 @@ public sealed class CustomerPostingQueue(TenantConnectionFactory connections)
         if(!current.Habilitado||current.ServidorEsperado!=snapshot.Configuracion.ServidorEsperado||current.BaseEsperada!=snapshot.Configuracion.BaseEsperada)
             throw new ArgumentException("El destino contable cambió o está deshabilitado.");
         if(!(current.FuentesAutomaticas??[]).Any(x=>x.Movimiento=="RECIBO_CAJA"&&x.SucursalId==branch))
-            throw new ArgumentException("Configura la fuente de recibos de esta sucursal.");
+            throw new ArgumentException("Configura la fuente de recibos de esta bodega.");
         var route=ZeusRouting.Resolve(current,branch,"RECIBO_CAJA",branchName);
         var renewed=snapshot with{Configuracion=snapshot.Configuracion with{Fuente=route.Fuente,Serie=route.Serie,UnidadNegocio=route.UnidadNegocio,TipoFactura=route.TipoFactura,SucursalOperacion=route.SucursalOperacion}};
         q.CommandText="UPDATE cxc.ReciboCaja SET ReversionSnapshot=@Snapshot,ReversionEstado='PENDIENTE',ReversionError=NULL,ReversionActualizadoEnUtc=SYSUTCDATETIME() WHERE EmpresaId=@E AND ReciboCajaId=@Id AND ReversionEstado='RECHAZADO'";
@@ -260,7 +260,7 @@ public sealed class CustomerPostingQueue(TenantConnectionFactory connections)
             throw new ArgumentException("El destino contable cambió o está deshabilitado. No se puede reintentar el comprobante anterior.");
         var movement=type switch{"RECIBO"=>"RECIBO_CAJA","NOTA"=>"NOTA_CARTERA",_=>"FACTURACION"};
         if(!(current.FuentesAutomaticas??[]).Any(x=>x.Movimiento==movement&&x.SucursalId==branch))
-            throw new ArgumentException($"Configura la fuente {movement} de esta sucursal antes de reintentar.");
+            throw new ArgumentException($"Configura la fuente {movement} de esta bodega antes de reintentar.");
         var route=ZeusRouting.Resolve(current,branch,movement,branchName);
         // El comprobante y sus cuentas permanecen congelados. Solo se renueva la ruta
         // del rechazo confirmado; nunca se cambia el destino ni se reenvía un incierto.

@@ -113,6 +113,14 @@
     return lines.join('');
   }
 
+  function warehouseLabel(data) {
+    const labels = new Set((data.articulos || []).map(item =>
+      [item.bodegaCodigo,item.bodega].filter(Boolean).join(' · ')
+    ).filter(Boolean));
+    if (labels.size > 1) return 'Varias bodegas';
+    return labels.values().next().value || [data.header.sucursalCodigo,data.header.sucursal].filter(Boolean).join(' · ') || '—';
+  }
+
   function html(data, company, options = {}) {
     const h = data.header;
     const issuer = data.empresa || {};
@@ -151,7 +159,7 @@
       </header>
       <section class="invoice-document">
         <dl><dt>No. Factura</dt><dd>${escape(h.numero)}</dd><dt>No. Interno</dt><dd>${escape(h.id ?? h.numero)}</dd>
-          <dt>Fecha</dt><dd>${date(h.fecha)}</dd><dt>Sucursal</dt><dd>${escape([h.sucursalCodigo,h.sucursal].filter(Boolean).join(' · '))}</dd></dl>
+          <dt>Fecha</dt><dd>${date(h.fecha)}</dd><dt>Bodega</dt><dd>${escape(warehouseLabel(data))}</dd></dl>
         <div class="invoice-document-note">${issuer.leyenda ? `<p>${escape(issuer.leyenda)}</p>` : ''}
           <p class="invoice-status">Representación interna del ERP</p>
           ${h.creadoEnUtc ? `<p>Fecha de creación: ${escape(timestamp(h.creadoEnUtc))}</p>` : ''}
@@ -213,5 +221,5 @@
     try { window.print(); } catch (error) { cleanup(); throw error; }
     window.setTimeout(cleanup,120000);
   }
-  window.salesInvoicePrint = { html,print };
+  window.salesInvoicePrint = { html,print,warehouseLabel };
 })();

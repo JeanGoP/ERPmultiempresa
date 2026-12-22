@@ -12,6 +12,7 @@ internal static class CommercialStatisticsChecks
             CREATE TABLE #CSEmpresa(EmpresaId bigint PRIMARY KEY,MonedaFuncional char(3));
             CREATE TABLE #CSSucursal(EmpresaId bigint,SucursalId bigint,Codigo nvarchar(30),Nombre nvarchar(120));
             CREATE TABLE #CSBodega(EmpresaId bigint,BodegaId bigint,SucursalId bigint NULL);
+            CREATE TABLE #CSPunto(EmpresaId bigint,BodegaId bigint,SucursalId bigint,Codigo nvarchar(30),Nombre nvarchar(120));
             CREATE TABLE #CSUnidad(EmpresaId bigint,UnidadMedidaId bigint,Codigo nvarchar(20));
             CREATE TABLE #CSMarca(EmpresaId bigint,MarcaId bigint,Nombre nvarchar(100));
             CREATE TABLE #CSReconocida(EmpresaId bigint,Codigo nvarchar(50),Descripcion nvarchar(300),Marca nvarchar(100));
@@ -77,6 +78,7 @@ internal static class CommercialStatisticsChecks
             .Replace("inv.DevolucionVentaLinea","#CSDevolucionLinea",StringComparison.Ordinal).Replace("inv.DevolucionVenta","#CSDevolucion",StringComparison.Ordinal)
             .Replace("inv.MovimientoInventario","#CSMovimiento",StringComparison.Ordinal).Replace("inv.Articulo","#CSArticulo",StringComparison.Ordinal)
             .Replace("inv.UnidadMedida","#CSUnidad",StringComparison.Ordinal).Replace("inv.Bodega","#CSBodega",StringComparison.Ordinal)
+            .Replace("inv.vPuntoVentaBodega","#CSPunto",StringComparison.Ordinal)
             .Replace("inv.Marca","#CSMarca",StringComparison.Ordinal).Replace("core.Sucursal","#CSSucursal",StringComparison.Ordinal).Replace("core.Empresa","#CSEmpresa",StringComparison.Ordinal);
         DataSet Query(long company=1,long? point=null,string type="",long? brand=null,string payment="",string search="",int page=1,int size=50,bool export=true)
         {
@@ -108,7 +110,7 @@ internal static class CommercialStatisticsChecks
         using(var item=Query(search:"REF-1"))
         {
             Summary(item,20m,200m,3m,390m,180m,1m);
-            if(Rows(item).Any(r=>(long)r[0]!=11))throw new Exception("Se usó sucursal actual de bodega en lugar de sucursal histórica de factura/recepción.");
+            if(Rows(item).Any(r=>(long)r[0]!=11))throw new Exception("Se perdió el punto histórico de una bodega sin vínculo con Zeus.");
             var measures=new CommercialMeasures(20m,200m,3m,390m,180m,1m);
             if(measures.PrecioCompraSinIva!=10m||measures.PrecioVentaSinIva!=130m||measures.Utilidad!=210m||measures.Margen!=53.8462m||measures.Rentabilidad!=116.6667m)
                 throw new Exception("Precios, margen o rentabilidad promedian porcentajes en vez de ponderar sus importes.");
@@ -129,13 +131,22 @@ internal static class CommercialStatisticsChecks
         if(Rows(first).Concat(Rows(second)).Select(r=>$"{r[0]}|{r[3]}|{r[9]}").Distinct().Count()!=4)
             throw new Exception("Las páginas del estadístico se superponen.");
         setup.CommandText="""
+            INSERT #CSPunto VALUES(1,101,12,N'Z-01',N'Bodega Norte'),(1,102,11,N'Z-02',N'Bodega Sur'),
+              (1,104,13,N'Z-04',N'Bodega Centro'),(2,101,201,N'Z-01',N'Otra empresa');
             INSERT #CSArticulo VALUES(1,7,'RESIDUO',N'Reparto en tres puntos','OTRO',NULL,1,1);
             INSERT #CSDocumento VALUES(1,7,'CONTADO','CONTABILIZADO','FACTURA','COP');
             INSERT #CSDocumentoLinea VALUES(1,208,7,7,'INVENTARIO',3,1,1,0,0,0);
-            INSERT #CSRecepcion VALUES(1,408,7,101,NULL,'CONTABILIZADA','2026-03-20');
+            INSERT #CSRecepcion VALUES(1,408,7,101,11,'CONTABILIZADA','2026-03-20');
             INSERT #CSRecepcionLinea VALUES(1,309,408,208,7,101,1,1),(1,310,408,208,7,102,1,1),(1,311,408,208,7,104,1,1);
             """;
         await setup.ExecuteNonQueryAsync();
+        using(var mapped=Query(point:12,search:"REF-1"))
+        {
+            Summary(mapped,20m,200m,3m,390m,180m,1m);
+            if(Rows(mapped).Any(row=>(string)row[1]!="Z-01"||(string)row[2]!="Bodega Norte"))
+                throw new Exception("Compras, ventas y devoluciones no usan la bodega de Zeus de la línea.");
+        }
+        using(var previous=Query(point:11,search:"REF-1"))Summary(previous,0m,0m,0m,0m,0m,0m);
         using(var allocation=Query(search:"RESIDUO"))
         {
             Summary(allocation,3m,1m,0m,0m,0m,0m);
@@ -144,6 +155,7 @@ internal static class CommercialStatisticsChecks
         }
         using(var allocationPoint=Query(point:12,search:"RESIDUO"))Summary(allocationPoint,1m,0.3334m,0m,0m,0m,0m);
         using(var allocationPoint=Query(point:11,search:"RESIDUO"))Summary(allocationPoint,1m,0.3333m,0m,0m,0m,0m);
-        Console.WriteLine("Estadístico Nexo: costo histórico, contado/crédito original, devoluciones separadas, TotalNeto, conversión, prorrateo, sucursal congelada, ponderaciones, filtros y tenant correctos.");
+        using(var allocationPoint=Query(point:13,search:"RESIDUO"))Summary(allocationPoint,1m,0.3333m,0m,0m,0m,0m);
+        Console.WriteLine("Estadístico Nexo: costo histórico, contado/crédito original, devoluciones separadas, TotalNeto, conversión, prorrateo por bodega, ponderaciones, filtros y tenant correctos.");
     }
 }

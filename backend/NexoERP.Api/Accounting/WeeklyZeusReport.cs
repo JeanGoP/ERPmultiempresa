@@ -81,7 +81,7 @@ public sealed class WeeklyZeusReport(AccountingReports accounting)
         "La deuda de proveedores suma saldos acreedores por obligación sin compensarlos con anticipos o saldos deudores de otras facturas. Los importes sin documento o vencimiento válido se señalan por separado.",
         "Próximo vencimiento es la primera fecha documentada igual o posterior al corte; PorVencer es el saldo de esa fecha. Si no existe, ambos son nulos. Las obligaciones atrasadas se informan en Vencido.",
         "Caja y bancos usan VALORTRA en moneda contable. Los flujos diarios permiten reconstruir cada cierre semanal desde SaldoInicial; las inversiones y las cuentas de caja no se mezclan con bancos.",
-        "No se infieren motos, electrodomésticos, sucursales ni clasificaciones comerciales a partir de nombres. Los conteos de comprobantes son propios de cada grupo y no deben sumarse como un conteo global único."
+        "No se infieren motos, electrodomésticos, bodegas ni clasificaciones comerciales a partir de nombres. Los conteos de comprobantes son propios de cada grupo y no deben sumarse como un conteo global único."
     ];
 
     internal static string QuerySql=>SqlTemplate.Replace("__BANK_ACCOUNT__",BankReport.AccountPredicate,StringComparison.Ordinal);

@@ -9,9 +9,9 @@ using NexoERP.Api.Data;
 int count=0;
 void Check(bool condition,string name) { if(!condition) throw new Exception(name); Console.WriteLine("OK: "+name);count++; }
 void Reject(Action action,string name) { try { action(); } catch(ArgumentException) { Check(true,name);return; } throw new Exception("No rechazó: "+name); }
-if(args.Contains("--entry-source-sql"))
+if(args.Contains("--entry-source-sql")||args.Contains("--warehouse-points-sql"))
 {
-    await GeneralEntrySourceTests.RunAsync(Check);
+    await GeneralEntrySourceTests.RunAsync(Check,args.Contains("--warehouse-points-sql"));
     Console.WriteLine($"{count} comprobaciones correctas.");
     return;
 }

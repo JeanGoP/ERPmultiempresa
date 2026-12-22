@@ -42,7 +42,9 @@ static class TransferQueueTests
                 CREATE TABLE audit.Evento(EmpresaId bigint,UsuarioId bigint NULL,Operacion varchar(80),Entidad varchar(100),EntidadId nvarchar(100),
                     ValoresPosteriores nvarchar(max),AplicacionOrigen varchar(50));
                 INSERT core.Sucursal VALUES(1,8,'Norte');
-                INSERT inv.Bodega VALUES(1,11,'01','Origen',8),(1,12,'02','Destino',8);
+                INSERT inv.Bodega VALUES(1,11,'01','Origen',8),(1,12,'02','Destino',9);
+                ALTER TABLE inv.Bodega ADD CodigoInventarioExterno nvarchar(30) NULL;
+                EXEC(N'CREATE VIEW inv.vPuntoVentaBodega AS SELECT EmpresaId,BodegaId,SucursalId,Codigo,Nombre,CONVERT(bit,1) Activa FROM inv.Bodega');
                 INSERT inv.Traslado VALUES(1,1,'MOV-001','BORRADOR',NULL,N'Entrega en recepción',11,12,NULL),
                     (1,2,'MOV-002','DESPACHADO',NULL,NULL,11,12,NULL),(1,3,'MOV-003','BORRADOR',NULL,NULL,11,12,NULL),
                     (1,4,'MOV-004','BORRADOR',NULL,NULL,11,12,NULL);

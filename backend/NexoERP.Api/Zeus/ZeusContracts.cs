@@ -156,7 +156,7 @@ public static class ZeusJournal
             Text(entry.TipoFactura,10);
         }
         if(string.IsNullOrEmpty(s.Fuente)&&routes.Length==0&&s.FuenteEntradaGeneral is null)
-            throw new ArgumentException("Configura la fuente general de Entrada de mercancía o agrega una fuente por sucursal y movimiento.");
+            throw new ArgumentException("Configura la fuente general de Entrada de mercancía o agrega una fuente por bodega y movimiento.");
         if(!string.IsNullOrEmpty(s.Fuente))
         {
             if(s.Fuente.Length!=2||s.Serie is null||s.Serie.Length!=2||s.Serie.Any(c=>c<'0'||c>'9'))
@@ -189,7 +189,7 @@ public static class ZeusJournal
     {
         Validate(s);
         if(string.IsNullOrWhiteSpace(s.Fuente))
-            throw new ArgumentException("Configura una fuente de Entrada de mercancía para la sucursal antes de contabilizar.");
+            throw new ArgumentException("Configura una fuente de Entrada de mercancía para la bodega antes de contabilizar.");
         if(input.Impuestos is null || input.Retenciones is null || input.Impuestos.Length+input.Retenciones.Length>100)
             throw new ArgumentException("Envía el desglose de impuestos y retenciones, incluso si está vacío.");
         input=new(ZeusTaxRounding.Normalize(input.Impuestos,false,source.Impuestos),ZeusTaxRounding.Normalize(input.Retenciones,true,source.Retenciones));
