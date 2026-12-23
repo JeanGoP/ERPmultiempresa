@@ -91,8 +91,7 @@ public sealed class CrmCatalogRepository(TenantConnectionFactory connections)
                     OR (@Exact=0 AND (@Term=N'' OR
                         CHARINDEX(@Term,CONCAT(a.Codigo COLLATE DATABASE_DEFAULT,N' ',a.Descripcion COLLATE DATABASE_DEFAULT,N' ',
                             x.Codigo COLLATE DATABASE_DEFAULT,N' ',x.Descripcion COLLATE DATABASE_DEFAULT,N' ',
-                            x.Presentacion COLLATE DATABASE_DEFAULT,N' ',x.CodigoBarras COLLATE DATABASE_DEFAULT) COLLATE Latin1_General_100_CI_AI)>0)
-                        AND EXISTS (SELECT 1 {StockFrom}))
+                            x.Presentacion COLLATE DATABASE_DEFAULT,N' ',x.CodigoBarras COLLATE DATABASE_DEFAULT) COLLATE Latin1_General_100_CI_AI)>0))
                   )
                 ORDER BY CASE WHEN @Term<>N'' AND @Term COLLATE Latin1_General_100_CI_AI IN
                                   (a.Codigo COLLATE Latin1_General_100_CI_AI,x.Codigo COLLATE Latin1_General_100_CI_AI,

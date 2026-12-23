@@ -87,6 +87,11 @@ Check(page![0].Warehouses.Select(w => (w.Code, w.Available)).SequenceEqual([("B-
 Check(page[0].SourceCode == "MODELO ORIGINAL" && page[0].Presentation == "AZUL-NEGRO", "búsqueda conserva códigos de origen y presentación");
 Check((await catalog.SearchAsync(new(company, "123400000-1", "MODELO ORIGINAL"), ct))?.Single().Id == stocked,
     "la búsqueda comercial también encuentra el código de origen");
+var noStockSearch = await catalog.SearchAsync(new(company, "123400000-1", "MO-2", Limit: 1), ct);
+Check(noStockSearch is { Count: 1 } && noStockSearch[0].Id == noStock && noStockSearch[0].Warehouses.Count == 0,
+    "la búsqueda de cotizaciones incluye un artículo activo sin existencias, sin inventar bodegas disponibles");
+Check((await catalog.SearchAsync(new(company, "123400000-1", "moto"), ct))?.Select(x => x.Id).ToHashSet()
+    .SetEquals([stocked, noStock]) == true, "buscar por texto incluye con y sin stock, solo en la empresa activa");
 var requested = await catalog.SearchAsync(new(company, "123400000-1", ArticleIds: [stocked, noStock, foreign]), ct);
 Check(requested is { Count: 2 } && requested.Any(item => item.Id == noStock && item.Price is null && item.Warehouses.Count == 0),
     "búsqueda exacta incluye sin precio/sin existencias y omite otra empresa");
@@ -136,6 +141,9 @@ audit.Parameters.AddWithValue("@Actor", actor);
 Check(Convert.ToInt32(await audit.ExecuteScalarAsync(ct)) == 2, "auditoría de los cambios efectivos");
 Check((await catalog.SearchAsync(new(company, "123400000-1", ArticleId: stocked), ct))?.Single().Price == 8950000,
     "el CRM lee el precio actualizado");
+var updatedWithoutStock = await catalog.SearchAsync(new(company, "123400000-1", "MO-2"), ct);
+Check(updatedWithoutStock is { Count: 1 } && updatedWithoutStock[0].Price == 150000 && updatedWithoutStock[0].Warehouses.Count == 0,
+    "el CRM lee el precio actualizado también sin existencias");
 Console.WriteLine("ERP: catálogo CRM, disponibilidad, aislamiento, edición transaccional y auditoría validados en LocalDB aislado.");
 
 static void Check(bool result, string message)
