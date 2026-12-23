@@ -215,7 +215,9 @@ app.MapPost("/api/v1/integrations/crm/catalog", async (
     try
     {
         var items = await catalog.SearchAsync(request, ct);
-        return items is null ? Results.StatusCode(StatusCodes.Status403Forbidden) : Results.Ok(new { items });
+        if (items is null) return Results.StatusCode(StatusCodes.Status403Forbidden);
+        // The echo lets CRM reject an older ERP returning a regular search page instead of a sync page.
+        return request.SyncAfterId is long cursor ? Results.Ok(new { items, syncAfterId = cursor }) : Results.Ok(new { items });
     }
     catch (ArgumentException error) { return Results.BadRequest(new { error = error.Message }); }
 });

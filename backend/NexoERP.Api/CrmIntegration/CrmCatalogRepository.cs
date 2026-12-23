@@ -7,16 +7,30 @@ using NexoERP.Api.Inventory;
 namespace NexoERP.Api.CrmIntegration;
 
 public sealed record CrmCatalogRequest(long ErpCompanyId, string CompanyNit, string? Query = null,
-    long? ArticleId = null, int? Limit = null, long[]? ArticleIds = null);
+    long? ArticleId = null, int? Limit = null, long[]? ArticleIds = null, long? SyncAfterId = null);
 public sealed record CrmCatalogWarehouse(string Code, string Name, decimal Available);
 public sealed record CrmCatalogArticle(long Id, string Code, string Name, string? Category, string? Brand,
-    decimal? Price, IReadOnlyList<CrmCatalogWarehouse> Warehouses);
+    decimal? Price, IReadOnlyList<CrmCatalogWarehouse> Warehouses, string? SourceCode, string? Presentation);
 
 public sealed class CrmCatalogRepository(TenantConnectionFactory connections)
 {
     private const int DefaultLimit = 30;
     private const int MaxLimit = 100;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    // Both catalogue modes verify the linked company inside the same tenant-scoped query.
+    private const string CompanyGuard = """
+        IF NOT EXISTS (
+            SELECT 1 FROM core.Empresa WHERE EmpresaId=@Company AND Activa=1
+              AND CONCAT(REPLACE(REPLACE(REPLACE(Nit, '-', ''), '.', ''), ' ', ''),
+                         COALESCE(DigitoVerificacion, ''))=@Nit
+        )
+        BEGIN
+            SELECT CAST(0 AS bit);
+            RETURN;
+        END;
+        SELECT CAST(1 AS bit);
+        """;
 
     private const string StockFrom = """
         FROM inv.SaldoArticuloBodega s
@@ -40,24 +54,33 @@ public sealed class CrmCatalogRepository(TenantConnectionFactory connections)
         if (ids.Any(value => value <= 0) || ids.Distinct().Count() != ids.Length
             || (request.ArticleId.HasValue && request.ArticleIds is not null) || (ids.Length > 0 && term.Length > 0))
             throw new ArgumentException("La búsqueda por texto y los identificadores de artículo son opciones excluyentes.");
+        if (request.SyncAfterId is < 0)
+            throw new ArgumentException("El cursor de sincronización debe ser cero o un identificador positivo.");
+        if (request.SyncAfterId.HasValue && (term.Length > 0 || ids.Length > 0))
+            throw new ArgumentException("La sincronización no se combina con búsquedas ni con identificadores de artículo.");
         if (request.Limit is < 1 or > MaxLimit)
             throw new ArgumentException($"El límite debe estar entre 1 y {MaxLimit}.");
 
         await using var connection = await connections.OpenAsync(request.ErpCompanyId, false, ct);
         await using var command = connection.CreateCommand();
-        // Check company identity in the same SQL batch; tenant context is set even for rejected lookups.
-        command.CommandText = $"""
-            IF NOT EXISTS (
-                SELECT 1 FROM core.Empresa WHERE EmpresaId=@Company AND Activa=1
-                  AND CONCAT(REPLACE(REPLACE(REPLACE(Nit, '-', ''), '.', ''), ' ', ''),
-                             COALESCE(DigitoVerificacion, ''))=@Nit
+        // Keyset pagination includes articles without current stock and intentionally skips all warehouse queries.
+        command.CommandText = CompanyGuard + "\n" + (request.SyncAfterId.HasValue ? """
+            WITH Candidates AS (
+                SELECT TOP (@Limit) a.ArticuloId
+                FROM inv.Articulo a
+                WHERE a.EmpresaId=@Company AND a.Activo=1 AND a.ArticuloId>@SyncAfterId
+                ORDER BY a.ArticuloId
             )
-            BEGIN
-                SELECT CAST(0 AS bit);
-                RETURN;
-            END;
-            SELECT CAST(1 AS bit);
-
+            SELECT a.ArticuloId,a.Codigo,a.Descripcion,NULLIF(a.TipoInventario,'SIN_CLASIFICAR'),COALESCE(manual.Nombre,m.Marca),
+                   CASE WHEN a.PrecioListaConIva>0 THEN a.PrecioListaConIva END,
+                   CAST(NULL AS nvarchar(max)), x.Codigo, x.Presentacion
+            FROM Candidates candidates
+            JOIN inv.Articulo a ON a.EmpresaId=@Company AND a.ArticuloId=candidates.ArticuloId
+            LEFT JOIN inv.ArticuloInventarioExterno x ON x.EmpresaId=a.EmpresaId AND x.ArticuloId=a.ArticuloId
+            OUTER APPLY inv.fn_MarcaPorReferenciaDescripcion(a.EmpresaId,a.Codigo,a.Descripcion) m
+            LEFT JOIN inv.Marca manual ON manual.EmpresaId=a.EmpresaId AND manual.MarcaId=a.MarcaId
+            ORDER BY a.ArticuloId;
+            """ : $"""
             WITH Candidates AS (
                 SELECT TOP (@Limit) a.ArticuloId
                 FROM inv.Articulo a
@@ -85,7 +108,8 @@ public sealed class CrmCatalogRepository(TenantConnectionFactory connections)
                        {StockFrom}
                        ORDER BY COALESCE(NULLIF(b.CodigoInventarioExterno COLLATE DATABASE_DEFAULT,N''),b.Codigo COLLATE DATABASE_DEFAULT),b.BodegaId
                        FOR JSON PATH
-                   )
+                   ),
+                   x.Codigo, x.Presentacion
             FROM Candidates candidates
             JOIN inv.Articulo a ON a.EmpresaId=@Company AND a.ArticuloId=candidates.ArticuloId
             LEFT JOIN inv.ArticuloInventarioExterno x ON x.EmpresaId=a.EmpresaId AND x.ArticuloId=a.ArticuloId
@@ -96,12 +120,19 @@ public sealed class CrmCatalogRepository(TenantConnectionFactory connections)
                                x.CodigoBarras COLLATE Latin1_General_100_CI_AI) THEN 0
                           WHEN @Term<>N'' AND CHARINDEX(@Term,a.Codigo COLLATE Latin1_General_100_CI_AI)=1 THEN 1
                           ELSE 2 END,a.Codigo,a.ArticuloId;
-            """;
+            """);
         command.Parameters.Add("@Company", SqlDbType.BigInt).Value = request.ErpCompanyId;
         command.Parameters.Add("@Nit", SqlDbType.NVarChar, 20).Value = nit;
-        command.Parameters.Add("@Term", SqlDbType.NVarChar, 150).Value = term;
-        command.Parameters.Add("@Exact", SqlDbType.Bit).Value = ids.Length > 0;
-        command.Parameters.Add("@Ids", SqlDbType.NVarChar, 100).Value = JsonSerializer.Serialize(ids);
+        if (request.SyncAfterId is long cursor)
+        {
+            command.Parameters.Add("@SyncAfterId", SqlDbType.BigInt).Value = cursor;
+        }
+        else
+        {
+            command.Parameters.Add("@Term", SqlDbType.NVarChar, 150).Value = term;
+            command.Parameters.Add("@Exact", SqlDbType.Bit).Value = ids.Length > 0;
+            command.Parameters.Add("@Ids", SqlDbType.NVarChar, 100).Value = JsonSerializer.Serialize(ids);
+        }
         command.Parameters.Add("@Limit", SqlDbType.Int).Value = ids.Length > 0 ? ids.Length : request.Limit ?? DefaultLimit;
         var results = new List<CrmCatalogArticle>();
         await using var reader = await command.ExecuteReaderAsync(ct);
@@ -112,7 +143,8 @@ public sealed class CrmCatalogRepository(TenantConnectionFactory connections)
             var warehouses = reader.IsDBNull(6) ? [] : JsonSerializer.Deserialize<CrmCatalogWarehouse[]>(reader.GetString(6), JsonOptions) ?? [];
             results.Add(new(reader.GetInt64(0), reader.GetString(1), reader.GetString(2),
                 reader.IsDBNull(3) ? null : reader.GetString(3), reader.IsDBNull(4) ? null : reader.GetString(4),
-                reader.IsDBNull(5) ? null : reader.GetDecimal(5), warehouses));
+                reader.IsDBNull(5) ? null : reader.GetDecimal(5), warehouses,
+                reader.IsDBNull(7) ? null : reader.GetString(7), reader.IsDBNull(8) ? null : reader.GetString(8)));
         }
         return results;
     }

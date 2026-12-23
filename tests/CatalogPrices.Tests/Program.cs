@@ -29,7 +29,7 @@ command.CommandText = """
     IF EXISTS(SELECT 1 FROM core.Empresa WHERE Codigo IN(N'QA_CATALOG_1',N'QA_CATALOG_2',N'QA_CATALOG_3'))
         THROW 52999,'Crea una nueva base aislada para repetir esta prueba.',1;
     DECLARE @E bigint,@Other bigint,@Inactive bigint,@Unit bigint,@OtherUnit bigint,
-            @Stock bigint,@NoStock bigint,@Foreign bigint,@Origin bigint,@Warehouse1 bigint,@Warehouse2 bigint,@Warehouse3 bigint;
+            @Stock bigint,@NoStock bigint,@Foreign bigint,@Archived bigint,@Origin bigint,@Warehouse1 bigint,@Warehouse2 bigint,@Warehouse3 bigint;
     INSERT core.Empresa(Codigo,Nit,DigitoVerificacion,RazonSocial) VALUES(N'QA_CATALOG_1',N'123400000','1',N'Empresa de ejemplo 1');
     SET @E=SCOPE_IDENTITY();
     INSERT core.Empresa(Codigo,Nit,DigitoVerificacion,RazonSocial) VALUES(N'QA_CATALOG_2',N'123400000','2',N'Empresa de ejemplo 2');
@@ -46,6 +46,12 @@ command.CommandText = """
     INSERT inv.Articulo(EmpresaId,Codigo,Descripcion,Tipo,UnidadBaseId,TipoInventario,PrecioListaConIva)
         VALUES(@E,N'MO-2',N'Moto sin existencias','INVENTARIO',@Unit,'MOTO',NULL);
     SET @NoStock=SCOPE_IDENTITY();
+    INSERT inv.Articulo(EmpresaId,Codigo,Descripcion,Tipo,UnidadBaseId,TipoInventario,Activo)
+        VALUES(@E,N'MO-ARCHIVADA',N'Moto inactiva','INVENTARIO',@Unit,'MOTO',0);
+    SET @Archived=SCOPE_IDENTITY();
+    INSERT inv.ArticuloInventarioExterno(EmpresaId,Servidor,[Base],IdArticuloExterno,ArticuloId,
+                                        Codigo,Presentacion,Activo,ManejaSerial,ManejaLote,RequiereVencimiento)
+        VALUES(@E,N'qa-local',N'qa-source',1,@Stock,N'MODELO ORIGINAL',N'AZUL-NEGRO',1,0,0,0);
     INSERT inv.Articulo(EmpresaId,Codigo,Descripcion,Tipo,UnidadBaseId,TipoInventario,PrecioListaConIva)
         VALUES(@Other,N'MO-1',N'Moto de otro negocio','INVENTARIO',@OtherUnit,'MOTO',100);
     SET @Foreign=SCOPE_IDENTITY();
@@ -63,26 +69,47 @@ command.CommandText = """
     INSERT inv.SaldoOrigenBodega(EmpresaId,BodegaId,ArticuloId,OrigenInventarioId,CantidadDisponible)
         VALUES(@E,@Warehouse1,@Stock,@Origin,8),(@E,@Warehouse2,@Stock,@Origin,3),(@E,@Warehouse3,@Stock,@Origin,2);
     INSERT seg.Usuario(Correo,NombreCompleto) VALUES(N'catalog-qa@example.invalid',N'Catalog QA');
-    SELECT @E,@Other,@Inactive,@Stock,@NoStock,@Foreign,CONVERT(bigint,SCOPE_IDENTITY());
+    SELECT @E,@Other,@Inactive,@Stock,@NoStock,@Foreign,@Archived,CONVERT(bigint,SCOPE_IDENTITY());
     """;
-long company, other, inactive, stocked, noStock, foreign, actor;
+long company, other, inactive, stocked, noStock, foreign, archived, actor;
 await using (var reader = await command.ExecuteReaderAsync(ct))
 {
     Check(await reader.ReadAsync(ct), "semillas QA");
-    (company, other, inactive, stocked, noStock, foreign, actor) =
-        (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4), reader.GetInt64(5), reader.GetInt64(6));
+    (company, other, inactive, stocked, noStock, foreign, archived, actor) =
+        (reader.GetInt64(0), reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4), reader.GetInt64(5),
+         reader.GetInt64(6), reader.GetInt64(7));
 }
 
 var page = await catalog.SearchAsync(new(company, "123.400.000-1", "moto", Limit: 1), ct);
 Check(page is { Count: 1 } && page[0].Id == stocked && page[0].Price == 8500000 && page[0].Category == "MOTO", "búsqueda por empresa, código, categoría y precio");
 Check(page![0].Warehouses.Select(w => (w.Code, w.Available)).SequenceEqual([("B-1", 8m), ("B-2", 3m)]),
     "todas las bodegas activas, límite por artículo y disponibilidad según origen");
+Check(page[0].SourceCode == "MODELO ORIGINAL" && page[0].Presentation == "AZUL-NEGRO", "búsqueda conserva códigos de origen y presentación");
+Check((await catalog.SearchAsync(new(company, "123400000-1", "MODELO ORIGINAL"), ct))?.Single().Id == stocked,
+    "la búsqueda comercial también encuentra el código de origen");
 var requested = await catalog.SearchAsync(new(company, "123400000-1", ArticleIds: [stocked, noStock, foreign]), ct);
 Check(requested is { Count: 2 } && requested.Any(item => item.Id == noStock && item.Price is null && item.Warehouses.Count == 0),
     "búsqueda exacta incluye sin precio/sin existencias y omite otra empresa");
 Check(await catalog.SearchAsync(new(company, "123400000-2"), ct) is null, "NIT incorrecto");
 Check(await catalog.SearchAsync(new(inactive, "123400000-3"), ct) is null, "empresa inactiva");
 await ExpectArgumentAsync(async () => { await catalog.SearchAsync(new(company, "123400000-1", "moto", ArticleIds: [stocked]), ct); });
+
+var firstSync = await catalog.SearchAsync(new(company, "123400000-1", Limit: 1, SyncAfterId: 0), ct);
+Check(firstSync is { Count: 1 } && firstSync[0].Id == stocked && firstSync[0].Warehouses.Count == 0
+    && firstSync[0].Price == 8500000 && firstSync[0].SourceCode == "MODELO ORIGINAL" && firstSync[0].Presentation == "AZUL-NEGRO",
+    "sincroniza por cursor con precio y presentación de origen, sin existencias por bodega");
+var secondSync = await catalog.SearchAsync(new(company, "123400000-1", Limit: 1, SyncAfterId: firstSync![0].Id), ct);
+Check(secondSync is { Count: 1 } && secondSync[0].Id == noStock && secondSync[0].Price is null
+    && secondSync[0].SourceCode is null && secondSync[0].Presentation is null,
+    "incluye el artículo activo sin existencias ni origen");
+Check((await catalog.SearchAsync(new(company, "123400000-1", SyncAfterId: secondSync![0].Id), ct))?.Count == 0
+    && (await catalog.SearchAsync(new(company, "123400000-1", ArticleId: archived), ct))?.Count == 0,
+    "fin de paginación sin inactivos ni artículos de otra empresa");
+Check(await catalog.SearchAsync(new(company, "123400000-2", SyncAfterId: 0), ct) is null, "la sincronización también verifica empresa y NIT");
+await ExpectArgumentAsync(async () => { await catalog.SearchAsync(new(company, "123400000-1", SyncAfterId: -1), ct); });
+await ExpectArgumentAsync(async () => { await catalog.SearchAsync(new(company, "123400000-1", "MO", SyncAfterId: 0), ct); });
+await ExpectArgumentAsync(async () => { await catalog.SearchAsync(new(company, "123400000-1", ArticleIds: [stocked], SyncAfterId: 0), ct); });
+await ExpectArgumentAsync(async () => { await catalog.SearchAsync(new(company, "123400000-1", Limit: 101, SyncAfterId: 0), ct); });
 
 Check((await prices.ListAsync(company, ct)).Count == 2 && (await prices.ListAsync(other, ct)).Single().Id == foreign,
     "listado aislado por empresa");
